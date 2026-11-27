@@ -2,7 +2,7 @@
 
 Aplicación local en Python para optimizar la descarbonización de sistemas energéticos (edificio y distrito) mediante MILP, usando `oemof.solph` como motor de formulación y HiGHS como solver por defecto.
 
-**Estado actual:** Fase 0 (bootstrap) completada. Siguiente: Fase 1 (dominio, unidades e importación de datos). Consulta `ROADMAP.md`.
+**Estado actual:** Fases 0 y 1 completadas (bootstrap; dominio, unidades, catálogo, importación de series y validación). Siguiente: Fase 2 (compilador a solph y resolución). Consulta `ROADMAP.md`.
 
 ## Documentos de referencia (léelos antes de tocar la zona correspondiente)
 
@@ -59,10 +59,10 @@ Antes de dar una tarea por terminada: `ruff check`, `mypy src` y `pytest` deben 
 
 ```
 src/milp_energy/
-  domain/      # modelos pydantic: Scenario, Bus, componentes, Catalog. Sin dependencias de solph.
+  domain/      # modelos pydantic: Scenario, Bus, componentes, Catalog, TimeSeriesTable. Sin solph.
   units/       # conversión de unidades con pint (solo en la frontera de entrada/salida)
   io/          # carga y guardado de YAML, CSV/Excel y Parquet; normalización de series temporales
-  catalog/     # carga y resolución del catálogo tecnológico; anualización
+  catalog/     # carga y resolución del catálogo tecnológico; anualización; data/technologies.yaml
   validation/  # comprobaciones previas a la optimización (topología, rangos, series)
   compiler/    # dominio -> solph.EnergySystem + restricciones propias. ÚNICO módulo que importa oemof
   solve/       # ejecución del solver, opciones, holguras, diagnóstico
@@ -73,7 +73,6 @@ src/milp_energy/
   api.py       # fachada de servicios que usan la CLI y la UI
   cli.py       # typer
 app/           # Streamlit (solo llama a milp_energy.api)
-data/catalog/  # catálogo tecnológico por defecto (YAML)
 projects/      # proyectos del usuario: scenarios/, timeseries/, results/
 tests/         # unit/, integration/, reference_cases/
 docs/
@@ -98,6 +97,8 @@ docs/
 - `logging` (módulo `logging`), nunca `print` en `src/`.
 - Errores de usuario: excepciones propias en `milp_energy.errors` (`ScenarioValidationError`, `InfeasibleModelError`...) con un mensaje accionable que diga qué componente, qué campo y qué valor esperado.
 - Los valores numéricos del catálogo y de los ejemplos llevan unidad explícita y fuente.
+- Las magnitudes del dominio se declaran con los alias de `domain/quantities.py` (`Power`, `CostPerPower`, `PriceOrSeries`...), nunca con `float` a secas. El YAML del usuario se valida en modo estricto (`context={"strict_units": True}`); el código Python puede pasar floats en unidades internas (ver `DATA_SCHEMA.md` §1).
+- Los errores de entrada se acumulan y se devuelven todos juntos (`ScenarioValidationError.problems`, `ValidationReport.errors`), no uno a uno.
 - Ficheros de texto en UTF-8. Los CSV se leen y escriben con `encoding="utf-8"` explícito (estamos en Windows).
 
 ## Tests

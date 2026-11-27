@@ -11,6 +11,12 @@
 - En las series, en la cabecera: `demand_el [kW]`, `price_import [EUR/MWh]`, `ef_grid [kg/kWh]` (el CO2eq se sobreentiende en las columnas `ef_*`), `t_ambient [degC]`, `pv_cf [-]`.
 - En el catálogo y el YAML, como cadena con número y unidad: `"1100 EUR/kW"`, `"0.202 t/MWh"`, `"25 a"`. Un número sin unidad se interpreta en la unidad interna **solo** en los campos que no admiten ambigüedad: fracciones (`-`), años y tasas. En el resto da error.
 
+**Modos de validación** (`milp_energy.domain.quantities`):
+
+- **Estricto** (`context={"strict_units": True}`): es el que usan `io.load_scenario` y `catalog.load_catalog` con los ficheros del usuario. Aplica la regla anterior.
+- **Programático** (sin contexto): al construir objetos del dominio desde Python (tests, compilador), un número sin unidad se toma como ya expresado en la unidad interna. Las cadenas con unidad se siguen convirtiendo.
+- La serialización JSON o YAML (`model_dump(mode="json")`) escribe `"<valor> <unidad interna>"`, por lo que se puede volver a cargar en modo estricto sin pérdidas.
+
 ## 2. Escenario (`scenarios/<nombre>.yaml`)
 
 ```yaml
@@ -18,7 +24,7 @@ schema_version: 1
 name: distrito_base
 description: Distrito residencial de 300 viviendas, escenario base
 scale: district                 # building | district
-catalog: data/catalog/technologies.yaml   # ruta relativa al proyecto o al repo
+catalog: default                # "default" = catálogo incluido en el paquete; o ruta relativa a la raíz del proyecto
 
 time:
   year: 2025                    # solo para etiquetar; el modelo siempre usa 8760 pasos
@@ -43,7 +49,7 @@ solver:
     penalty: "1e5 EUR/MWh"
   write_lp: true
 
-timeseries: timeseries/distrito_base.parquet
+timeseries: timeseries/distrito_base.parquet   # relativa a la raíz del proyecto (carpeta con project.yaml)
 
 buses:
   - {id: el,   carrier: electricity}
@@ -142,7 +148,7 @@ components:
 | `boiler` | `input`, `output`, `technology` | salida térmica |
 | `electric_heater` | `input`, `output`, `technology` | salida térmica |
 | `chiller` | `input`, `output`, `technology`, `eer?` | salida de frío |
-| `chp` | `input`, `outputs: {el, heat}`, `technology` | salida eléctrica |
+| `chp` | `input`, `output_el`, `output_heat`, `technology` | salida eléctrica |
 | `storage` | `bus`, `technology` | capacidad energética (MWh); potencia por C-rate |
 | `demand` | `bus`, `profile` | perfil absoluto (MW) |
 
@@ -192,9 +198,13 @@ columns:
   pv_cf: {unit_internal: "-", unit_source: "-", source: "PVGIS 2020, 30º sur"}
 ```
 
-**Rangos que se validan:** factores de capacidad en [0, 1]; demandas ≥ 0; COP en [1, 10]; factores de emisión en [0, 2] t/MWh; precios en [−500, 5000] EUR/MWh (aviso fuera de [−50, 1000]).
+**Rangos que se validan** (`validation/checks.py`, según el campo que referencia la serie o la constante): factores de capacidad en [0, 1]; demandas ≥ 0; COP en [1, 10]; EER en [1, 15]; factores de emisión en [0, 2] t/MWh; precios en [−500, 5000] EUR/MWh (aviso fuera de [−50, 1000]); temperatura ambiente en [−40, 50] °C.
 
-## 5. Catálogo tecnológico (`data/catalog/technologies.yaml`)
+**Temperatura ambiente para P-COP:** si una bomba de calor no tiene `cop`, la tabla de series debe incluir la columna `t_ambient` en °C.
+
+## 5. Catálogo tecnológico (`src/milp_energy/catalog/data/technologies.yaml`)
+
+El catálogo por defecto va dentro del paquete (`catalog: default`). Un proyecto puede usar su propia copia con `catalog: <ruta relativa>`.
 
 ```yaml
 catalog_version: 1

@@ -19,8 +19,8 @@ RESTRICTED_THIRD_PARTY: dict[str, set[str]] = {
 
 # Internal subpackages each subpackage must NOT import.
 FORBIDDEN_INTERNAL: dict[str, set[str]] = {
+    # domain may import only milp_energy.units and milp_energy.errors
     "domain": {
-        "units",
         "io",
         "catalog",
         "validation",
@@ -33,7 +33,20 @@ FORBIDDEN_INTERNAL: dict[str, set[str]] = {
         "api",
         "cli",
     },
-    "units": {"compiler", "solve", "results", "viz", "jobs", "api", "cli"},
+    "units": {
+        "domain",
+        "io",
+        "catalog",
+        "validation",
+        "compiler",
+        "solve",
+        "results",
+        "scenarios",
+        "jobs",
+        "viz",
+        "api",
+        "cli",
+    },
     "io": {"compiler", "solve", "results", "viz", "jobs", "api", "cli"},
     "catalog": {"compiler", "solve", "results", "viz", "jobs", "api", "cli"},
     "validation": {"compiler", "solve", "results", "viz", "jobs", "api", "cli"},

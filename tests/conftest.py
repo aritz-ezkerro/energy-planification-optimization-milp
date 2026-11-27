@@ -1,0 +1,188 @@
+"""Shared fixtures: a small district scenario (48 h) with synthetic time series."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+
+from milp_energy.domain import ColumnMeta, Scenario, TimeSeriesMeta, TimeSeriesTable
+from milp_energy.io import save_timeseries
+
+PERIODS = 48
+STRICT = {"strict_units": True}
+
+SERIES_UNITS = {
+    "price_import": "EUR/MWh",
+    "price_export": "EUR/MWh",
+    "ef_grid": "t/MWh",
+    "pv_cf": "-",
+    "demand_el": "MW",
+    "demand_heat": "MW",
+    "demand_cold": "MW",
+    "t_ambient": "degC",
+}
+
+
+def synthetic_series(periods: int = PERIODS) -> pd.DataFrame:
+    hour = np.arange(periods) % 24
+    day_shape = np.clip(np.sin((hour - 6) / 12 * np.pi), 0, None)
+    return pd.DataFrame(
+        {
+            "price_import": 80.0 + 70.0 * day_shape,
+            "price_export": np.full(periods, 30.0),
+            "ef_grid": 0.15 + 0.15 * (1 - day_shape),
+            "pv_cf": 0.8 * day_shape,
+            "demand_el": 1.0 + 1.0 * day_shape,
+            "demand_heat": 3.0 - 2.0 * day_shape,
+            "demand_cold": 0.2 + 0.8 * day_shape,
+            "t_ambient": 5.0 + 15.0 * day_shape,
+        }
+    )
+
+
+def make_table(periods: int = PERIODS) -> TimeSeriesTable:
+    data = synthetic_series(periods)
+    meta = TimeSeriesMeta(
+        columns={
+            name: ColumnMeta(unit_internal=unit, unit_source=unit, source="synthetic")
+            for name, unit in SERIES_UNITS.items()
+        }
+    )
+    return TimeSeriesTable(data=data, meta=meta)
+
+
+DISTRICT_RAW: dict[str, Any] = {
+    "schema_version": 1,
+    "name": "district_test",
+    "description": "Distrito sintético de pruebas",
+    "scale": "district",
+    "time": {"year": 2025, "periods": PERIODS, "timestep": "1 h", "timezone": "Europe/Madrid"},
+    "economics": {"discount_rate": 0.05, "co2_price": "80 EUR/t"},
+    "constraints": {"co2_cap": "1500 t"},
+    "solver": {
+        "name": "highs",
+        "mip_gap": 0.01,
+        "time_limit": "600 s",
+        "threads": 0,
+        "slack": {"enabled": True, "penalty": "1e5 EUR/MWh"},
+    },
+    "timeseries": "timeseries/base.parquet",
+    "buses": [
+        {"id": "el", "carrier": "electricity"},
+        {"id": "heat", "carrier": "heat_lt"},
+        {"id": "cold", "carrier": "cold"},
+        {"id": "gas", "carrier": "natural_gas"},
+    ],
+    "components": [
+        {
+            "id": "grid_import",
+            "type": "grid_import",
+            "bus": "el",
+            "price": "ts:price_import",
+            "emission_factor": "ts:ef_grid",
+            "max_power": "5 MW",
+        },
+        {
+            "id": "grid_export",
+            "type": "grid_export",
+            "bus": "el",
+            "price": "ts:price_export",
+            "max_power": "5 MW",
+        },
+        {
+            "id": "gas_supply",
+            "type": "commodity",
+            "bus": "gas",
+            "price": "45 EUR/MWh",
+            "emission_factor": "0.202 t/MWh",
+        },
+        {
+            "id": "pv",
+            "type": "renewable",
+            "bus": "el",
+            "technology": "pv_rooftop",
+            "profile": "ts:pv_cf",
+            "capacity": {"existing": "200 kW", "invest": True, "max": "3 MW"},
+        },
+        {
+            "id": "hp",
+            "type": "heat_pump",
+            "input": "el",
+            "output": "heat",
+            "technology": "heat_pump_air_water",
+            "capacity": {"invest": True, "max": "4 MW"},
+            "operation": {"nonconvex": True, "min_load": 0.3},
+        },
+        {
+            "id": "boiler",
+            "type": "boiler",
+            "input": "gas",
+            "output": "heat",
+            "technology": "gas_boiler",
+            "capacity": {"existing": "3 MW"},
+        },
+        {
+            "id": "chiller",
+            "type": "chiller",
+            "input": "el",
+            "output": "cold",
+            "technology": "chiller_air",
+            "capacity": {"invest": True, "max": "2 MW"},
+        },
+        {
+            "id": "battery",
+            "type": "storage",
+            "bus": "el",
+            "technology": "li_ion",
+            "capacity": {"invest": True, "max_energy": "10 MWh"},
+        },
+        {
+            "id": "tes",
+            "type": "storage",
+            "bus": "heat",
+            "technology": "water_tank_heat",
+            "capacity": {"invest": True, "max_energy": "40 MWh"},
+        },
+        {"id": "demand_el", "type": "demand", "bus": "el", "profile": "ts:demand_el"},
+        {"id": "demand_heat", "type": "demand", "bus": "heat", "profile": "ts:demand_heat"},
+        {"id": "demand_cold", "type": "demand", "bus": "cold", "profile": "ts:demand_cold"},
+    ],
+}
+
+
+@pytest.fixture
+def district_raw() -> dict[str, Any]:
+    """A deep copy of the raw (YAML-like) district scenario, safe to mutate."""
+    return copy.deepcopy(DISTRICT_RAW)
+
+
+@pytest.fixture
+def district_scenario(district_raw: dict[str, Any]) -> Scenario:
+    return Scenario.model_validate(district_raw, context=STRICT)
+
+
+@pytest.fixture
+def table() -> TimeSeriesTable:
+    return make_table()
+
+
+def write_project(root: Path, raw: dict[str, Any], table: TimeSeriesTable | None) -> Path:
+    """Create a project folder and return the scenario path."""
+    (root / "project.yaml").write_text("name: test\n", encoding="utf-8")
+    scenario_path = root / "scenarios" / "base.yaml"
+    scenario_path.parent.mkdir(parents=True)
+    scenario_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    if table is not None:
+        save_timeseries(table, root / "timeseries" / "base.parquet")
+    return scenario_path
+
+
+@pytest.fixture
+def project_scenario(tmp_path: Path, district_raw: dict[str, Any], table: TimeSeriesTable) -> Path:
+    return write_project(tmp_path, district_raw, table)

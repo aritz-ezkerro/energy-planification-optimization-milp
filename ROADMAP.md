@@ -13,18 +13,20 @@ Resultado: Python 3.12.16, `oemof.solph` 0.6.7, Pyomo 6.11, `highspy` 1.16 y pan
 
 **DoD:** `uv sync; uv run pytest; uv run ruff check .; uv run mypy src` pasan en Windows.
 
-## Fase 1 — Dominio, unidades e importación de datos  ← **actual**
+## Fase 1 — Dominio, unidades e importación de datos  ✅ completada 2026-11-27
+
+Resultado: 151 tests, cobertura del 98 % en `src/`. `milp-energy validate` e `import-ts` funcionan. Decisiones tomadas: el catálogo por defecto va dentro del paquete (`catalog: default`); `domain` puede importar `units`; la CHP usa `output_el` y `output_heat`; modo estricto o programático de unidades (`DATA_SCHEMA.md` §1).
 
 - `domain/`: modelos pydantic de `Scenario`, `Bus`, todos los tipos de componente del MVP y `Catalog`.
 - `units/`: parseo de cadenas con unidad y conversión a unidades internas.
 - `io/`: carga y guardado de YAML; importación CSV/Excel → Parquet + `.meta.yaml` (DST, 8784, NaN, formato europeo).
 - `catalog/`: carga, fusión con overrides y anualización (P-ANN).
 - `validation/`: comprobaciones de topología, rangos, series y holgura (ver `VALIDATION_PLAN.md` §5, paso 1).
-- Catálogo inicial `data/catalog/technologies.yaml` con todas las tecnologías del MVP (valores provisionales con `source`).
+- Catálogo inicial `src/milp_energy/catalog/data/technologies.yaml` con todas las tecnologías del MVP (valores provisionales con `source`).
 
 **DoD:** tests unitarios con cobertura ≥ 85 % en estos módulos; `milp-energy validate` funciona sobre un YAML de ejemplo.
 
-## Fase 2 — Compilador y resolución
+## Fase 2 — Compilador y resolución  ← **actual**
 
 - `compiler/builders/` para cada tipo de componente; `compiler/constraints/co2_cap.py`; holguras.
 - `solve/`: HiGHS y Gurobi, opciones, `.lp`, log, estados de terminación, reintento con holgura.

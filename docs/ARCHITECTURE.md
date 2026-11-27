@@ -38,9 +38,11 @@ Flujo de una ejecución:
 
 | Módulo | Puede importar | No puede importar |
 |---|---|---|
-| `domain` | stdlib, pydantic | todo lo demás del paquete, oemof |
-| `units`, `catalog`, `io` | `domain` | `compiler`, `solve`, oemof |
-| `validation` | `domain`, `catalog` | oemof |
+| `units` | `errors`, pint | todo lo demás del paquete (incluido `domain`) |
+| `domain` | stdlib, pydantic, pandas, `units`, `errors` | todo lo demás del paquete, oemof |
+| `catalog` | `domain`, `errors` | `compiler`, `solve`, oemof |
+| `io` | `domain`, `catalog`, `units` | `compiler`, `solve`, oemof |
+| `validation` | `domain`, `catalog` (`io` solo para anotaciones de tipo) | oemof |
 | `compiler` | `domain`, `catalog`, **oemof.solph**, pyomo | `results`, `viz`, `app` |
 | `solve` | `compiler`, pyomo, highspy | `viz`, `app` |
 | `results` | `domain`, `solve` (solo el tipo `RawResults`) | oemof |
@@ -73,7 +75,7 @@ projects/<proyecto>/
     base.meta.yaml           # unidad original, fuente y fecha de importación por columna
   results/<run_id>/          # ver DATA_SCHEMA.md §6
   runs.sqlite
-data/catalog/technologies.yaml  # catálogo por defecto; un proyecto puede tener su copia
+src/milp_energy/catalog/data/technologies.yaml  # catálogo por defecto ("catalog: default"); un proyecto puede tener su copia
 ```
 
 Los YAML y las series se pueden versionar con git; `results/` y `runs.sqlite` no.
