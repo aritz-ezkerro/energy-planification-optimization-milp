@@ -18,7 +18,8 @@ Minimizar el coste total anualizado (inversión + operación + CO₂) de un edif
 5. MILP: objetivo O-* y restricciones C-* (`docs/MATH_FORMULATION.md`).
 6. Resolución con HiGHS (gap 1 %), con arranque MIP desde la relajación LP (S-WARM); si es infactible, se reintenta con holguras para diagnosticar.
 7. Verificación V-* → 8. KPIs K-* (LCOE y LCOH por el método de la energía).
-9. Transversal: casos analíticos RC-1 a RC-12 y benchmarks de los demos.
+9. Escenarios: variantes y barridos (overrides por ruta sobre un base, resueltos antes de la fase 2) y comparación con K-ABAT.
+10. Transversal: casos analíticos RC-1 a RC-12, propiedades PR-1 a PR-4 y benchmarks de los demos.
 
 ### Procedimientos y criterios esenciales
 - Las fórmulas de `MATH_FORMULATION.md` son la referencia: no se cambian sin actualizar el documento y añadir un RC.
@@ -26,6 +27,7 @@ Minimizar el coste total anualizado (inversión + operación + CO₂) de un edif
 - La holgura está desactivada por defecto: solo entra al reintentar un modelo infactible (ADR 0006).
 - Todas las V-* son fatales salvo V-SLACK, que marca la ejecución como «no física».
 - K-COST $= Z -$ O-SLACK $+$ O-FOM-EX; $\sum_b \lambda_b D_b =$ K-COST.
+- K-ABAT usa el coste anualizado sin O-CO2, para comparar escenarios con precios de CO₂ distintos.
 
 ### Restricciones
 Un solo nodo, un año, paso de 1 h y sin clustering. Una inversión no convexa no admite capacidad existente (solph 0.6). El catálogo es provisional.

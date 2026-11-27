@@ -24,8 +24,10 @@ FASE 6. Resolución ──(infactible)──► reintento con holguras ──►
 FASE 7. Verificación física posterior (V-*)
             ↓
 FASE 8. Indicadores (K-*) y asignación de costes
+            ↓
+FASE 9. Análisis de escenarios: variantes y barridos (fases 1-8 por escenario) y comparación (K-ABAT)
 
-FASE 9 (transversal). Validación del método con casos de solución analítica (RC-*) y benchmarks
+FASE 10 (transversal). Validación del método: casos analíticos (RC-*), propiedades (PR-*) y benchmarks
 ```
 
 ## 3. Desarrollo por fases
@@ -37,6 +39,12 @@ FASE 9 (transversal). Validación del método con casos de solución analítica 
 **Procedimiento:** se definen los **buses** (nodos de balance), cada uno con un vector energético (electricidad, calor de baja temperatura, frío, gas natural). Después se conectan los **componentes**: importación y exportación de red, suministro de combustible, renovables, conversores (bomba de calor, caldera, resistencia, enfriadora, CHP), almacenamientos y demandas. A cada componente se le asigna una capacidad existente, o invertible hasta un máximo, y opcionalmente una operación on/off con carga mínima y arranques. Por último se fijan el horizonte (8760 pasos de 1 h), la tasa de descuento $r$, el precio del CO₂ y el tope anual de emisiones.
 
 **Información utilizada:** escenario YAML definido por el usuario. Cada magnitud lleva su unidad explícita.
+
+**Variantes y barridos:** un escenario derivado declara un escenario `base` y lo modifica por rutas de campo, p. ej. `constraints.co2_cap` o `components[pv].capacity.max`:
+- una **variante** aplica un conjunto de cambios;
+- un **barrido** genera un escenario por cada valor de un parámetro.
+
+Cada escenario derivado se resuelve a un escenario completo antes de la fase 2, así que sigue exactamente el mismo método que el base.
 
 **Resultado:** sistema completamente especificado, con referencias a series temporales y a tecnologías del catálogo.
 
@@ -57,7 +65,7 @@ FASE 9 (transversal). Validación del método con casos de solución analítica 
     - eliminación del 29 de febrero en años de 8784 h (P-LEAP);
     - huecos rechazados o, si se pide, interpolados linealmente.
   - Cada columna guarda su unidad original y su fuente.
-- **Catálogo tecnológico:** CAPEX, O&M fijo (fracción del CAPEX por año), coste variable, vida útil, eficiencias, C-rate, autodescarga y parámetros de Carnot. Los **valores actuales son provisionales**: órdenes de magnitud que hay que contrastar, por ejemplo con *DEA Technology Data*. Cada componente puede sobrescribirlos (*overrides*).
+- **Catálogo tecnológico:** CAPEX, O&M fijo (fracción del CAPEX por año), coste variable, vida útil, eficiencias, C-rate, autodescarga y parámetros de Carnot. Los **valores actuales son provisionales**: órdenes de magnitud que hay que contrastar, por ejemplo con *DEA Technology Data*. Cada componente puede sobrescribirlos (*overrides*), y un proyecto puede usar su propia copia del catálogo con valores revisados.
 - **Proyectos demo:** usan series **sintéticas**, deterministas (semilla 42) y de clima mediterráneo. La temperatura y la FV siguen ciclos estacionales y diarios con ruido. La demanda de calor es proporcional a $\max(0, 17-T)$ y la de frío a $\max(0, T-23)$. El precio de importación es el precio mayorista más 60 €/MWh de peajes, y el de exportación, el mayorista.
 
 **Unidades internas fijas:** MW, MWh, EUR, tCO₂eq, EUR/MWh, tCO₂eq/MWh y EUR/MW. Fuera de la entrada y la salida no hay conversiones.
@@ -195,7 +203,22 @@ El término de capital tiene la misma forma para la energía de los almacenamien
 
 **Resultado:** capacidades óptimas, despacho horario, costes, emisiones e indicadores. Se guardan junto con un manifiesto (hash de las entradas, versiones, estado, gap) que permite reproducir la ejecución.
 
-### FASE 9 (transversal). Validación del método
+### FASE 9. Análisis de escenarios y comparación
+
+**Objetivo:** cuantificar cómo cambian la solución y su coste al variar un supuesto (precio o tope de CO₂, límites de capacidad, precios…).
+
+**Procedimiento:**
+
+1. Cada variante o punto de barrido se optimiza por separado con las fases 1 a 8, sin compartir información entre ellos.
+2. Se comparan sus KPIs, sus capacidades y sus costes anualizados por tipo.
+3. Respecto a una ejecución de referencia, se calcula el **coste de abatimiento (K-ABAT)**: $\dfrac{C_s - C_{ref}}{E_{ref} - E_s}$ (EUR/tCO₂eq).
+   - $C$ es el K-COST anualizado **sin el término O-CO2**, para que ejecuciones con precios de CO₂ distintos comparen solo el coste de los recursos.
+   - $E$ es el K-CO2 anualizado.
+   - Queda indefinido si $|E_{ref}-E_s|\le 10^{-6}$ t.
+
+**Resultado:** una tabla comparativa de escenarios y la relación coste–emisiones. Un barrido de precio de CO₂ da puntos de esa curva y sus costes de abatimiento medios.
+
+### FASE 10 (transversal). Validación del método
 
 **Objetivo:** demostrar que el modelo reproduce resultados conocidos.
 
@@ -216,24 +239,38 @@ El término de capital tiene la misma forma para la energía de los almacenamien
 
 Además, una identidad de control para el método de la energía y **benchmarks** con los demos de 8760 h (objetivo: menos de 10 min y gap ≤ 1 %).
 
+**Propiedades (PR-1 a PR-4):** se comprueban sobre sistemas LP aleatorios de 48 h, generados con *hypothesis* de forma reproducible (25 ejemplos por propiedad). Esos sistemas pueden llegar a cero emisiones, así que cualquier tope ≥ 0 es factible sin holgura.
+
+- **PR-1:** subir el precio del CO₂ nunca aumenta las emisiones.
+- **PR-2:** endurecer el tope nunca reduce el coste.
+- **PR-3:** escalar por $k$ las demandas y todas las capacidades escala el objetivo por $k$ (tolerancia 10⁻⁵).
+- **PR-4:** todo sistema factible cumple V-BAL sin holgura.
+
 ## 4. Fórmulas, criterios y herramientas (resumen)
 
 | Elemento | Referencia |
 |---|---|
 | Notación completa, objetivo O-*, restricciones C-*, preprocesado P-*, W-PRORATE y KPIs K-* | `docs/MATH_FORMULATION.md` |
 | Unidades, series, catálogo y ficheros de resultados | `docs/DATA_SCHEMA.md` |
-| Comprobaciones V-*, casos RC-* y benchmarks | `docs/VALIDATION_PLAN.md` |
+| Comprobaciones V-*, casos RC-*, propiedades PR-* y benchmarks | `docs/VALIDATION_PLAN.md` |
+| Variantes y barridos (rutas de override, puntos de un barrido) | `docs/DATA_SCHEMA.md` §3 |
 | Decisiones (dominio propio compilado a solph, HiGHS, unidades fijas, holguras de diagnóstico) | `docs/adr/` |
 | Herramientas | *oemof.solph* (formulación), Pyomo (modelo algebraico), HiGHS o Gurobi (MILP), *pint* (unidades) |
 
 ## 5. Resultado metodológico
 
-La cadena completa está operativa, de los datos a los indicadores verificados: escenario → validación → preprocesado → MILP → resolución con reintento → verificación V-* → KPIs y resultados persistidos con manifiesto reproducible. Los doce casos analíticos se reproducen con precisión de 1e-9. El demo de edificio (8760 h) alcanza el óptimo con gap 0. El demo de distrito (8760 h, 8760 binarias de operación) también cumple el criterio: con el arranque MIP alcanza un gap del 0,006 % en menos de 10 min (sin él, se quedaba en el 1,76 % al agotar el tiempo). Si una ejecución para antes del gap objetivo, se marca como `succeeded_suboptimal`.
+La cadena completa está operativa, de los datos a los indicadores verificados: escenario → validación → preprocesado → MILP → resolución con reintento → verificación V-* → KPIs y resultados persistidos con manifiesto reproducible. Los doce casos analíticos se reproducen con precisión de 1e-9. El demo de edificio (8760 h) alcanza el óptimo con gap 0. El demo de distrito (8760 h, 8760 binarias de operación) también cumple el criterio: con el arranque MIP alcanza un gap del 0,006 % en menos de 10 min (sin él, se quedaba en el 1,76 % al agotar el tiempo). Si una ejecución para antes del gap objetivo, se marca como `succeeded_suboptimal`. Las propiedades PR-1 a PR-4 se cumplen en todos los ejemplos generados.
+
+Un barrido de cinco precios de CO₂ (0 a 200 EUR/t) sobre el demo de distrito da resultados coherentes con la teoría:
+- las emisiones bajan de forma monótona, de 2318 a 1280 tCO₂/a;
+- el coste sin CO₂ sube de 1,137 a 1,208 M EUR/a;
+- el coste de abatimiento medio respecto a 0 EUR/t crece de 23 a 69 EUR/t;
+- el coste marginal entre dos puntos seguidos queda entre sus dos precios (p. ej. unos 124 EUR/t entre 100 y 150).
 
 ## 6. Aspectos pendientes
 
 - Sustituir los valores provisionales del catálogo por datos con fuente verificada.
-- Variantes, barridos paramétricos, comparación de escenarios y coste de abatimiento, junto con las propiedades PR-1 a PR-4 (monotonía frente al precio y al tope de CO₂, y homogeneidad).
+- Un barrido varía un solo parámetro cada vez: no hay barridos multiparámetro ni análisis de sensibilidad o de incertidumbre.
 - Fuera del MVP: días tipo, multinodo y redes de calor, inversión multiperiodo, nuevos vectores, tarifas con término de potencia, frontera de Pareto coste–CO₂ y conectores de datos reales.
 
 <!-- END RESUMEN METODOLOGICO -->
