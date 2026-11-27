@@ -15,6 +15,11 @@ import plotly.graph_objects as go
 from milp_energy.viz.figures import COST_TYPES_ES, OTHER_COLOR, SURFACE, _layout, color_map
 
 
+def _tick(label: str) -> str:
+    """Run label on two lines ("precio_co2 · co2_price=50 EUR/t"), so ticks stay horizontal."""
+    return label.replace(" · ", "<br>", 1)
+
+
 def comparison_bar_figure(
     values: pd.Series, labels: Mapping[str, str], *, title: str, unit: str, dark: bool = False
 ) -> go.Figure:
@@ -23,7 +28,7 @@ def comparison_bar_figure(
     names = [labels.get(str(i), str(i)) for i in values.index]
     fig = go.Figure(
         go.Bar(
-            x=names,
+            x=[_tick(n) for n in names],
             y=values.to_numpy(dtype=float),
             marker={
                 "color": [colors.get(n, OTHER_COLOR) for n in names],
@@ -33,6 +38,7 @@ def comparison_bar_figure(
         )
     )
     fig.update_layout(showlegend=False, bargap=0.4)
+    fig.update_xaxes(tickangle=0)
     return _layout(fig, title, unit)
 
 
@@ -51,7 +57,7 @@ def comparison_costs_figure(
         rows = rows.reindex(order).fillna(0.0)
         fig.add_trace(
             go.Bar(
-                x=[labels[r] for r in order],
+                x=[_tick(labels[r]) for r in order],
                 y=rows.to_numpy(),
                 name=name,
                 marker={"color": colors[name], "line": {"width": 2, "color": SURFACE[dark]}},
@@ -59,6 +65,7 @@ def comparison_costs_figure(
             )
         )
     fig.update_layout(barmode="relative", bargap=0.4)
+    fig.update_xaxes(tickangle=0)
     return _layout(fig, "Coste anualizado por tipo", "EUR/a")
 
 

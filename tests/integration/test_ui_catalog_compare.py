@@ -226,6 +226,8 @@ def test_comparison_figures(two_runs: tuple[Path, str, str]) -> None:
     fig = viz.comparison_costs_figure(data.costs, labels)
     assert list(fig.data[0].x) == ["base", "caro"]
     assert fig.layout.barmode == "relative"
+    two_lines = viz.comparison_costs_figure(data.costs, {cheap: "s · p=1", dear: "s · p=2"})
+    assert list(two_lines.data[0].x) == ["s<br>p=1", "s<br>p=2"]
     fig = viz.comparison_capacities_figure(data.capacities, labels, unit="MW")
     assert [t.name for t in fig.data] == ["base", "caro"]
     fig = viz.comparison_bar_figure(data.kpis["co2_t_per_a"], labels, title="Emisiones", unit="t")

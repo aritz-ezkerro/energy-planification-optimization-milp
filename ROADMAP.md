@@ -65,7 +65,7 @@ Avance:
 
 **DoD:** UC-1 a UC-9 se completan solo desde la UI (criterio de aceptación 3 del PRD). Cumplido salvo la parte de UC-7 que es de la Fase 5: crear variantes y barridos (comparar ejecuciones ya está en la página Comparar).
 
-## Fase 5 — Escenarios, variantes y barridos  ← **actual**
+## Fase 5 — Escenarios, variantes y barridos  ✅ completada 2026-11-27
 
 - Overrides por ruta, barridos en lote, página de comparación y coste de abatimiento entre escenarios.
 - Tests de propiedades PR-1 a PR-4.
@@ -75,9 +75,9 @@ Avance:
 - [x] UI: pestañas Variantes y Barridos en Escenario, lanzamiento de barridos en Ejecutar y selección de un barrido en Comparar. El coste de abatimiento K-ABAT ya estaba en Comparar.
 - [x] La cola de ejecuciones avanza sola (`JobManager.start_polling`), sin depender de la página abierta.
 - [x] PR-1 a PR-4 con hypothesis (`tests/reference_cases/test_pr_properties.py`).
-- [ ] DoD sobre el demo de distrito.
+- [x] DoD sobre el demo de distrito.
 
-**DoD:** un barrido de 5 precios de CO₂ sobre el demo de distrito se lanza y compara desde la UI. **MVP completo.**
+**DoD:** un barrido de 5 precios de CO₂ sobre el demo de distrito se lanza y compara desde la UI. **MVP completo.** Cumplido: se crea en Escenario › Barridos, se lanza en Ejecutar (5 ejecuciones en cola, de unos 6-7 min cada una) y se compara en Comparar. Con 0, 50, 100, 150 y 200 EUR/t, las emisiones bajan de 2318 a 1280 tCO₂/a, el coste sin CO₂ sube de 1,137 a 1,208 M EUR/a, el coste de abatimiento medio frente a 0 EUR/t va de 23 a 69 EUR/t, y todos los gaps quedan por debajo del 0,03 %.
 
 ## Fase 6+ — Post-MVP (orden por decidir)
 
