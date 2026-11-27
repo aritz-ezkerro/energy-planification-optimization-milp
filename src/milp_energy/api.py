@@ -101,13 +101,14 @@ def create_project(root: Path, *, template: Template | None = None, name: str = 
     }
     created = [root / PROJECT_FILE]
     created[0].write_text(
-        yaml.safe_dump(project, sort_keys=False, allow_unicode=True), encoding="utf-8"
+        yaml.safe_dump(project, sort_keys=False, allow_unicode=True), encoding="utf-8", newline="\n"
     )
     if template is not None:
         scenario_path = root / "scenarios" / "base.yaml"
         scenario_path.write_text(
             yaml.safe_dump(_template_scenario(template), sort_keys=False, allow_unicode=True),
             encoding="utf-8",
+            newline="\n",
         )
         created.append(scenario_path)
         created.append(save_timeseries(synthetic_timeseries(template), root / TIMESERIES_FILE))
@@ -306,6 +307,7 @@ def _raw_manifest(raw: RawResults) -> dict[str, Any]:
         "retried_with_slack": raw.retried_with_slack,
         "slack_total_MWh": float(raw.slack_energy().sum()) if raw.has_solution else None,
         "messages": raw.messages,
+        "solver_details": raw.solver_details,
     }
 
 

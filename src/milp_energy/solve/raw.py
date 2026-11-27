@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any
 
 import pandas as pd
 
@@ -69,6 +70,8 @@ class RawResults:
     #: index t, columns flow_id with start-up costs: start-up indicator (0/1).
     startups: pd.DataFrame = field(default_factory=pd.DataFrame)
     messages: list[str] = field(default_factory=list)
+    #: Extra solver information for the manifest (e.g. MIP start: relaxation bound and time).
+    solver_details: dict[str, Any] = field(default_factory=dict)
 
     @property
     def has_solution(self) -> bool:

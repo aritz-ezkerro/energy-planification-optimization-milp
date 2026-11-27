@@ -21,6 +21,7 @@ from milp_energy.errors import (
     UnboundedModelError,
 )
 from milp_energy.solve.raw import RawResults, SolveStatus
+from milp_energy.solve.warm_start import OnOffFlow, solve_highs
 
 log = logging.getLogger(__name__)
 
@@ -115,11 +116,20 @@ def solve_compiled(
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             try:
-                results = model.solve(
-                    solver=solver_name,
-                    allow_nonoptimal=True,
-                    cmdline_options=options,
-                )
+                if solver_name == "highs":
+                    info = solve_highs(
+                        model,
+                        options,
+                        flows=_on_off_flows(compiled),
+                        warm_start=config.warm_start,
+                        output_dir=output_dir,
+                    )
+                else:
+                    info = dict(
+                        model.solve(
+                            solver=solver_name, allow_nonoptimal=True, cmdline_options=options
+                        ).solver
+                    )
             except (ValueError, RuntimeError) as exc:
                 raise SolverNotAvailableError(f"solver '{config.name}' failed: {exc}") from exc
     finally:
@@ -130,7 +140,6 @@ def solve_compiled(
         log.warning("solver: %s", msg)
     messages += pyomo_log.messages
 
-    info = results.solver
     tc = str(info.get("termination_condition", "unknown"))
     best = _float_or_none(info.get("best_feasible_objective"))
     status = _status(tc, best, bool(info.get("optimal", False)))
@@ -150,6 +159,11 @@ def solve_compiled(
         co2_price=compiled.co2_price,
         messages=messages,
         fixed_om_existing=dict(compiled.fixed_om_existing),
+        solver_details={
+            k: info[k]
+            for k in ("warm_start", "relaxation_bound", "relaxation_seconds", "start_binaries")
+            if k in info
+        },
     )
     _model_size(model, raw)
     raw.flow_table = _flow_table(compiled)
@@ -184,6 +198,14 @@ class _CollectingHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         self.messages.append(f"pyomo: {record.getMessage()}")
+
+
+def _on_off_flows(compiled: CompiledModel) -> list[OnOffFlow]:
+    return [
+        OnOffFlow(*compiled.flow_nodes[fid], spec.min_load, spec.nominal_capacity)
+        for fid, spec in compiled.flows.items()
+        if spec.nonconvex
+    ]
 
 
 def _model_size(model: Any, raw: RawResults) -> None:

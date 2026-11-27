@@ -58,7 +58,9 @@ def dump_scenario(scenario: Scenario, path: Path) -> None:
     """Write a scenario as YAML with explicit units (re-loadable in strict mode)."""
     data = scenario.model_dump(mode="json", exclude_none=True)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    path.write_text(
+        yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8", newline="\n"
+    )
 
 
 def load_bundle(scenario_path: Path) -> ScenarioBundle:

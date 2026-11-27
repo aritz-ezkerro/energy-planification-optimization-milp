@@ -2,7 +2,7 @@
 
 Aplicación local en Python para optimizar la descarbonización de sistemas energéticos (edificio y distrito) mediante MILP, usando `oemof.solph` como motor de formulación y HiGHS como solver por defecto.
 
-**Estado actual:** Fases 0, 1 y 2 completadas (bootstrap; dominio, unidades, catálogo, series y validación; compilador a solph, resolución y comprobaciones V-*). Siguiente: Fase 3 (KPIs, persistencia, CLI y registro de ejecuciones). Consulta `ROADMAP.md`.
+**Estado actual:** Fases 0 a 3 completadas (dominio, unidades, catálogo y series; compilador y resolución con arranque MIP; comprobaciones V-*; KPIs, persistencia, ejecuciones en segundo plano, CLI y demos). Siguiente: Fase 4 (UI Streamlit). Consulta `ROADMAP.md`.
 
 <!-- BEGIN RESUMEN: CONTEXTO METODOLÓGICO -->
 
@@ -16,7 +16,7 @@ Minimizar el coste total anualizado (inversión + operación + CO₂) de un edif
 3. Validación previa (topología, rangos, coherencia, no acotación).
 4. Preprocesado: anualidad P-ANN, COP de Carnot P-COP y prorrateo W-PRORATE ($w=|T|\Delta t/8760$).
 5. MILP: objetivo O-* y restricciones C-* (`docs/MATH_FORMULATION.md`).
-6. Resolución con HiGHS (gap 1 %); si es infactible, se reintenta con holguras para diagnosticar.
+6. Resolución con HiGHS (gap 1 %), con arranque MIP desde la relajación LP (S-WARM); si es infactible, se reintenta con holguras para diagnosticar.
 7. Verificación V-* → 8. KPIs K-* (LCOE y LCOH por el método de la energía).
 9. Transversal: casos analíticos RC-1 a RC-12 y benchmarks de los demos.
 
@@ -28,7 +28,7 @@ Minimizar el coste total anualizado (inversión + operación + CO₂) de un edif
 - K-COST $= Z -$ O-SLACK $+$ O-FOM-EX; $\sum_b \lambda_b D_b =$ K-COST.
 
 ### Restricciones
-Un solo nodo, un año, paso de 1 h y sin clustering. Una inversión no convexa no admite capacidad existente (solph 0.6). El catálogo es provisional. El demo de distrito aún no alcanza gap ≤ 1 % en 600 s.
+Un solo nodo, un año, paso de 1 h y sin clustering. Una inversión no convexa no admite capacidad existente (solph 0.6). El catálogo es provisional.
 
 ### Documentación
 Consultar `docs/resumen.md` para conocer la metodología completa y actualizada.
@@ -57,7 +57,7 @@ Si un cambio contradice uno de estos documentos, **actualiza el documento en el 
 
 ### Peculiaridades de solph 0.6 ya verificadas
 
-- HiGHS se invoca con `model.solve(solver="highs")`: solph usa directamente la API appsi de Pyomo. **No** uses `"appsi_highs"`, porque pasa por `SolverFactory(solver_io=...)` y falla.
+- HiGHS se resuelve con `solve/warm_start.py::solve_highs`, que llama directamente a `pyomo.contrib.appsi.solvers.Highs` en lugar de a `model.solve(...)`. Así puede pasar a HiGHS una solución inicial (S-WARM). Gurobi sigue usando `model.solve(solver="gurobi")`. **No** uses `"appsi_highs"`: pasa por `SolverFactory(solver_io=...)` y falla.
 - `model.solve()` devuelve un objeto `solph.Results`. Estado, objetivo y gap están en `results.solver["optimal" | "termination_condition" | "objective" | "gap"]`, y los flujos en `results["flow"]` (columnas `(nodo_origen, nodo_destino)`). `solph.processing.results` y `Model.results()` están obsoletos: no los uses.
 - Si el resultado no es óptimo, `solve()` lanza `RuntimeError` salvo que se pase `allow_nonoptimal=True`. `solve/` lo llama con `allow_nonoptimal=True` y traduce el estado a `SolveStatus`, o a `InfeasibleModelError`.
 - `solve/runner.py` lee los resultados directamente de las variables Pyomo de solph, no de `solph.Results`:
@@ -65,7 +65,7 @@ Si un cambio contradice uno de estos documentos, **actualiza el documento en el 
   - `InvestmentFlowBlock.invest` es la capacidad **nueva**, mientras que `InvestNonConvexFlowBlock.invest` es la capacidad **total**;
   - `storage_content[n, t]` se indexa en `TIMEPOINTS` (0..N), y el instante `t+1` es el final del paso `t`.
 - Los bloques de solph pueden existir **vacíos**, sin variables: usa `getattr(block, "status", None)`, nunca `block.status` directamente.
-- Opciones de HiGHS vía `cmdline_options`: `mip_rel_gap`, `time_limit`, `threads` y `log_file`. La salida de consola de HiGHS va al `logging` de Python.
+- Opciones de HiGHS (`highs_options` de appsi): `mip_rel_gap`, `time_limit`, `threads` y `log_file`. La salida de consola de HiGHS va al `logging` de Python. Al pasar una solución inicial, las variables sin valor (`None`) se envían como indefinidas y HiGHS completa el resto con un LP.
 - `NonConvex` asume la unidad apagada antes de $t=0$ (`initial_status=0`): encenderla en $t=0$ cuenta un arranque.
 - `Investment(nonconvex=True)` no admite `existing`, y `InvestNonConvexFlowBlock` ignora `existing`. `validation` lo impide con un error explícito.
 

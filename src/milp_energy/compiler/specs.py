@@ -47,6 +47,8 @@ class FlowSpec:
     investment_id: str | None = None
     nonconvex: bool = False
     startup_cost: float = 0.0
+    #: Minimum load (fraction of capacity) of an on/off flow (C-OP-NC-2).
+    min_load: float = 0.0
     #: Availability profile pi_{f,t}: upper bound (C-CAP) or fixed value (C-FIX) per step.
     profile: FloatArray | None = None
     #: True if the flow is fixed to the profile (C-FIX), False if bounded by it (C-CAP).

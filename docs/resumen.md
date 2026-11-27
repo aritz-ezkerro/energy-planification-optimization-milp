@@ -144,11 +144,17 @@ El término de capital tiene la misma forma para la energía de los almacenamien
 **Procedimiento:**
 
 1. Se resuelve con **HiGHS**, o con Gurobi si está disponible. Por defecto, el gap MIP es del 1 % y el límite de tiempo de 600 s.
+   - **Arranque MIP (S-WARM)**, solo si hay binarias on/off:
+     - primero se resuelve la relajación LP;
+     - las binarias se redondean: $u_t=1$ si $P^{LP}_t>0$ y $P^{LP}_t\ge \tfrac12\,\underline u\,\overline P^{LP}$; los arranques se derivan de $u$, y las inversiones binarias valen 1 si $\hat P^{LP}>0$;
+     - HiGHS recibe esos valores como solución inicial, completa el resto con un LP y resuelve el MILP.
+
+     No cambia el óptimo, solo la rapidez con que se alcanza y se demuestra.
 2. Las **holguras** están desactivadas por defecto. Su penalización solo domina los costes variables, no los de inversión, así que con holguras activas el optimizador podría preferirlas a invertir.
 3. Si el modelo es **infactible**, se reintenta automáticamente con holguras en todos los buses. Esa segunda resolución localiza qué buses y horas carecen de energía o tienen energía de sobra.
 4. Un modelo no acotado, o sin solución dentro del límite de tiempo, se notifica como error.
 
-**Resultado:** flujos, capacidades, contenidos de almacenamiento, binarias, objetivo, cota y gap.
+**Resultado:** flujos, capacidades, contenidos de almacenamiento, binarias, objetivo, cota y gap. Si el solver para antes de alcanzar el gap objetivo, la ejecución se marca `succeeded_suboptimal`.
 
 ### FASE 7. Verificación física posterior
 
@@ -222,11 +228,10 @@ Además, una identidad de control para el método de la energía y **benchmarks*
 
 ## 5. Resultado metodológico
 
-La cadena completa está operativa, de los datos a los indicadores verificados: escenario → validación → preprocesado → MILP → resolución con reintento → verificación V-* → KPIs y resultados persistidos con manifiesto reproducible. Los doce casos analíticos se reproducen con precisión de 1e-9. El demo de edificio (8760 h) alcanza el óptimo con gap 0. El demo de distrito (8760 h, 8760 binarias de operación) obtiene una solución válida, que pasa todas las V-*, pero agota el límite de tiempo con un gap del 1,76 %. Por tanto, **todavía no cumple el criterio de gap ≤ 1 %**.
+La cadena completa está operativa, de los datos a los indicadores verificados: escenario → validación → preprocesado → MILP → resolución con reintento → verificación V-* → KPIs y resultados persistidos con manifiesto reproducible. Los doce casos analíticos se reproducen con precisión de 1e-9. El demo de edificio (8760 h) alcanza el óptimo con gap 0. El demo de distrito (8760 h, 8760 binarias de operación) también cumple el criterio: con el arranque MIP alcanza un gap del 0,006 % en menos de 10 min (sin él, se quedaba en el 1,76 % al agotar el tiempo). Si una ejecución para antes del gap objetivo, se marca como `succeeded_suboptimal`.
 
 ## 6. Aspectos pendientes
 
-- Hacer que el demo de distrito alcance un gap ≤ 1 % dentro del límite de tiempo (ajuste de la formulación o del solver) y distinguir en el estado las soluciones con el gap objetivo de las detenidas por tiempo.
 - Sustituir los valores provisionales del catálogo por datos con fuente verificada.
 - Variantes, barridos paramétricos, comparación de escenarios y coste de abatimiento, junto con las propiedades PR-1 a PR-4 (monotonía frente al precio y al tope de CO₂, y homogeneidad).
 - Fuera del MVP: días tipo, multinodo y redes de calor, inversión multiperiodo, nuevos vectores, tarifas con término de potencia, frontera de Pareto coste–CO₂ y conectores de datos reales.

@@ -48,6 +48,7 @@ solver:
     enabled: false              # true solo para diagnosticar (ADR 0006)
     auto_retry: true              # si es infactible, se resuelve de nuevo con holgura
     penalty: "1e5 EUR/MWh"
+  warm_start: true              # solo HiGHS: arranque MIP redondeado desde la relajación LP (MATH_FORMULATION S-WARM)
   write_lp: true
 
 timeseries: timeseries/distrito_base.parquet   # relativa a la raíz del proyecto (carpeta con project.yaml)
@@ -257,6 +258,6 @@ Campos comunes: `category`, `name`, `capex` (o `capex_energy`/`capex_power` en a
 | `costs.parquet` | `component_id, cost_type (capex/fom/var/co2/startup/slack), value_EUR` en el horizonte; `fom` incluye O-FOM-EX y la exportación aparece como `var` negativo |
 | `kpis.json` | los KPI de `MATH_FORMULATION.md` §7 |
 | `balance_check.json` | error máximo absoluto y relativo por bus, resultado ok/fallo y el resultado de todas las comprobaciones V-* |
-| `model.lp`, `solver.log` | auditoría |
+| `model.lp`, `solver.log` | auditoría (`solver_relaxation.log`: log de la relajación LP cuando se usa `warm_start`) |
 | `process.log` | salida del proceso hijo (solo en ejecuciones en segundo plano, `jobs/`) |
 | `results.xlsx` | hojas: KPIs, Capacidades, Costes, Flujos horarios (formato ancho) |

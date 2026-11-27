@@ -36,17 +36,18 @@ Resultado: 151 tests, cobertura del 98 % en `src/`. `milp-energy validate` e `im
 
 **DoD:** todos los RC pasan; revisión del agente `milp-formulation-reviewer` sin hallazgos bloqueantes.
 
-## Fase 3 — Resultados, KPIs, CLI y registro de ejecuciones  ← **actual**
+## Fase 3 — Resultados, KPIs, CLI y registro de ejecuciones  ✅
 
 - `results/kpis.py` (K-*), persistencia completa de `results/<run_id>/` y `results.xlsx`.
-- Pendiente de la revisión de la Fase 2: V-SLACK y estado `succeeded_with_slack`; guardar el `fom` de la capacidad existente en `specs` para O-FOM-EX (prorrateado con $w$); V-CONV (comprobación de C-CONV/C-FIX); recoger en `raw.messages` los avisos de Pyomo emitidos por `logging`.
+- Pendientes de la revisión de la Fase 2, ya resueltos: V-SLACK y estado `succeeded_with_slack`, O-FOM-EX prorrateado, V-CONV y V-FIX, y los avisos de Pyomo en `raw.messages`.
+- Arranque MIP redondeado desde la relajación LP (S-WARM) y estado `succeeded_suboptimal`.
 - `jobs/`: proceso hijo, `runs.sqlite`, cancelación y timeout.
 - `cli.py`: `init`, `import-ts`, `validate`, `run`, `list-runs` y `export`.
 - Proyectos demo `projects/demo_building` y `projects/demo_district` con datos sintéticos.
 
-**DoD:** el demo de distrito se resuelve en menos de 10 min con gap ≤ 1 % y genera todos los ficheros de `DATA_SCHEMA.md` §6. **Primera entrega usable (solo CLI).**
+**DoD:** el demo de distrito se resuelve en menos de 10 min con gap ≤ 1 % y genera todos los ficheros de `DATA_SCHEMA.md` §6. **Primera entrega usable (solo CLI).** Cumplido: 466 s y gap 0,006 % con S-WARM (`uv run pytest -m benchmark`).
 
-## Fase 4 — UI Streamlit
+## Fase 4 — UI Streamlit  ← **actual**
 
 - Las 7 páginas de `ARCHITECTURE.md` §5 y los gráficos de `viz/` (Sankey, despacho apilado, estado de carga, capacidades, costes, heatmaps).
 - Log en vivo y cancelación desde la UI.

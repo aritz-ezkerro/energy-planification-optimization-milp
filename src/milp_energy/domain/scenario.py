@@ -80,6 +80,9 @@ class SolverConfig(_Strict):
     time_limit: Seconds = 600.0
     threads: int = Field(default=0, ge=0)
     slack: SlackConfig = SlackConfig()
+    #: HiGHS only: MIP start rounded from the LP relaxation when there are on/off binaries
+    #: (MATH_FORMULATION S-WARM). Does not change the optimum, only how fast it is reached.
+    warm_start: bool = True
     write_lp: bool = True
 
 

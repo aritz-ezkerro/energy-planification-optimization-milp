@@ -112,6 +112,16 @@ El coste total anualizado que se informa es $Z$ − O-SLACK + O-FOM-EX.
 - **Holguras (C-BAL):** se implementan como una `Source` `_slack_shortage__<bus>` y un `Sink` `_slack_excess__<bus>` por bus, con coste $M^{slack}$. Las holguras no emiten, así que un tope de CO₂ imposible de cumplir aparece como uso de holgura de déficit.
 - **Importación y exportación simultáneas:** si $c^{var}_{exp} < c^{var}_{imp}$ en todo $t$, el óptimo no las combina y no se añade binaria. Si algún precio de exportación supera al de importación en la misma hora, `validation` lanza un aviso. Opción futura: binaria de exclusión (`C-GRID-EXCL`, fuera del MVP).
 
+### Estrategia de resolución (S-WARM)
+
+No cambia el modelo ni su óptimo; solo cómo llega HiGHS a él. Con binarias on/off (C-OP-NC), la relajación LP satisface trivialmente la carga mínima: basta con $u_{f,t} = P_{f,t}/\overline{P}^{max}_f$ fraccionario. En horizontes de 8760 h, los heurísticos de HiGHS pueden quedarse con un primer incumbente pobre. Por eso, con `solver.warm_start: true` (por defecto) y HiGHS:
+
+1. Se resuelve la relajación LP, con las binarias en $[0,1]$ y como mucho la mitad de `time_limit`.
+2. Se redondean las binarias: $u_{f,t} = 1$ si $P^{LP}_{f,t} > 0$ y $P^{LP}_{f,t} \ge \tfrac{1}{2}\,\underline{u}_f\,\overline{P}^{LP}_f$, y 0 en otro caso. Los arranques y paradas se derivan de $u$ (con $u_{f,-1}=0$). Las binarias de inversión valen $y_f = 1$ si $\hat P^{LP}_f > 0$.
+3. Solo esos valores enteros se pasan a HiGHS como solución inicial. HiGHS completa las variables continuas con un LP y, si la solución resultante es factible, la usa como incumbente. Después resuelve el MILP con el tiempo restante.
+
+Si la relajación es infactible o no acotada, el MILP también lo es y no se resuelve de nuevo. En el demo de distrito (8760 binarias), el gap pasa del 1,76 % (sin solución inicial, al agotar los 600 s) a < 0,01 %.
+
 ## 6. Preprocesado (fuera del solver)
 
 | ID | Cálculo |

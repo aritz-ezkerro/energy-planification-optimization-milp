@@ -190,7 +190,9 @@ def resolved_scenario(scenario: Scenario, catalog: Catalog) -> dict[str, Any]:
 
 
 def write_json(path: Path, data: dict[str, Any]) -> None:
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    path.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False, default=str), encoding="utf-8", newline="\n"
+    )
 
 
 def write_results(
@@ -207,6 +209,7 @@ def write_results(
     (run_dir / RESOLVED_SCENARIO).write_text(
         yaml.safe_dump(resolved_scenario(scenario, catalog), sort_keys=False, allow_unicode=True),
         encoding="utf-8",
+        newline="\n",
     )
     flows_long(raw, scenario).to_parquet(run_dir / FLOWS, index=False)
     storage_long(raw).to_parquet(run_dir / STORAGE, index=False)

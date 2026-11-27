@@ -111,6 +111,7 @@ def save_timeseries(table: TimeSeriesTable, path: Path) -> Path:
     _meta_path(parquet).write_text(
         yaml.safe_dump(table.meta.model_dump(), sort_keys=False, allow_unicode=True),
         encoding="utf-8",
+        newline="\n",
     )
     return parquet
 

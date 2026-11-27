@@ -58,9 +58,9 @@ Se verificará con un test de arquitectura (`tests/unit/test_architecture.py`) q
 
 - Cada ejecución es un **proceso hijo**: `python -m milp_energy.cli run <scenario.yaml> --run-id <id>`. Aislar el proceso evita que una fuga de memoria de Pyomo o un cuelgue del solver tumbe la UI, y permite cancelar con `terminate()`.
 - `api.submit_run` valida, registra la ejecución como `queued` y la entrega a `jobs.JobManager`. El hijo actualiza el registro (`running` y estado final). El gestor, con `poll()`, arranca las ejecuciones en cola, aplica el timeout (`timeout`), cancela (`cancelled`) y marca como `failed` un hijo que termina sin escribir su estado. La salida del hijo va a `results/<run_id>/process.log`.
-- La CLI `run` ejecuta en primer plano y también registra la ejecución. Códigos de salida: 0 `succeeded`, 3 `succeeded_with_slack`, 4 `infeasible`, 5 `failed`, 1 escenario no válido.
+- La CLI `run` ejecuta en primer plano y también registra la ejecución. Códigos de salida: 0 `succeeded`, 3 `succeeded_with_slack`, 4 `infeasible`, 5 `failed`, 6 `succeeded_suboptimal`, 1 escenario no válido.
 - Registro en `projects/<p>/runs.sqlite`, tabla `runs(run_id, scenario, variant, status, created_at, started_at, finished_at, objective, mip_gap, message, pid)`.
-- Estados: `queued → running → (succeeded | succeeded_with_slack | infeasible | failed | cancelled | timeout)`.
+- Estados: `queued → running → (succeeded | succeeded_with_slack | succeeded_suboptimal | infeasible | failed | cancelled | timeout)`. `succeeded_suboptimal` indica una solución válida, que pasa las V-*, pero con la que el solver paró (límite de tiempo) antes de alcanzar `solver.mip_gap`.
 - El log del solver se escribe en `results/<run_id>/solver.log`; la UI lo lee de forma incremental.
 - Concurrencia: por defecto 1 ejecución a la vez (el solver ya usa varios hilos). Se puede configurar.
 - `run_id` = `YYYYMMDD-HHMMSS-<hash8 de las entradas>`.
