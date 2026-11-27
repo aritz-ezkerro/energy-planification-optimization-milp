@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Resultados y artefactos de ejecución
+projects/*/results/
+projects/*/runs.sqlite
+*.lp
+*.log
+
+# Licencias de solvers y secretos
+gurobi.lic
+.env
+
+# Claude Code (ajustes locales)
+.claude/settings.local.json
+
+# Sistema
+Thumbs.db
+.DS_Store

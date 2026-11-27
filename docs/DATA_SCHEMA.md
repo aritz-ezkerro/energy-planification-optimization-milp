@@ -1,0 +1,250 @@
+# Esquema de datos — milp_energy
+
+`schema_version: 1`. Cualquier cambio incompatible incrementa la versión y añade una migración en `io/migrations.py`.
+
+## 1. Unidades
+
+**Internas (fijas):** MW, MWh, EUR, tCO2eq, EUR/MWh, tCO2eq/MWh, EUR/MW, EUR/MWh (capacidad energética), °C, adimensional (`-`).
+
+**En la entrada:** cualquier unidad compatible que entienda `pint`, declarada explícitamente.
+
+- En las series, en la cabecera: `demand_el [kW]`, `price_import [EUR/MWh]`, `ef_grid [kg/kWh]` (el CO2eq se sobreentiende en las columnas `ef_*`), `t_ambient [degC]`, `pv_cf [-]`.
+- En el catálogo y el YAML, como cadena con número y unidad: `"1100 EUR/kW"`, `"0.202 t/MWh"`, `"25 a"`. Un número sin unidad se interpreta en la unidad interna **solo** en los campos que no admiten ambigüedad: fracciones (`-`), años y tasas. En el resto da error.
+
+## 2. Escenario (`scenarios/<nombre>.yaml`)
+
+```yaml
+schema_version: 1
+name: distrito_base
+description: Distrito residencial de 300 viviendas, escenario base
+scale: district                 # building | district
+catalog: data/catalog/technologies.yaml   # ruta relativa al proyecto o al repo
+
+time:
+  year: 2025                    # solo para etiquetar; el modelo siempre usa 8760 pasos
+  periods: 8760
+  timestep: "1 h"
+  timezone: Europe/Madrid       # para mostrar resultados en hora local
+
+economics:
+  discount_rate: 0.05
+  co2_price: "80 EUR/t"
+
+constraints:
+  co2_cap: "1500 t"             # tCO2eq/año; null = sin tope (C-CO2)
+
+solver:
+  name: highs                   # highs | gurobi
+  mip_gap: 0.01
+  time_limit: "600 s"
+  threads: 0                    # 0 = automático
+  slack:
+    enabled: true
+    penalty: "1e5 EUR/MWh"
+  write_lp: true
+
+timeseries: timeseries/distrito_base.parquet
+
+buses:
+  - {id: el,   carrier: electricity}
+  - {id: heat, carrier: heat_lt}
+  - {id: cold, carrier: cold}
+  - {id: gas,  carrier: natural_gas}
+
+components:
+  - id: grid_import
+    type: grid_import
+    bus: el
+    price: ts:price_import
+    emission_factor: ts:ef_grid
+    max_power: "5 MW"
+
+  - id: grid_export
+    type: grid_export
+    bus: el
+    price: ts:price_export      # ingreso positivo; el compilador lo pone con signo negativo en el coste
+    max_power: "5 MW"
+
+  - id: gas_supply
+    type: commodity
+    bus: gas
+    price: "45 EUR/MWh"
+    emission_factor: "0.202 t/MWh"
+
+  - id: pv
+    type: renewable
+    bus: el
+    technology: pv_rooftop      # referencia al catálogo
+    profile: ts:pv_cf           # factor de capacidad [-]
+    curtailable: true
+    capacity: {existing: "0.2 MW", invest: true, max: "3 MW"}
+
+  - id: hp
+    type: heat_pump
+    input: el
+    output: heat
+    technology: heat_pump_air_water
+    cop: ts:cop_hp              # opcional; si falta se calcula con P-COP desde t_ambient
+    capacity: {existing: "0 MW", invest: true, max: "4 MW"}   # sobre la salida térmica
+    operation: {nonconvex: true, min_load: 0.3}
+
+  - id: boiler
+    type: boiler
+    input: gas
+    output: heat
+    technology: gas_boiler
+    capacity: {existing: "3 MW", invest: false}
+
+  - id: chiller
+    type: chiller
+    input: el
+    output: cold
+    technology: chiller_air
+    capacity: {existing: "0 MW", invest: true, max: "2 MW"}
+
+  - id: battery
+    type: storage
+    bus: el
+    technology: li_ion
+    capacity: {existing_energy: "0 MWh", invest: true, max_energy: "10 MWh"}
+
+  - id: tes
+    type: storage
+    bus: heat
+    technology: water_tank
+    capacity: {existing_energy: "0 MWh", invest: true, max_energy: "40 MWh"}
+
+  - id: demand_el
+    type: demand
+    bus: el
+    profile: ts:demand_el       # MW tras la conversión
+
+  - id: demand_heat
+    type: demand
+    bus: heat
+    profile: ts:demand_heat
+
+  - id: demand_cold
+    type: demand
+    bus: cold
+    profile: ts:demand_cold
+```
+
+### Tipos de componente del MVP
+
+| `type` | Campos específicos | Convención de capacidad |
+|---|---|---|
+| `grid_import` | `bus`, `price`, `emission_factor`, `max_power` | flujo red→bus |
+| `grid_export` | `bus`, `price`, `max_power` | flujo bus→red |
+| `commodity` | `bus`, `price`, `emission_factor`, `max_power?` | flujo de suministro |
+| `renewable` | `bus`, `technology`, `profile`, `curtailable` | potencia pico (salida) |
+| `heat_pump` | `input`, `output`, `technology`, `cop?` | salida térmica |
+| `boiler` | `input`, `output`, `technology` | salida térmica |
+| `electric_heater` | `input`, `output`, `technology` | salida térmica |
+| `chiller` | `input`, `output`, `technology`, `eer?` | salida de frío |
+| `chp` | `input`, `outputs: {el, heat}`, `technology` | salida eléctrica |
+| `storage` | `bus`, `technology` | capacidad energética (MWh); potencia por C-rate |
+| `demand` | `bus`, `profile` | perfil absoluto (MW) |
+
+**Valores:** número con unidad, o `ts:<columna>` para referenciar una serie. Cualquier parámetro del catálogo puede sobrescribirse en el componente con `overrides: {capex: "900 EUR/kW"}`.
+
+**`capacity`:** `existing` (por defecto 0), `invest` (bool), `min` (tamaño mínimo si se instala, que activa la inversión no convexa), `max` (**obligatorio** si `invest: true`) y `fixed_cost` (coste fijo de instalación, que también activa la no convexidad).
+
+**`operation`:** `nonconvex` (bool), `min_load` (fracción), `startup_cost` (EUR/arranque), `max_startups` (por año).
+
+## 3. Variantes y barridos
+
+```yaml
+# scenarios/variants/co2_cap_500.yaml
+base: ../base.yaml
+name: co2_cap_500
+overrides:
+  constraints.co2_cap: "500 t"
+  components[pv].capacity.max: "5 MW"
+```
+
+```yaml
+# scenarios/sweeps/co2_price.yaml
+base: ../base.yaml
+name: sweep_co2_price
+parameter: economics.co2_price
+values: ["0 EUR/t", "50 EUR/t", "100 EUR/t", "150 EUR/t", "200 EUR/t"]
+```
+
+Rutas de override: notación con puntos, y `components[<id>]` para seleccionar un componente por id.
+
+## 4. Series temporales
+
+**Importación (CSV o Excel):**
+
+- La primera columna es `timestamp` (ISO 8601 **con desfase horario** o en UTC, p. ej. `2025-01-01T00:00:00+01:00`) **o** `hour` (entero de 0 a 8759).
+- Las marcas temporales sin zona horaria se rechazan, salvo que se pase `--timezone` en la importación. En ese caso se localizan con `ambiguous="infer"` y se informa del cambio de hora.
+- La marca indica el **inicio** del intervalo.
+- 8784 valores → se elimina el 29 de febrero (P-LEAP). Cualquier otra longitud distinta de 8760 da error.
+- Si hay NaN, error con la lista de filas. No se interpola en silencio. La opción `--fill linear` es explícita y queda registrada en `.meta.yaml`.
+- CSV en UTF-8 con separador `,` y decimal `.`; con `--sep ";" --decimal ","` se admite el formato europeo.
+
+**Almacenamiento interno:** `timeseries/<nombre>.parquet` en formato ancho, índice entero 0..8759 y valores en unidades internas. Al lado, `<nombre>.meta.yaml`:
+
+```yaml
+columns:
+  demand_el: {unit_internal: MW, unit_source: kW, source: "medida contador 2024", imported_at: 2026-11-27}
+  pv_cf: {unit_internal: "-", unit_source: "-", source: "PVGIS 2020, 30º sur"}
+```
+
+**Rangos que se validan:** factores de capacidad en [0, 1]; demandas ≥ 0; COP en [1, 10]; factores de emisión en [0, 2] t/MWh; precios en [−500, 5000] EUR/MWh (aviso fuera de [−50, 1000]).
+
+## 5. Catálogo tecnológico (`data/catalog/technologies.yaml`)
+
+```yaml
+catalog_version: 1
+technologies:
+  pv_rooftop:
+    category: renewable
+    name: FV en cubierta
+    capex: "1100 EUR/kW"
+    fom: "1.5 %/a"          # % del CAPEX al año → se convierte a EUR/(MW·a)
+    vom: "0 EUR/MWh"
+    lifetime: "25 a"
+    source: "VALOR PROVISIONAL — verificar con DEA Technology Data"
+  heat_pump_air_water:
+    category: heat_pump
+    capex: "900 EUR/kW"
+    fom: "2 %/a"
+    lifetime: "20 a"
+    carnot_efficiency: 0.45
+    sink_temperature: "55 degC"
+    cop_max: 6
+    source: "VALOR PROVISIONAL — verificar"
+  li_ion:
+    category: storage
+    capex_energy: "300 EUR/kWh"
+    capex_power: "0 EUR/kW"
+    fom: "1 %/a"
+    lifetime: "15 a"
+    efficiency_charge: 0.95
+    efficiency_discharge: 0.95
+    self_discharge: "0.0001 1/h"
+    c_rate_charge: "0.5 1/h"
+    c_rate_discharge: "0.5 1/h"
+    min_soc: 0.1
+    source: "VALOR PROVISIONAL — verificar"
+```
+
+Campos comunes: `category`, `name`, `capex` (o `capex_energy`/`capex_power` en almacenamiento), `fom`, `vom`, `lifetime`, `efficiency` (o los campos específicos de cada tipo), `fixed_cost?`, `min_size?` y `source` (**obligatorio**). Todos los valores iniciales son provisionales hasta que se revisen con la fuente indicada.
+
+## 6. Resultados (`results/<run_id>/`)
+
+| Fichero | Contenido |
+|---|---|
+| `manifest.json` | `run_id`, escenario, variante, hash SHA-256 de (YAML resuelto + Parquet + catálogo), versiones (`milp_energy`, `oemof.solph`, `pyomo`, solver), solver y opciones, estado de terminación, objetivo, cota dual, gap, tiempos (compilación, resolución, postproceso), nº de variables (continuas y binarias) y restricciones, holgura total |
+| `scenario.resolved.yaml` | escenario con el catálogo fusionado y los overrides aplicados |
+| `flows.parquet` | formato largo: `t, flow_id, source, target, carrier, value_MW` |
+| `storage.parquet` | `t, storage_id, energy_MWh, charge_MW, discharge_MW` |
+| `status.parquet` | `t, flow_id, on` (binarias de operación) |
+| `capacities.parquet` | `component_id, flow_id, existing_MW, new_MW, total_MW, installed (bool)` (MWh en almacenamiento) |
+| `costs.parquet` | `component_id, cost_type (capex/fom/var/co2/slack), value_EUR` |
+| `kpis.json` | los KPI de `MATH_FORMULATION.md` §7 |
+| `balance_check.json` | error máximo absoluto y relativo por bus, resultado ok/fallo |
+| `model.lp`, `solver.log` | auditoría |
+| `results.xlsx` | hojas: KPIs, Capacidades, Costes, Flujos horarios (formato ancho) |

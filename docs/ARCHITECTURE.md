@@ -1,0 +1,99 @@
+# Arquitectura — milp_energy
+
+## 1. Visión general
+
+```
+               ┌──────────────┐     ┌──────────────┐
+               │  Streamlit   │     │   CLI typer  │
+               │   (app/)     │     │   (cli.py)   │
+               └──────┬───────┘     └──────┬───────┘
+                      └─────────┬──────────┘
+                                ▼
+                      ┌───────────────────┐
+                      │  api.py (fachada) │
+                      └─────────┬─────────┘
+       ┌───────────────┬────────┼───────────┬───────────────┐
+       ▼               ▼        ▼           ▼               ▼
+   io/ + units/    scenarios/  jobs/     results/          viz/
+   (YAML, CSV,     (overrides, (SQLite,  (KPIs, checks,   (Plotly,
+    Parquet)        sweeps)    procesos)  export)          puro)
+       │               │        │           ▲
+       ▼               ▼        ▼           │
+   domain/  ──►  validation/ ──► compiler/ ──► solve/ ──► RawResults
+   (pydantic)                   (solph)      (HiGHS/Gurobi)
+                    catalog/ ───┘
+```
+
+Flujo de una ejecución:
+
+1. `io` carga el YAML del escenario y las series; `units` convierte a unidades internas.
+2. `scenarios` aplica los overrides (si es una variante) y genera un `Scenario` (pydantic) **resuelto**: catálogo fusionado y referencias `ts:` sustituidas por series.
+3. `validation` comprueba topología, rangos y series. Si hay errores, `ScenarioValidationError` con todos los problemas juntos.
+4. `compiler` construye el `solph.EnergySystem` y el `solph.Model`, y añade las restricciones propias (p. ej. el tope de CO₂). Devuelve también un `ComponentMap` que traduce los ids de dominio a objetos de solph.
+5. `solve` escribe el `.lp`, resuelve, captura el log y comprueba el estado de terminación. Devuelve `RawResults` (flujos, capacidades, estados de carga, binarias, objetivo, gap y estado) en estructuras pandas indexadas por id de dominio, ya sin objetos de solph.
+6. `results` calcula los KPIs, ejecuta `assert_energy_balance` y detecta holguras activas. Persiste en `projects/<p>/results/<run_id>/`.
+7. `viz` genera las figuras a partir de los resultados persistidos.
+
+## 2. Reglas de dependencia
+
+| Módulo | Puede importar | No puede importar |
+|---|---|---|
+| `domain` | stdlib, pydantic | todo lo demás del paquete, oemof |
+| `units`, `catalog`, `io` | `domain` | `compiler`, `solve`, oemof |
+| `validation` | `domain`, `catalog` | oemof |
+| `compiler` | `domain`, `catalog`, **oemof.solph**, pyomo | `results`, `viz`, `app` |
+| `solve` | `compiler`, pyomo, highspy | `viz`, `app` |
+| `results` | `domain`, `solve` (solo el tipo `RawResults`) | oemof |
+| `viz` | `results`, plotly | streamlit, oemof |
+| `api` | todo lo anterior | streamlit |
+| `app/` | `milp_energy.api`, `milp_energy.viz` | el resto |
+
+Se verificará con un test de arquitectura (`tests/unit/test_architecture.py`) que analiza los imports con `ast`.
+
+## 3. Ejecución en segundo plano (`jobs/`)
+
+- Cada ejecución es un **proceso hijo**: `python -m milp_energy.cli run <scenario.yaml> --run-id <id>`. Aislar el proceso evita que una fuga de memoria de Pyomo o un cuelgue del solver tumbe la UI, y permite cancelar con `terminate()`.
+- Registro en `projects/<p>/runs.sqlite`, tabla `runs(run_id, scenario, variant, status, created_at, started_at, finished_at, objective, mip_gap, message, pid)`.
+- Estados: `queued → running → (succeeded | succeeded_with_slack | infeasible | failed | cancelled | timeout)`.
+- El log del solver se escribe en `results/<run_id>/solver.log`; la UI lo lee de forma incremental.
+- Concurrencia: por defecto 1 ejecución a la vez (el solver ya usa varios hilos). Se puede configurar.
+- `run_id` = `YYYYMMDD-HHMMSS-<hash8 de las entradas>`.
+
+## 4. Persistencia
+
+```
+projects/<proyecto>/
+  project.yaml               # nombre, descripción, escala por defecto, catálogo usado
+  scenarios/
+    base.yaml
+    variants/co2_cap_500.yaml   # overrides sobre base
+    sweeps/co2_price.yaml       # definición del barrido
+  timeseries/
+    base.parquet             # series en unidades internas, índice 0..8759
+    base.meta.yaml           # unidad original, fuente y fecha de importación por columna
+  results/<run_id>/          # ver DATA_SCHEMA.md §6
+  runs.sqlite
+data/catalog/technologies.yaml  # catálogo por defecto; un proyecto puede tener su copia
+```
+
+Los YAML y las series se pueden versionar con git; `results/` y `runs.sqlite` no.
+
+## 5. UI Streamlit (`app/`)
+
+App multipágina:
+
+1. **Proyecto:** crear o abrir proyecto, crear escenario desde plantilla (edificio o distrito).
+2. **Escenario:** editar buses, componentes, economía, restricciones y solver con formularios que generan el YAML. Vista del grafo (solo lectura).
+3. **Series:** subir CSV o Excel, previsualizar, ver la validación y los heatmaps.
+4. **Catálogo:** consultar y editar tecnologías.
+5. **Ejecutar:** lanzar escenario, variante o barrido; cola, log en vivo y cancelación.
+6. **Resultados:** KPIs, capacidades, costes, Sankey, despacho y estado de carga. Diagnóstico de holguras.
+7. **Comparar:** tabla y gráficos de N ejecuciones.
+
+`st.session_state` solo guarda ids (proyecto, escenario, run_id). Los datos se leen con `api` y se cachean con `st.cache_data`, usando como clave `run_id` o el hash del fichero.
+
+## 6. Puntos de extensión
+
+- **Nuevo tipo de componente:** modelo en `domain/components.py` + *builder* en `compiler/builders/` registrado en `COMPONENT_BUILDERS` + entrada en `MATH_FORMULATION.md` + caso de referencia. Ver la skill `add-component-type`.
+- **Nueva restricción global:** función en `compiler/constraints/` que recibe `(model, scenario, component_map)` y está registrada en `GLOBAL_CONSTRAINTS`.
+- **Nuevo solver:** entrada en `solve/solvers.py` con el mapeo de opciones genéricas (gap, tiempo, hilos) a las opciones del solver.

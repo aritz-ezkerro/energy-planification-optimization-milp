@@ -1,0 +1,70 @@
+# ROADMAP — milp_energy
+
+Cada fase termina con su *Definition of Done* (DoD) cumplida y los tests en verde. No se empieza una fase sin cerrar la anterior, salvo que se indique otra cosa.
+
+## Fase 0 — Bootstrap  ✅ completada 2026-11-27
+
+Resultado: Python 3.12.16, `oemof.solph` 0.6.7, Pyomo 6.11, `highspy` 1.16 y pandas 3.1. La prueba de humo (`tests/integration/test_smoke_solph_highs.py`) y el test de arquitectura pasan; ruff y mypy estricto están limpios.
+
+- `git init`, `.gitignore`, `pyproject.toml` con `uv`, estructura `src/milp_energy/`, `tests/`, `app/`.
+- Dependencias fijadas: comprobar la última versión estable de `oemof.solph` compatible con Python 3.12 y `highspy`, y fijarla en `uv.lock`.
+- `ruff`, `mypy`, `pytest`, `pre-commit` configurados. Test de arquitectura de imports.
+- Prueba de humo: un modelo solph mínimo (1 bus, 1 fuente, 1 demanda) resuelto con HiGHS desde pytest.
+
+**DoD:** `uv sync; uv run pytest; uv run ruff check .; uv run mypy src` pasan en Windows.
+
+## Fase 1 — Dominio, unidades e importación de datos  ← **actual**
+
+- `domain/`: modelos pydantic de `Scenario`, `Bus`, todos los tipos de componente del MVP y `Catalog`.
+- `units/`: parseo de cadenas con unidad y conversión a unidades internas.
+- `io/`: carga y guardado de YAML; importación CSV/Excel → Parquet + `.meta.yaml` (DST, 8784, NaN, formato europeo).
+- `catalog/`: carga, fusión con overrides y anualización (P-ANN).
+- `validation/`: comprobaciones de topología, rangos, series y holgura (ver `VALIDATION_PLAN.md` §5, paso 1).
+- Catálogo inicial `data/catalog/technologies.yaml` con todas las tecnologías del MVP (valores provisionales con `source`).
+
+**DoD:** tests unitarios con cobertura ≥ 85 % en estos módulos; `milp-energy validate` funciona sobre un YAML de ejemplo.
+
+## Fase 2 — Compilador y resolución
+
+- `compiler/builders/` para cada tipo de componente; `compiler/constraints/co2_cap.py`; holguras.
+- `solve/`: HiGHS y Gurobi, opciones, `.lp`, log, estados de terminación, reintento con holgura.
+- `RawResults` independiente de solph.
+- `results/checks.py`: V-BAL, V-STO, V-CYC, V-CAP, V-OBJ y V-CO2.
+- Casos de referencia RC-1 a RC-7.
+
+**DoD:** todos los RC pasan; revisión del agente `milp-formulation-reviewer` sin hallazgos bloqueantes.
+
+## Fase 3 — Resultados, KPIs, CLI y registro de ejecuciones
+
+- `results/kpis.py` (K-*), persistencia completa de `results/<run_id>/` y `results.xlsx`.
+- `jobs/`: proceso hijo, `runs.sqlite`, cancelación y timeout.
+- `cli.py`: `init`, `import-ts`, `validate`, `run`, `list-runs` y `export`.
+- Proyectos demo `projects/demo_building` y `projects/demo_district` con datos sintéticos.
+
+**DoD:** el demo de distrito se resuelve en menos de 10 min con gap ≤ 1 % y genera todos los ficheros de `DATA_SCHEMA.md` §6. **Primera entrega usable (solo CLI).**
+
+## Fase 4 — UI Streamlit
+
+- Las 7 páginas de `ARCHITECTURE.md` §5 y los gráficos de `viz/` (Sankey, despacho apilado, estado de carga, capacidades, costes, heatmaps).
+- Log en vivo y cancelación desde la UI.
+
+**DoD:** UC-1 a UC-9 se completan solo desde la UI (criterio de aceptación 3 del PRD).
+
+## Fase 5 — Escenarios, variantes y barridos
+
+- Overrides por ruta, barridos en lote, página de comparación y coste de abatimiento entre escenarios.
+- Tests de propiedades PR-1 a PR-4.
+
+**DoD:** un barrido de 5 precios de CO₂ sobre el demo de distrito se lanza y compara desde la UI. **MVP completo.**
+
+## Fase 6+ — Post-MVP (orden por decidir)
+
+- Días tipo con `tsam` y almacenamiento estacional entre periodos.
+- Multinodo (NTC) y redes de calor.
+- Multiperiodo de inversión 2025–2050 con catálogo por año.
+- Vectores: H₂, biomasa, movilidad eléctrica (V2G), CCS.
+- Tarifas con término de potencia (periodos P1–P6).
+- Multiobjetivo con ε-restricción (frontera de Pareto coste–CO₂).
+- Conectores de datos (PVGIS, renewables.ninja, ENTSO-E, ESIOS, `demandlib`).
+- Escala regional o nacional (reevaluar ADR 0001 si hace falta linopy).
+- Informe HTML o PDF y precios sombra (LP con las enteras fijadas).
