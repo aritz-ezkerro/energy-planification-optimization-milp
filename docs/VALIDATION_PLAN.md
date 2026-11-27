@@ -19,11 +19,13 @@ Marcadores de pytest: `solver`, `slow`. La CI y los pre-commit rápidos ejecutan
 | V-STO | Evolución del almacenamiento coherente con C-STO-1 recalculada fuera del solver | ≤ 1e-6 · máx(1, capacidad) MWh |
 | V-CYC | Nivel final = nivel inicial | ≤ 1e-6 · capacidad |
 | V-CAP | $P_{f,t} \le \overline{P}_f(1+10^{-6})$ | – |
+| V-CONV | Salidas de cada conversor = $\eta \cdot$ entrada (C-CONV) | ≤ 1e-6 · máx(1, pico) MW |
+| V-FIX | Flujos fijos (demandas, renovables no curtailables) = perfil (C-FIX) | ≤ 1e-6 · máx(1, pico) MW |
 | V-OBJ | Objetivo recalculado desde los resultados (costes de `costs.parquet`) = objetivo del solver | ≤ 1e-6 relativo |
 | V-CO2 | Emisiones recalculadas ≤ tope | ≤ 1e-6 relativo |
-| V-SLACK | Holgura total > 1e-6 MWh → estado `succeeded_with_slack` y aviso en la UI (**Fase 3**, junto con los estados de ejecución; en la Fase 2 está disponible como `RawResults.slack_used` y `slack_energy()`) | – |
+| V-SLACK | Holgura total > 1e-6 MWh → estado `succeeded_with_slack` (informativa, no hace fallar la ejecución) | – |
 
-Si falla V-BAL, V-STO, V-OBJ o V-CO2, la ejecución se marca como `failed` (posible error del compilador) y se conservan todos los ficheros para depurar.
+Todas salvo V-SLACK son **fatales** (`results.FATAL_CHECKS`): si falla una, la ejecución se marca como `failed` (posible error del compilador) y se conservan todos los ficheros para depurar.
 
 ## 3. Casos de referencia (solución analítica)
 
@@ -59,4 +61,4 @@ Parámetros redondos y `mip_gap = 0`. Cada caso es un test de Python en `tests/r
 
 ## 6. Rendimiento (benchmark, no bloqueante)
 
-`tests/benchmarks/` con los proyectos demo de edificio y distrito: se registran el tiempo y el gap en `benchmarks.csv` para detectar regresiones de rendimiento.
+`tests/benchmarks/` con los proyectos demo de edificio y distrito (8760 h, datos sintéticos de `scenarios/templates.py`): se registran el tiempo y el gap en `tests/benchmarks/benchmarks.csv` (local, no versionado) para detectar regresiones de rendimiento. Están excluidos de la ejecución por defecto y se lanzan con `uv run pytest -m benchmark`. Límites: < 10 min y gap ≤ 1 %.

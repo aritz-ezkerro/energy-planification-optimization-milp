@@ -4,6 +4,37 @@ Aplicación local en Python para optimizar la descarbonización de sistemas ener
 
 **Estado actual:** Fases 0, 1 y 2 completadas (bootstrap; dominio, unidades, catálogo, series y validación; compilador a solph, resolución y comprobaciones V-*). Siguiente: Fase 3 (KPIs, persistencia, CLI y registro de ejecuciones). Consulta `ROADMAP.md`.
 
+<!-- BEGIN RESUMEN: CONTEXTO METODOLÓGICO -->
+
+## Metodología del proyecto
+
+Minimizar el coste total anualizado (inversión + operación + CO₂) de un edificio o distrito con un MILP horario de un año, decidiendo capacidades y despacho, con un tope de CO₂ opcional, y verificar físicamente la solución.
+
+### Secuencia metodológica
+1. Sistema y escenario (buses por vector, componentes, horizonte, economía).
+2. Datos: series horarias del usuario (o sintéticas en los demos) y catálogo (provisional), en unidades internas.
+3. Validación previa (topología, rangos, coherencia, no acotación).
+4. Preprocesado: anualidad P-ANN, COP de Carnot P-COP y prorrateo W-PRORATE ($w=|T|\Delta t/8760$).
+5. MILP: objetivo O-* y restricciones C-* (`docs/MATH_FORMULATION.md`).
+6. Resolución con HiGHS (gap 1 %); si es infactible, se reintenta con holguras para diagnosticar.
+7. Verificación V-* → 8. KPIs K-* (LCOE y LCOH por el método de la energía).
+9. Transversal: casos analíticos RC-1 a RC-12 y benchmarks de los demos.
+
+### Procedimientos y criterios esenciales
+- Las fórmulas de `MATH_FORMULATION.md` son la referencia: no se cambian sin actualizar el documento y añadir un RC.
+- Los términos anuales y el tope de CO₂ se multiplican por $w$; `max_startups` pasa a $\lceil w N\rceil$; $u_{-1}=0$.
+- La holgura está desactivada por defecto: solo entra al reintentar un modelo infactible (ADR 0006).
+- Todas las V-* son fatales salvo V-SLACK, que marca la ejecución como «no física».
+- K-COST $= Z -$ O-SLACK $+$ O-FOM-EX; $\sum_b \lambda_b D_b =$ K-COST.
+
+### Restricciones
+Un solo nodo, un año, paso de 1 h y sin clustering. Una inversión no convexa no admite capacidad existente (solph 0.6). El catálogo es provisional. El demo de distrito aún no alcanza gap ≤ 1 % en 600 s.
+
+### Documentación
+Consultar `docs/resumen.md` para conocer la metodología completa y actualizada.
+
+<!-- END RESUMEN: CONTEXTO METODOLÓGICO -->
+
 ## Documentos de referencia (léelos antes de tocar la zona correspondiente)
 
 | Si vas a tocar... | Lee primero |
@@ -56,8 +87,12 @@ uv run pytest -m "not slow"               # tests rápidos
 uv run pytest tests/reference_cases       # casos de referencia analíticos
 uv run ruff check . ; uv run ruff format .
 uv run mypy src
-uv run milp-energy validate projects/demo/scenarios/base.yaml
-uv run milp-energy run projects/demo/scenarios/base.yaml
+uv run pytest -m benchmark               # demos de 8760 h (< 10 min, gap <= 1 %)
+uv run milp-energy init projects/mi_proyecto --template district   # o building
+uv run milp-energy validate projects/demo_district/scenarios/base.yaml
+uv run milp-energy run projects/demo_district/scenarios/base.yaml
+uv run milp-energy list-runs projects/demo_district
+uv run milp-energy export <run_id> salida/ --project projects/demo_district --format xlsx
 uv run streamlit run app/streamlit_app.py
 ```
 
@@ -74,9 +109,9 @@ src/milp_energy/
   validation/  # comprobaciones previas a la optimización (topología, rangos, series)
   compiler/    # dominio -> solph.EnergySystem + restricciones propias. ÚNICO módulo que importa oemof
   solve/       # ejecución del solver, opciones, holguras, diagnóstico
-  results/     # extracción de resultados, KPIs, comprobaciones de balance, exportación
-  scenarios/   # overrides sobre el escenario base y barridos paramétricos
-  jobs/        # ejecuciones en segundo plano y registro de ejecuciones en SQLite
+  results/     # comprobaciones V-* (checks.py), KPIs K-* (kpis.py), ficheros y Excel (export.py)
+  scenarios/   # plantillas con datos sintéticos (templates.py); overrides y barridos (fase 5)
+  jobs/        # procesos hijo (manager.py) y registro de ejecuciones runs.sqlite (registry.py)
   viz/         # funciones puras que devuelven figuras Plotly
   api.py       # fachada de servicios que usan la CLI y la UI
   cli.py       # typer
@@ -129,3 +164,4 @@ docs/
 - `.claude/agents/validation-engineer.md`: diseña casos de referencia analíticos y escribe tests de validación física.
 - `.claude/agents/docs-sync.md`: comprueba que los documentos de `docs/` siguen reflejando el código y los actualiza.
 - `.claude/skills/add-component-type/`: lista de pasos para añadir un nuevo tipo de componente o tecnología de principio a fin.
+- `.claude/skills/resumen/` (`/resumen`): reconstruye la metodología en `docs/resumen.md` y actualiza el bloque «Metodología del proyecto» de este fichero.

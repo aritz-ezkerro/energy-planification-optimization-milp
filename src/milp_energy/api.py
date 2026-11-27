@@ -2,13 +2,45 @@
 
 from __future__ import annotations
 
+import hashlib
+import logging
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from typing import Any
 
+import yaml
+
+from milp_energy import __version__
 from milp_energy.domain import TimeSeriesTable
-from milp_energy.errors import ScenarioValidationError
-from milp_energy.io import import_timeseries, load_bundle, save_timeseries
+from milp_energy.errors import (
+    InfeasibleModelError,
+    MilpEnergyError,
+    NoSolutionError,
+    ScenarioValidationError,
+    UnboundedModelError,
+)
+from milp_energy.io import ScenarioBundle, import_timeseries, load_bundle, save_timeseries
+from milp_energy.io.scenario_files import PROJECT_FILE
 from milp_energy.io.timeseries import FillMethod
+from milp_energy.jobs import JobManager, RunRecord, RunRegistry, RunStatus
+from milp_energy.jobs.registry import now
+from milp_energy.results import compute_kpis, cost_table, failed_fatal, run_checks
+from milp_energy.results.export import MANIFEST, export_run, write_json, write_results
+from milp_energy.scenarios.templates import TIMESERIES_FILE, Template, synthetic_timeseries
+from milp_energy.scenarios.templates import template_scenario as _template_scenario
+from milp_energy.solve import RawResults, SolveStatus, solve_scenario
 from milp_energy.validation import ValidationReport, validate_bundle
+
+log = logging.getLogger(__name__)
+
+RESULTS_DIR = "results"
+_VERSIONED_PACKAGES = ("oemof.solph", "pyomo", "highspy", "pandas")
+
+
+# --- validation and time series ------------------------------------------------------------
 
 
 def validate_scenario_file(scenario_path: Path) -> ValidationReport:
@@ -47,3 +79,266 @@ def import_timeseries_file(
         source_label=source_label,
     )
     return save_timeseries(table, destination), table
+
+
+# --- projects --------------------------------------------------------------------------------
+
+
+def create_project(root: Path, *, template: Template | None = None, name: str = "") -> list[Path]:
+    """Create the project folders; with a template, also ``scenarios/base.yaml`` and series.
+
+    Refuses to overwrite an existing ``project.yaml``.
+    """
+    if (root / PROJECT_FILE).exists():
+        raise MilpEnergyError(f"{root / PROJECT_FILE} already exists; choose another folder")
+    for sub in ("scenarios", "timeseries", RESULTS_DIR):
+        (root / sub).mkdir(parents=True, exist_ok=True)
+    project = {
+        "name": name or root.name,
+        "description": f"Proyecto creado con la plantilla '{template}'" if template else "",
+        "scale": template or "district",
+        "catalog": "default",
+    }
+    created = [root / PROJECT_FILE]
+    created[0].write_text(
+        yaml.safe_dump(project, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
+    if template is not None:
+        scenario_path = root / "scenarios" / "base.yaml"
+        scenario_path.write_text(
+            yaml.safe_dump(_template_scenario(template), sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+        created.append(scenario_path)
+        created.append(save_timeseries(synthetic_timeseries(template), root / TIMESERIES_FILE))
+    return created
+
+
+# --- runs ----------------------------------------------------------------------------------
+
+
+@dataclass
+class RunSummary:
+    run_id: str
+    status: RunStatus
+    run_dir: Path
+    objective: float | None = None
+    gap: float | None = None
+    message: str = ""
+    kpis: dict[str, Any] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+
+
+def _sha256(*parts: bytes) -> str:
+    digest = hashlib.sha256()
+    for part in parts:
+        digest.update(hashlib.sha256(part).digest())
+    return digest.hexdigest()
+
+
+def input_hash(bundle: ScenarioBundle) -> str:
+    """SHA-256 of (resolved scenario + time series + catalogue)."""
+    series = b""
+    if bundle.timeseries is not None:
+        series = bundle.timeseries.data.to_csv(index=False).encode("utf-8")
+        series += bundle.timeseries.meta.model_dump_json().encode("utf-8")
+    return _sha256(
+        bundle.scenario.model_dump_json().encode("utf-8"),
+        series,
+        bundle.catalog.model_dump_json().encode("utf-8"),
+    )
+
+
+def make_run_id(digest: str, results_dir: Path) -> str:
+    """``YYYYMMDD-HHMMSS-<hash8>``, with a numeric suffix if that folder already exists."""
+    base = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{digest[:8]}"
+    run_id, n = base, 2
+    while (results_dir / run_id).exists():
+        run_id, n = f"{base}-{n}", n + 1
+    return run_id
+
+
+def _versions(solver: str) -> dict[str, str]:
+    out = {"milp_energy": __version__}
+    for pkg in _VERSIONED_PACKAGES:
+        try:
+            out[pkg] = version(pkg)
+        except PackageNotFoundError:  # pragma: no cover
+            out[pkg] = "not installed"
+    if solver == "gurobi":
+        try:
+            out["gurobipy"] = version("gurobipy")
+        except PackageNotFoundError:  # pragma: no cover
+            out["gurobipy"] = "not installed"
+    return out
+
+
+def _load_valid(scenario_path: Path) -> tuple[ScenarioBundle, ValidationReport]:
+    bundle = load_bundle(scenario_path)
+    report = validate_bundle(bundle)
+    report.raise_for_errors()
+    return bundle, report
+
+
+def run_scenario(
+    scenario_path: Path,
+    *,
+    run_id: str | None = None,
+    variant: str | None = None,
+) -> RunSummary:
+    """Validate, solve, check and persist a scenario in ``results/<run_id>/``.
+
+    The run is recorded in ``runs.sqlite`` (created as ``running`` unless ``run_id`` was already
+    registered by :func:`submit_run`). Validation errors raise ScenarioValidationError before
+    any run is recorded; solver outcomes (infeasible, failed...) are returned in the summary.
+    """
+    bundle, report = _load_valid(scenario_path)
+    scenario = bundle.scenario
+    results_dir = bundle.project_root / RESULTS_DIR
+    digest = input_hash(bundle)
+    run_id = run_id or make_run_id(digest, results_dir)
+    run_dir = results_dir / run_id
+    registry = RunRegistry.for_project(bundle.project_root)
+    if registry.get(run_id) is None:
+        registry.create(run_id, str(scenario_path), status=RunStatus.RUNNING, variant=variant)
+    registry.update(run_id, status=RunStatus.RUNNING, started_at=now())
+
+    summary = RunSummary(run_id, RunStatus.FAILED, run_dir, warnings=list(report.warnings))
+    manifest: dict[str, Any] = {
+        "run_id": run_id,
+        "scenario": scenario.name,
+        "scenario_file": str(scenario_path),
+        "variant": variant,
+        "input_sha256": digest,
+        "versions": _versions(scenario.solver.name),
+        "solver": scenario.solver.model_dump(mode="json"),
+        "started_at": now(),
+    }
+    raw: RawResults | None = None
+    try:
+        raw = solve_scenario(scenario, bundle.catalog, bundle.timeseries, output_dir=run_dir)
+        _postprocess(raw, bundle, summary, manifest)
+    except InfeasibleModelError as exc:
+        summary.status, summary.message = RunStatus.INFEASIBLE, str(exc)
+    except (UnboundedModelError, NoSolutionError, MilpEnergyError) as exc:
+        summary.status, summary.message = RunStatus.FAILED, str(exc)
+    except Exception as exc:
+        summary.status, summary.message = RunStatus.FAILED, f"{type(exc).__name__}: {exc}"
+        log.exception("run %s failed", run_id)
+    finally:
+        if raw is not None:
+            summary.objective, summary.gap = raw.objective, raw.gap
+            manifest.update(_raw_manifest(raw))
+        manifest |= {"status": str(summary.status), "message": summary.message}
+        manifest["finished_at"] = now()
+        run_dir.mkdir(parents=True, exist_ok=True)
+        write_json(run_dir / MANIFEST, manifest)
+        registry.update(
+            run_id,
+            status=summary.status,
+            finished_at=now(),
+            objective=summary.objective,
+            mip_gap=summary.gap,
+            message=summary.message or None,
+        )
+    return summary
+
+
+def _postprocess(
+    raw: RawResults, bundle: ScenarioBundle, summary: RunSummary, manifest: dict[str, Any]
+) -> None:
+    """KPIs, V-* checks and result files; sets the final status of a solved run."""
+    started = time.perf_counter()
+    kpis = compute_kpis(raw, bundle.scenario, cost_table(raw))
+    checks = run_checks(raw)
+    write_results(
+        summary.run_dir,
+        raw,
+        scenario=bundle.scenario,
+        catalog=bundle.catalog,
+        kpis=kpis,
+        checks=checks,
+    )
+    manifest["postprocess_seconds"] = time.perf_counter() - started
+    manifest["checks_ok"] = {c.check_id: c.ok for c in checks}
+    fatal = failed_fatal(checks)
+    summary.kpis = kpis
+    if fatal:
+        summary.status = RunStatus.FAILED
+        summary.message = "post-solve checks failed: " + ", ".join(
+            sorted({c.check_id for c in fatal})
+        )
+    elif raw.slack_used:
+        summary.status = RunStatus.SUCCEEDED_WITH_SLACK
+        summary.message = "solution uses slack (not physical); see K-SLACK by bus"
+    elif not gap_target_met(raw, bundle.scenario.solver.mip_gap):
+        summary.status = RunStatus.SUCCEEDED_SUBOPTIMAL
+        gap = "unknown" if raw.gap is None else f"{raw.gap:.2%}"
+        summary.message = (
+            f"solver stopped ({raw.termination_condition}) with gap {gap} above the target "
+            f"{bundle.scenario.solver.mip_gap:.2%}; increase solver.time_limit or solver.mip_gap"
+        )
+    else:
+        summary.status = RunStatus.SUCCEEDED
+
+
+def gap_target_met(raw: RawResults, target: float) -> bool:
+    """True if the solution is optimal or its relative gap is within ``target``."""
+    if raw.status is SolveStatus.OPTIMAL:
+        return True
+    return raw.gap is not None and raw.gap <= target + 1e-9
+
+
+def _raw_manifest(raw: RawResults) -> dict[str, Any]:
+    return {
+        "termination_condition": raw.termination_condition,
+        "solve_status": str(raw.status),
+        "objective": raw.objective,
+        "best_bound": raw.best_bound,
+        "gap": raw.gap,
+        "compile_seconds": raw.compile_seconds,
+        "solve_seconds": raw.solve_seconds,
+        "n_variables": raw.n_variables,
+        "n_binary_variables": raw.n_binary_variables,
+        "n_continuous_variables": raw.n_variables - raw.n_binary_variables,
+        "n_constraints": raw.n_constraints,
+        "slack_enabled": raw.slack_enabled,
+        "retried_with_slack": raw.retried_with_slack,
+        "slack_total_MWh": float(raw.slack_energy().sum()) if raw.has_solution else None,
+        "messages": raw.messages,
+    }
+
+
+def submit_run(scenario_path: Path, manager: JobManager, *, variant: str | None = None) -> str:
+    """Validate, register as ``queued`` and hand the run to a background JobManager."""
+    bundle, _ = _load_valid(scenario_path)
+    results_dir = bundle.project_root / RESULTS_DIR
+    run_id = make_run_id(input_hash(bundle), results_dir)
+    manager.registry.create(run_id, str(scenario_path), status=RunStatus.QUEUED, variant=variant)
+    manager.submit(run_id, scenario_path.resolve(), results_dir / run_id)
+    return run_id
+
+
+def job_manager(project_root: Path, *, timeout_s: float | None = None) -> JobManager:
+    return JobManager(RunRegistry.for_project(project_root), timeout_s=timeout_s)
+
+
+def list_runs(project_root: Path, *, limit: int = 100) -> list[RunRecord]:
+    return RunRegistry.for_project(project_root).list(limit=limit)
+
+
+def run_directory(project_root: Path, run_id: str) -> Path:
+    path = project_root / RESULTS_DIR / run_id
+    if not (path / MANIFEST).is_file():
+        raise MilpEnergyError(f"run '{run_id}' not found in {project_root / RESULTS_DIR}")
+    return path
+
+
+def export_run_files(
+    project_root: Path, run_id: str, destination: Path, *, fmt: str = "xlsx"
+) -> list[Path]:
+    """Export a finished run as one Excel workbook or a set of CSV files."""
+    run_dir = run_directory(project_root, run_id)
+    if not (run_dir / "kpis.json").is_file():
+        raise MilpEnergyError(f"run '{run_id}' has no results to export (see its manifest.json)")
+    return export_run(run_dir, destination, fmt=fmt)

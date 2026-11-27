@@ -1,0 +1,53 @@
+start_utc: null
+timezone: null
+notes:
+- synthetic data generated for the project template
+columns:
+  price_import:
+    unit_internal: EUR/MWh
+    unit_source: EUR/MWh
+    source: synthetic (milp_energy.scenarios.templates, seed 42)
+    imported_at: ''
+    filled: null
+  price_export:
+    unit_internal: EUR/MWh
+    unit_source: EUR/MWh
+    source: synthetic (milp_energy.scenarios.templates, seed 42)
+    imported_at: ''
+    filled: null
+  ef_grid:
+    unit_internal: t/MWh
+    unit_source: t/MWh
+    source: synthetic (milp_energy.scenarios.templates, seed 42)
+    imported_at: ''
+    filled: null
+  pv_cf:
+    unit_internal: '-'
+    unit_source: '-'
+    source: synthetic (milp_energy.scenarios.templates, seed 42)
+    imported_at: ''
+    filled: null
+  t_ambient:
+    unit_internal: degC
+    unit_source: degC
+    source: synthetic (milp_energy.scenarios.templates, seed 42)
+    imported_at: ''
+    filled: null
+  demand_el:
+    unit_internal: MW
+    unit_source: MW
+    source: synthetic (milp_energy.scenarios.templates, seed 42)
+    imported_at: ''
+    filled: null
+  demand_heat:
+    unit_internal: MW
+    unit_source: MW
+    source: synthetic (milp_energy.scenarios.templates, seed 42)
+    imported_at: ''
+    filled: null
+  demand_cold:
+    unit_internal: MW
+    unit_source: MW
+    source: synthetic (milp_energy.scenarios.templates, seed 42)
+    imported_at: ''
+    filled: null

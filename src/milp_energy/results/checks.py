@@ -1,8 +1,8 @@
 """Post-solve physical checks V-* (docs/VALIDATION_PLAN.md §2).
 
 They recompute the physics from RawResults, independently of oemof, so that a compiler bug
-(wrong sign, lost energy, missing cost term) is detected instead of silently reported. They do
-not re-check conversion factors (C-CONV) or fixed profiles (C-FIX) yet: V-CONV is planned.
+(wrong sign, lost energy, wrong conversion, missing cost term) is detected instead of silently
+reported. V-SLACK is informative (the run is "not physical"), all other checks are fatal.
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ from milp_energy.errors import EnergyBalanceError
 from milp_energy.solve import RawResults
 
 REL_TOL = 1e-6
+#: Checks whose failure means a compiler bug: the run is marked ``failed`` (VALIDATION_PLAN §2).
+FATAL_CHECKS = frozenset({"V-BAL", "V-STO", "V-CYC", "V-CAP", "V-CONV", "V-FIX", "V-OBJ", "V-CO2"})
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,46 @@ def check_capacities(raw: RawResults) -> CheckResult:
     return CheckResult("V-CAP", worst <= 0.0, worst, 0.0, worst_flow)
 
 
+def check_conversions(raw: RawResults) -> CheckResult:
+    """V-CONV (C-CONV): P_out = eta * P_in for every converter output."""
+    worst, worst_flow, worst_tol, ok = 0.0, "", REL_TOL, True
+    for _, inflow, outputs in raw.conversions:
+        p_in = raw.flows[inflow].to_numpy()
+        for outflow, eta in outputs.items():
+            p_out = raw.flows[outflow].to_numpy()
+            tol = REL_TOL * max(1.0, float(np.abs(p_out).max(initial=0.0)))
+            err = float(np.abs(p_out - np.asarray(eta) * p_in).max(initial=0.0))
+            if err > tol:
+                ok = False
+            if err > worst:
+                worst, worst_flow, worst_tol = err, outflow, tol
+    return CheckResult("V-CONV", ok, worst, worst_tol, worst_flow)
+
+
+def check_fixed_profiles(raw: RawResults) -> CheckResult:
+    """V-FIX (C-FIX): fixed flows (demands, non-curtailable renewables) follow their profile."""
+    caps = flow_capacities(raw)
+    fixed = raw.flow_table.index[raw.flow_table["profile_fixed"].astype(bool)]
+    worst, worst_flow, worst_tol, ok = 0.0, "", REL_TOL, True
+    for fid in fixed:
+        profile = raw.profiles[fid].to_numpy()
+        absolute = bool(raw.flow_table.loc[fid, "profile_absolute"])
+        expected = profile if absolute else profile * float(caps[fid])
+        tol = REL_TOL * max(1.0, float(np.abs(expected).max(initial=0.0)))
+        err = float(np.abs(raw.flows[fid].to_numpy() - expected).max(initial=0.0))
+        if err > tol:
+            ok = False
+        if err > worst:
+            worst, worst_flow, worst_tol = err, str(fid), tol
+    return CheckResult("V-FIX", ok, worst, worst_tol, worst_flow)
+
+
+def check_slack(raw: RawResults) -> CheckResult:
+    """V-SLACK (informative): total slack energy > 1e-6 MWh makes the run "not physical"."""
+    total = float(raw.slack_energy().sum())
+    return CheckResult("V-SLACK", total <= 1e-6, total, 1e-6, f"slack {total:.6g} MWh")
+
+
 def objective_terms(raw: RawResults) -> dict[str, float]:
     """Recompute the objective (MATH §4) from the solution, by term."""
     dt = raw.dt_h
@@ -162,15 +204,22 @@ def run_checks(raw: RawResults) -> list[CheckResult]:
         check_energy_balance(raw),
         *check_storages(raw),
         check_capacities(raw),
+        check_conversions(raw),
+        check_fixed_profiles(raw),
         check_objective(raw),
         check_co2(raw),
+        check_slack(raw),
     ]
 
 
+def failed_fatal(results: list[CheckResult]) -> list[CheckResult]:
+    return [r for r in results if not r.ok and r.check_id in FATAL_CHECKS]
+
+
 def assert_energy_balance(raw: RawResults) -> list[CheckResult]:
-    """Run all V-* checks and raise EnergyBalanceError if any fails (used after every solve)."""
+    """Run all V-* checks; raise EnergyBalanceError if a fatal one fails (after every solve)."""
     results = run_checks(raw)
-    failed = [r for r in results if not r.ok]
+    failed = failed_fatal(results)
     if failed:
         lines = [
             f"{r.check_id} {r.detail}: error {r.max_error:.3g} > tolerance {r.tolerance:.3g}"

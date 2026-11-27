@@ -25,6 +25,7 @@ from milp_energy.compiler.preprocess import (
 )
 from milp_energy.compiler.specs import (
     CompiledModel,
+    ConversionSpec,
     FlowKind,
     FlowSpec,
     InvestmentSpec,
@@ -108,6 +109,7 @@ def compile_scenario(
         periods=n,
         dt_h=dt_h,
         annual_weight=annual_weight(n, dt_h),
+        co2_price=scenario.economics.co2_price,
     )
     buses = {b.id: solph.buses.Bus(label=b.id) for b in scenario.buses}  # C-BAL
     es.add(*buses.values())
@@ -151,6 +153,7 @@ def _investment(
     r = ctx.scenario.economics.discount_rate
     w = ctx.out.annual_weight
     ep = annualised_cost(capex, tech.fom, r, tech.lifetime) * w
+    _add_fixed_om_existing(ctx, component_id, tech.fom * capex * capacity.existing)
     fixed = capacity.fixed_cost if capacity.fixed_cost is not None else (tech.fixed_cost or 0.0)
     offset = annuity_factor(r, tech.lifetime) * fixed * w
     minimum = capacity.min if capacity.min is not None else (tech.min_size or 0.0)
@@ -166,6 +169,8 @@ def _investment(
         ep_costs=ep,
         offset=offset,
         nonconvex=nonconvex,
+        capex_cost=annuity_factor(r, tech.lifetime) * capex * w,
+        fom_cost=tech.fom * capex * w,
     )
     inv = solph.Investment(
         ep_costs=ep,
@@ -186,7 +191,15 @@ def _nominal(
     if capacity.invest:
         inv, spec = _investment(ctx, component_id, capacity, tech, capex or 0.0)
         return inv, spec.investment_id, None
+    _add_fixed_om_existing(ctx, component_id, tech.fom * (capex or 0.0) * capacity.existing)
     return capacity.existing, None, capacity.existing
+
+
+def _add_fixed_om_existing(ctx: _Ctx, component_id: str, annual_eur: float) -> None:
+    """O-FOM-EX (constant, prorated with W-PRORATE): reported, not part of the model."""
+    if annual_eur > 0:
+        fom = ctx.out.fixed_om_existing
+        fom[component_id] = fom.get(component_id, 0.0) + annual_eur * ctx.out.annual_weight
 
 
 def _nonconvex(ctx: _Ctx, operation: Operation) -> Any:
@@ -276,6 +289,8 @@ def _renewable(ctx: _Ctx, c: Renewable) -> None:
         variable_cost=vom,
         nominal_capacity=fixed,
         investment_id=inv_id,
+        profile=profile,
+        profile_fixed=not c.curtailable,
     )
     ctx.register(spec, node, ctx.buses[c.bus])
 
@@ -325,6 +340,9 @@ def _converter(ctx: _Ctx, c: HeatPump | Boiler | ElectricHeater | Chiller) -> No
         conversion_factors={bus_out: eta},  # C-CONV: out = eta * in
     )
     ctx.es.add(node)
+    ctx.out.conversions.append(
+        ConversionSpec(c.id, flow_id(c.input, c.id), {flow_id(c.id, c.output): eta})
+    )
     zero = np.zeros(ctx.n)
     ctx.register(
         FlowSpec(
@@ -376,6 +394,16 @@ def _chp(ctx: _Ctx, c: Chp) -> None:
         conversion_factors={b_el: tech.efficiency_el, b_th: tech.efficiency_th},  # C-CONV
     )
     ctx.es.add(node)
+    ctx.out.conversions.append(
+        ConversionSpec(
+            c.id,
+            flow_id(c.input, c.id),
+            {
+                flow_id(c.id, c.output_el): np.full(ctx.n, tech.efficiency_el),
+                flow_id(c.id, c.output_heat): np.full(ctx.n, tech.efficiency_th),
+            },
+        )
+    )
     zero = np.zeros(ctx.n)
     ctx.register(
         FlowSpec(flow_id(c.input, c.id), c.id, c.input, -1, FlowKind.CONVERTER_INPUT, zero),
@@ -449,6 +477,8 @@ def _storage(ctx: _Ctx, c: Storage) -> None:
             ep_energy,
             offset,
             nonconvex,
+            capex_cost=annuity_factor(r, tech.lifetime) * tech.capex_energy * w,
+            fom_cost=tech.fom * tech.capex_energy * w,
         )
         # O-CAPEX-STO: power capex charged on the discharge capacity only
         ep_power = annualised_cost(tech.capex_power or 0.0, tech.fom, r, tech.lifetime) * w
@@ -475,6 +505,8 @@ def _storage(ctx: _Ctx, c: Storage) -> None:
                 ep_costs=ep,
                 offset=0.0,
                 nonconvex=False,
+                capex_cost=ep and annuity_factor(r, tech.lifetime) * (tech.capex_power or 0.0) * w,
+                fom_cost=ep and tech.fom * (tech.capex_power or 0.0) * w,
             )
         relations: dict[str, Any] = {
             "invest_relation_input_capacity": tech.c_rate_charge,
@@ -501,6 +533,15 @@ def _storage(ctx: _Ctx, c: Storage) -> None:
     )
     ctx.es.add(node)
     ctx.out.storage_nodes[c.id] = node
+    _add_fixed_om_existing(  # O-FOM-EX of existing energy and discharge capacity
+        ctx,
+        c.id,
+        tech.fom
+        * (
+            tech.capex_energy * cap.existing_energy
+            + (tech.capex_power or 0.0) * tech.c_rate_discharge * cap.existing_energy
+        ),
+    )
     ctx.register(
         FlowSpec(
             charge_id,
@@ -558,6 +599,9 @@ def _demand(ctx: _Ctx, c: Demand) -> None:
         kind=FlowKind.DEMAND,
         variable_cost=np.zeros(ctx.n),
         nominal_capacity=float(profile.max()) if len(profile) else 0.0,
+        profile=profile,
+        profile_fixed=True,
+        profile_absolute=True,
     )
     ctx.register(spec, ctx.buses[c.bus], node)
 

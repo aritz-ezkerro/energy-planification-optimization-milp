@@ -12,6 +12,7 @@ from milp_energy.compiler.build import (
 from milp_energy.compiler.preprocess import annual_weight, as_array, carnot_cop
 from milp_energy.compiler.specs import (
     CompiledModel,
+    ConversionSpec,
     FlowKind,
     FlowSpec,
     InvestmentSpec,
@@ -22,6 +23,7 @@ __all__ = [
     "SLACK_EXCESS_PREFIX",
     "SLACK_SHORTAGE_PREFIX",
     "CompiledModel",
+    "ConversionSpec",
     "FlowKind",
     "FlowSpec",
     "InvestmentSpec",

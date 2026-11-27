@@ -47,6 +47,8 @@ Flujo de una ejecución:
 | `solve` | `compiler`, pyomo, highspy | `viz`, `app` |
 | `results` | `domain`, `solve` (solo el tipo `RawResults`) | oemof |
 | `viz` | `results`, plotly | streamlit, oemof |
+| `scenarios` | `domain` (plantillas y datos sintéticos) | `compiler`, `solve`, `results`, `jobs`, oemof |
+| `jobs` | stdlib (`sqlite3`, `subprocess`) | todo el resto del paquete: lanza `python -m milp_energy.cli` |
 | `api` | todo lo anterior | streamlit |
 | `app/` | `milp_energy.api`, `milp_energy.viz` | el resto |
 
@@ -55,6 +57,8 @@ Se verificará con un test de arquitectura (`tests/unit/test_architecture.py`) q
 ## 3. Ejecución en segundo plano (`jobs/`)
 
 - Cada ejecución es un **proceso hijo**: `python -m milp_energy.cli run <scenario.yaml> --run-id <id>`. Aislar el proceso evita que una fuga de memoria de Pyomo o un cuelgue del solver tumbe la UI, y permite cancelar con `terminate()`.
+- `api.submit_run` valida, registra la ejecución como `queued` y la entrega a `jobs.JobManager`. El hijo actualiza el registro (`running` y estado final). El gestor, con `poll()`, arranca las ejecuciones en cola, aplica el timeout (`timeout`), cancela (`cancelled`) y marca como `failed` un hijo que termina sin escribir su estado. La salida del hijo va a `results/<run_id>/process.log`.
+- La CLI `run` ejecuta en primer plano y también registra la ejecución. Códigos de salida: 0 `succeeded`, 3 `succeeded_with_slack`, 4 `infeasible`, 5 `failed`, 1 escenario no válido.
 - Registro en `projects/<p>/runs.sqlite`, tabla `runs(run_id, scenario, variant, status, created_at, started_at, finished_at, objective, mip_gap, message, pid)`.
 - Estados: `queued → running → (succeeded | succeeded_with_slack | infeasible | failed | cancelled | timeout)`.
 - El log del solver se escribe en `results/<run_id>/solver.log`; la UI lo lee de forma incremental.
@@ -96,6 +100,6 @@ App multipágina:
 
 ## 6. Puntos de extensión
 
-- **Nuevo tipo de componente:** modelo en `domain/components.py` + *builder* en `compiler/builders/` registrado en `COMPONENT_BUILDERS` + entrada en `MATH_FORMULATION.md` + caso de referencia. Ver la skill `add-component-type`.
-- **Nueva restricción global:** función en `compiler/constraints/` que recibe `(model, scenario, component_map)` y está registrada en `GLOBAL_CONSTRAINTS`.
+- **Nuevo tipo de componente:** modelo en `domain/components.py` + *builder* `_<tipo>` en `compiler/build.py` registrado en `_BUILDERS` + entrada en `MATH_FORMULATION.md` + caso de referencia. Ver la skill `add-component-type`.
+- **Nueva restricción global:** función en `compiler/build.py` (como `_add_co2_cap`) que recibe el `CompiledModel` y se llama desde `compile_scenario` tras crear el `solph.Model`.
 - **Nuevo solver:** entrada en `solve/solvers.py` con el mapeo de opciones genéricas (gap, tiempo, hilos) a las opciones del solver.

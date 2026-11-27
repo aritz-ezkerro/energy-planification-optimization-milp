@@ -34,9 +34,15 @@ class RawResults:
     #: True if the model was re-solved with slack after being infeasible (ADR 0006).
     retried_with_slack: bool = False
     co2_cap: float | None = None
+    #: EUR/t, to split variable costs into O-VAR and O-CO2.
+    co2_price: float = 0.0
+    compile_seconds: float | None = None
+    n_variables: int = 0
+    n_binary_variables: int = 0
+    n_constraints: int = 0
 
     #: index flow_id; columns component_id, bus_id, sign (+1 into bus), kind, nominal_capacity,
-    #: investment_id, nonconvex, startup_cost.
+    #: investment_id, nonconvex, startup_cost, profile_fixed, profile_absolute.
     flow_table: pd.DataFrame = field(default_factory=pd.DataFrame)
     #: index t (0..periods-1), columns flow_id, values MW.
     flows: pd.DataFrame = field(default_factory=pd.DataFrame)
@@ -44,8 +50,14 @@ class RawResults:
     variable_costs: pd.DataFrame = field(default_factory=pd.DataFrame)
     #: index t, columns flow_id, tCO2eq/MWh. Only emitting flows.
     emission_factors: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: index t, columns flow_id: availability profile (C-CAP upper bound or C-FIX value).
+    profiles: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: C-CONV records: (component_id, input flow, {output flow: efficiency per step}).
+    conversions: list[tuple[str, str, dict[str, list[float]]]] = field(default_factory=list)
+    #: O-FOM-EX per component (EUR, prorated), not in the objective.
+    fixed_om_existing: dict[str, float] = field(default_factory=dict)
     #: index investment_id; columns component_id, target, existing, new, total, maximum,
-    #: minimum, ep_costs, offset, nonconvex, installed.
+    #: minimum, ep_costs, capex_cost, fom_cost, offset, nonconvex, installed.
     investments: pd.DataFrame = field(default_factory=pd.DataFrame)
     #: index storage_id; columns bus_id, charge_flow, discharge_flow, efficiency_charge,
     #: efficiency_discharge, loss_rate, min_soc, capacity (MWh, existing + new).

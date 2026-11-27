@@ -28,3 +28,6 @@ gurobi.lic
 # Sistema
 Thumbs.db
 .DS_Store
+
+# Registro local de benchmarks
+tests/benchmarks/benchmarks.csv

@@ -7,7 +7,10 @@ from typing import Annotated
 import typer
 
 from milp_energy import __version__, api
-from milp_energy.errors import ScenarioValidationError
+from milp_energy.errors import MilpEnergyError, ScenarioValidationError
+from milp_energy.io import find_project_root
+from milp_energy.jobs import RunStatus
+from milp_energy.scenarios.templates import TEMPLATES
 
 app = typer.Typer(
     help="milp-energy: optimización MILP de sistemas energéticos.", no_args_is_help=True
@@ -93,6 +96,116 @@ def import_ts(
     typer.echo(f"Guardado {path} ({table.periods} pasos, {len(table.data.columns)} columnas):")
     for name, meta in table.meta.columns.items():
         typer.echo(f"  {name}: {meta.unit_source} -> {meta.unit_internal}")
+
+
+#: Exit codes of ``run``: 0 = optimal/feasible solution without slack.
+EXIT_CODES = {
+    RunStatus.SUCCEEDED: 0,
+    RunStatus.SUCCEEDED_WITH_SLACK: 3,
+    RunStatus.SUCCEEDED_SUBOPTIMAL: 6,
+    RunStatus.INFEASIBLE: 4,
+    RunStatus.FAILED: 5,
+}
+
+
+@app.command("init")
+def init(
+    project: Annotated[Path, typer.Argument(help="Carpeta del proyecto nuevo.")],
+    template: Annotated[
+        str | None,
+        typer.Option(help="Plantilla con datos sintéticos: 'building' o 'district'."),
+    ] = None,
+    name: Annotated[str, typer.Option(help="Nombre del proyecto.")] = "",
+) -> None:
+    """Crea un proyecto (project.yaml, scenarios/, timeseries/, results/)."""
+    if template is not None and template not in TEMPLATES:
+        typer.echo(f"ERROR: --template debe ser uno de {', '.join(TEMPLATES)}.", err=True)
+        raise typer.Exit(code=2)
+    try:
+        created = api.create_project(
+            project,
+            template=template,  # narrowed by the TEMPLATES check above
+            name=name,
+        )
+    except MilpEnergyError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Proyecto creado en {project}:")
+    for path in created:
+        typer.echo(f"  {path}")
+
+
+@app.command("run")
+def run(
+    scenario: Annotated[Path, typer.Argument(help="Fichero YAML del escenario.")],
+    run_id: Annotated[
+        str | None, typer.Option(help="Id de ejecución ya registrado (uso interno de jobs).")
+    ] = None,
+) -> None:
+    """Valida, optimiza y guarda los resultados en results/<run_id>/."""
+    try:
+        summary = api.run_scenario(scenario, run_id=run_id)
+    except ScenarioValidationError as exc:
+        for problem in exc.problems:
+            typer.echo(f"ERROR: {problem}", err=True)
+        typer.echo("Escenario NO válido: no se ha ejecutado.", err=True)
+        raise typer.Exit(code=1) from exc
+    for warning in summary.warnings:
+        typer.echo(f"AVISO: {warning}")
+    typer.echo(f"Ejecución {summary.run_id}: {summary.status}")
+    if summary.message:
+        typer.echo(f"  {summary.message}")
+    if summary.objective is not None:
+        gap = f"{summary.gap:.2%}" if summary.gap is not None else "n/d"
+        typer.echo(f"  Objetivo: {summary.objective:,.2f} EUR (gap {gap})")
+    cost = summary.kpis.get("K-COST", {})
+    co2 = summary.kpis.get("K-CO2", {})
+    if cost:
+        typer.echo(f"  Coste total anualizado: {cost['annualised_EUR_per_a']:,.2f} EUR/a")
+    if co2:
+        typer.echo(f"  Emisiones: {co2['annualised_t_per_a']:,.2f} tCO2eq/a")
+    typer.echo(f"  Resultados: {summary.run_dir}")
+    code = EXIT_CODES.get(summary.status, 5)
+    if code:
+        raise typer.Exit(code=code)
+
+
+@app.command("list-runs")
+def list_runs(
+    project: Annotated[Path, typer.Argument(help="Carpeta del proyecto.")] = Path(),
+    limit: Annotated[int, typer.Option(help="Número máximo de ejecuciones.")] = 20,
+) -> None:
+    """Lista las ejecuciones registradas en runs.sqlite (las más recientes primero)."""
+    root = find_project_root(project / "project.yaml") if project.is_dir() else project
+    records = api.list_runs(root, limit=limit)
+    if not records:
+        typer.echo("No hay ejecuciones registradas.")
+        return
+    typer.echo(f"{'run_id':<34} {'estado':<22} {'objetivo (EUR)':>16} {'gap':>7}  escenario")
+    for r in records:
+        objective = f"{r.objective:,.0f}" if r.objective is not None else "-"
+        gap = f"{r.mip_gap:.2%}" if r.mip_gap is not None else "-"
+        typer.echo(f"{r.run_id:<34} {r.status!s:<22} {objective:>16} {gap:>7}  {r.scenario}")
+
+
+@app.command("export")
+def export(
+    run_id: Annotated[str, typer.Argument(help="Id de la ejecución.")],
+    destination: Annotated[Path, typer.Argument(help="Carpeta de destino.")],
+    project: Annotated[Path, typer.Option(help="Carpeta del proyecto.")] = Path(),
+    fmt: Annotated[str, typer.Option("--format", help="'xlsx' o 'csv'.")] = "xlsx",
+) -> None:
+    """Exporta los resultados de una ejecución a Excel o CSV."""
+    if fmt not in ("xlsx", "csv"):
+        typer.echo("ERROR: --format debe ser 'xlsx' o 'csv'.", err=True)
+        raise typer.Exit(code=2)
+    try:
+        written = api.export_run_files(project, run_id, destination, fmt=fmt)
+    except MilpEnergyError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for path in written:
+        typer.echo(f"Escrito {path}")
 
 
 if __name__ == "__main__":  # pragma: no cover

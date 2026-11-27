@@ -248,14 +248,15 @@ Campos comunes: `category`, `name`, `capex` (o `capex_energy`/`capex_power` en a
 
 | Fichero | Contenido |
 |---|---|
-| `manifest.json` | `run_id`, escenario, variante, hash SHA-256 de (YAML resuelto + Parquet + catálogo), versiones (`milp_energy`, `oemof.solph`, `pyomo`, solver), solver y opciones, estado de terminación, objetivo, cota dual, gap, tiempos (compilación, resolución, postproceso), nº de variables (continuas y binarias) y restricciones, holgura total |
-| `scenario.resolved.yaml` | escenario con el catálogo fusionado y los overrides aplicados |
+| `manifest.json` | `run_id`, escenario, variante, `input_sha256` (escenario resuelto + series + catálogo), versiones (`milp_energy`, `oemof.solph`, `pyomo`, `highspy`, `pandas`), opciones del solver, `status` de la ejecución y `message`, `termination_condition`, objetivo, cota dual, gap, tiempos (`compile_seconds`, `solve_seconds`, `postprocess_seconds`), nº de variables (continuas y binarias) y restricciones, holgura total, `retried_with_slack`, avisos del solver y resultado de cada comprobación V-* (`checks_ok`). Se escribe siempre, también si la ejecución es infactible o falla |
+| `scenario.resolved.yaml` | `scenario` (el escenario tal como se ejecutó) y `resolved_technologies` (parámetros de cada componente tras fusionar catálogo y overrides) |
 | `flows.parquet` | formato largo: `t, flow_id, source, target, carrier, value_MW` |
-| `storage.parquet` | `t, storage_id, energy_MWh, charge_MW, discharge_MW` |
+| `storage.parquet` | `t, storage_id, energy_MWh, charge_MW, discharge_MW` (`energy_MWh` = contenido al **final** del paso `t`) |
 | `status.parquet` | `t, flow_id, on` (binarias de operación) |
-| `capacities.parquet` | `component_id, flow_id, existing_MW, new_MW, total_MW, installed (bool)` (MWh en almacenamiento) |
-| `costs.parquet` | `component_id, cost_type (capex/fom/var/co2/slack), value_EUR` |
+| `capacities.parquet` | `component_id, flow_id, unit, existing, new, total, installed` (`unit` = MW por flujo; MWh y `flow_id` vacío para la energía de los almacenamientos; los límites de red aparecen como capacidad existente) |
+| `costs.parquet` | `component_id, cost_type (capex/fom/var/co2/startup/slack), value_EUR` en el horizonte; `fom` incluye O-FOM-EX y la exportación aparece como `var` negativo |
 | `kpis.json` | los KPI de `MATH_FORMULATION.md` §7 |
-| `balance_check.json` | error máximo absoluto y relativo por bus, resultado ok/fallo |
+| `balance_check.json` | error máximo absoluto y relativo por bus, resultado ok/fallo y el resultado de todas las comprobaciones V-* |
 | `model.lp`, `solver.log` | auditoría |
+| `process.log` | salida del proceso hijo (solo en ejecuciones en segundo plano, `jobs/`) |
 | `results.xlsx` | hojas: KPIs, Capacidades, Costes, Flujos horarios (formato ancho) |

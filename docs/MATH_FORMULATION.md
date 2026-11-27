@@ -124,14 +124,22 @@ El coste total anualizado que se informa es $Z$ − O-SLACK + O-FOM-EX.
 
 | ID | KPI | Definición |
 |---|---|---|
-| K-COST | Coste total anualizado | $Z$ − O-SLACK + O-FOM-EX (EUR/a) |
+| K-COST | Coste total | $Z$ − O-SLACK + O-FOM-EX en el horizonte (EUR), y anualizado dividiendo por $w$ (EUR/a) |
 | K-CO2 | Emisiones | $\sum_{t,f\in F^{em}} e_{f,t}P_{f,t}\Delta t$ (tCO2eq/a), con desglose por fuente |
-| K-LCOE | Coste nivelado de la electricidad del sistema | costes asignados al bus eléctrico / energía eléctrica a la demanda (EUR/MWh) |
-| K-LCOH | Coste nivelado del calor | análogo para el bus de calor |
-| K-SC | Autoconsumo | (generación local consumida in situ) / (generación local) |
+| K-LCOE | Coste nivelado de la electricidad del sistema | $\lambda_b$ del bus eléctrico por el método de la energía (abajo), en EUR/MWh |
+| K-LCOH | Coste nivelado del calor | $\lambda_b$ del bus de calor |
+| K-SC | Autoconsumo | $\sum_t \max(0, G_t - X_t) / \sum_t G_t$, con $G$ la generación eléctrica local (renovables y salidas eléctricas de conversores, p. ej. CHP) y $X$ la exportación |
 | K-SS | Autosuficiencia | 1 − importación de red / demanda eléctrica total (incluida la de conversores) |
 | K-CURT | Curtailment | $\sum(\overline{P}_f\pi_{f,t} - P_{f,t})\Delta t$ para las renovables curtailables |
-| K-FLH | Horas equivalentes | $\sum_t P_{f,t}\Delta t / \overline{P}_f$ |
+| K-FLH | Horas equivalentes | $\sum_t P_{f,t}\Delta t / (\overline{P}_f\, w)$ (h/a) para renovables, salidas de conversores y descarga de almacenamiento |
 | K-SLACK | Energía de holgura | $\sum \sigma\Delta t$ por bus. Si > 0, la ejecución es "no física" |
 
-La regla de asignación de costes compartidos para LCOE y LCOH (p. ej. en CHP) se define en `results/kpis.py`, y el método elegido se documenta aquí cuando se implemente (pendiente: método de la energía).
+**Método de la energía para LCOE y LCOH** (`results/kpis.py::levelised_costs`). Para cada bus $b$, el coste nivelado $\lambda_b$ cumple
+
+$$\lambda_b\,U_b = C_b + \sum_{k} s_{k,b} \sum_{i} \lambda_i\, E_{i\to k}$$
+
+- $U_b$: energía que retiran del bus las demandas y las entradas de conversores (no la carga de almacenamientos ni la exportación).
+- $C_b$: costes propios (capex, fom, var, co2 y arranques; sin holgura) de los componentes que suministran a $b$. Un componente con varias salidas (CHP) reparte su coste en proporción a la energía entregada a cada bus. Si no entrega energía, lo reparte a partes iguales entre sus buses de salida. La exportación descuenta su ingreso del bus en que exporta.
+- $s_{k,b}$: fracción de la salida del conversor $k$ que va al bus $b$; $E_{i\to k}$: energía que toma de $i$.
+
+Es un sistema lineal en $\lambda$. Por construcción, $\sum_b \lambda_b D_b$ = K-COST, siendo $D_b$ la demanda final del bus, salvo el coste de buses sin retiradas, cuyo $\lambda$ queda indefinido. Lo comprueba `tests/unit/test_kpis.py`.

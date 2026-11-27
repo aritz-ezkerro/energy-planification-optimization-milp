@@ -29,7 +29,18 @@ def test_district_solves_and_passes_all_checks(solved: tuple[RawResults, Path]) 
     assert raw.gap <= 0.01
     assert not raw.slack_used
     results = assert_energy_balance(raw)
-    assert {r.check_id for r in results} == {"V-BAL", "V-STO", "V-CYC", "V-CAP", "V-OBJ", "V-CO2"}
+    assert {r.check_id for r in results} == {
+        "V-BAL",
+        "V-STO",
+        "V-CYC",
+        "V-CAP",
+        "V-CONV",
+        "V-FIX",
+        "V-OBJ",
+        "V-CO2",
+        "V-SLACK",
+    }
+    assert all(r.ok for r in results)
     assert (out / LP_FILE).stat().st_size > 0
     assert (out / LOG_FILE).stat().st_size > 0
 
@@ -72,6 +83,15 @@ def test_storage_tampering_detected(solved: tuple[RawResults, Path]) -> None:
     raw.storage_content.loc[10, "tes"] += 1.0
     failed = {(r.check_id, r.detail) for r in run_checks(raw) if not r.ok}
     assert ("V-STO", "tes") in failed
+
+
+def test_conversion_and_profile_tampering_detected(solved: tuple[RawResults, Path]) -> None:
+    raw, _ = solved
+    raw.flows.loc[3, "hp->heat"] *= 1.1
+    raw.flows.loc[7, "el->demand_el"] += 0.2
+    failed = {(r.check_id, r.detail) for r in run_checks(raw) if not r.ok}
+    assert ("V-CONV", "hp->heat") in failed
+    assert ("V-FIX", "el->demand_el") in failed
 
 
 def test_co2_cap_violation_detected(solved: tuple[RawResults, Path]) -> None:

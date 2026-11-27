@@ -1,0 +1,84 @@
+schema_version: 1
+name: base
+catalog: default
+time:
+  year: 2025
+  periods: 8760
+  timestep: 1 h
+  timezone: Europe/Madrid
+economics:
+  discount_rate: 0.05
+  co2_price: 80 EUR/t
+constraints:
+  co2_cap: null
+solver:
+  name: highs
+  mip_gap: 0.01
+  time_limit: 600 s
+  threads: 0
+timeseries: timeseries/base.parquet
+description: 'Edificio terciario sintético: FV, bomba de calor, batería y caldera'
+scale: building
+buses:
+- id: el
+  carrier: electricity
+- id: heat
+  carrier: heat_lt
+- id: gas
+  carrier: natural_gas
+components:
+- id: grid_import
+  type: grid_import
+  bus: el
+  price: ts:price_import
+  emission_factor: ts:ef_grid
+  max_power: 150 kW
+- id: grid_export
+  type: grid_export
+  bus: el
+  price: ts:price_export
+  max_power: 150 kW
+- id: gas_supply
+  type: commodity
+  bus: gas
+  price: 45 EUR/MWh
+  emission_factor: 0.202 t/MWh
+- id: pv
+  type: renewable
+  bus: el
+  technology: pv_rooftop
+  profile: ts:pv_cf
+  capacity:
+    existing: 10 kW
+    invest: true
+    max: 120 kW
+- id: hp
+  type: heat_pump
+  input: el
+  output: heat
+  technology: heat_pump_air_water
+  capacity:
+    invest: true
+    max: 100 kW
+- id: boiler
+  type: boiler
+  input: gas
+  output: heat
+  technology: gas_boiler
+  capacity:
+    existing: 150 kW
+- id: battery
+  type: storage
+  bus: el
+  technology: li_ion
+  capacity:
+    invest: true
+    max_energy: 200 kWh
+- id: demand_el
+  type: demand
+  bus: el
+  profile: ts:demand_el
+- id: demand_heat
+  type: demand
+  bus: heat
+  profile: ts:demand_heat

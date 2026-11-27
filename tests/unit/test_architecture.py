@@ -54,6 +54,20 @@ FORBIDDEN_INTERNAL: dict[str, set[str]] = {
     "solve": {"viz", "jobs", "api", "cli"},
     "results": {"compiler", "viz", "jobs", "api", "cli"},
     "viz": {"compiler", "solve", "jobs", "api", "cli"},
+    # jobs only spawns `python -m milp_energy.cli` and keeps runs.sqlite: no modelling imports
+    "jobs": {
+        "domain",
+        "io",
+        "catalog",
+        "validation",
+        "compiler",
+        "solve",
+        "results",
+        "viz",
+        "api",
+        "cli",
+    },
+    "scenarios": {"compiler", "solve", "results", "viz", "jobs", "api", "cli"},
 }
 
 

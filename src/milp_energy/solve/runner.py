@@ -45,14 +45,19 @@ def solve_scenario(
     exists after the optional retry.
     The scenario must have passed ``milp_energy.validation``.
     """
+    started = time.perf_counter()
     compiled = compile_scenario(scenario, catalog, timeseries)
+    compile_seconds = time.perf_counter() - started
     raw = solve_compiled(compiled, scenario.solver, output_dir=output_dir)
     slack = scenario.solver.slack
     if raw.status is SolveStatus.INFEASIBLE and not compiled.slack_enabled and slack.auto_retry:
         log.warning("model infeasible without slack; re-solving with slack to diagnose it")
+        started = time.perf_counter()
         compiled = compile_scenario(scenario, catalog, timeseries, slack=True)
+        compile_seconds += time.perf_counter() - started
         raw = solve_compiled(compiled, scenario.solver, output_dir=output_dir)
         raw.retried_with_slack = True
+    raw.compile_seconds = compile_seconds
     _raise_without_solution(scenario.name, raw, slack_enabled=compiled.slack_enabled)
     return raw
 
@@ -103,20 +108,27 @@ def solve_compiled(
             model.write(str(output_dir / LP_FILE), io_options={"symbolic_solver_labels": True})
 
     started = time.perf_counter()
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        try:
-            results = model.solve(
-                solver=solver_name,
-                allow_nonoptimal=True,
-                cmdline_options=options,
-            )
-        except (ValueError, RuntimeError) as exc:
-            raise SolverNotAvailableError(f"solver '{config.name}' failed: {exc}") from exc
+    pyomo_log = _CollectingHandler()
+    pyomo_logger = logging.getLogger("pyomo")
+    pyomo_logger.addHandler(pyomo_log)
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                results = model.solve(
+                    solver=solver_name,
+                    allow_nonoptimal=True,
+                    cmdline_options=options,
+                )
+            except (ValueError, RuntimeError) as exc:
+                raise SolverNotAvailableError(f"solver '{config.name}' failed: {exc}") from exc
+    finally:
+        pyomo_logger.removeHandler(pyomo_log)
     elapsed = time.perf_counter() - started
     messages = [str(w.message) for w in caught]
     for msg in messages:
         log.warning("solver: %s", msg)
+    messages += pyomo_log.messages
 
     info = results.solver
     tc = str(info.get("termination_condition", "unknown"))
@@ -135,11 +147,19 @@ def solve_compiled(
         annual_weight=compiled.annual_weight,
         slack_enabled=compiled.slack_enabled,
         co2_cap=compiled.co2_cap,
+        co2_price=compiled.co2_price,
         messages=messages,
+        fixed_om_existing=dict(compiled.fixed_om_existing),
     )
+    _model_size(model, raw)
     raw.flow_table = _flow_table(compiled)
     raw.variable_costs = _per_flow(compiled, "variable_cost")
     raw.emission_factors = _per_flow(compiled, "emission_factor")
+    raw.profiles = _per_flow(compiled, "profile", keep_zero=True)
+    raw.conversions = [
+        (c.component_id, c.input_flow, {f: [float(x) for x in eta] for f, eta in c.outputs.items()})
+        for c in compiled.conversions
+    ]
     if raw.has_solution:
         _extract(compiled, raw)
     log.info(
@@ -153,6 +173,24 @@ def solve_compiled(
 
 
 _WITH_SOLUTION = (SolveStatus.OPTIMAL, SolveStatus.FEASIBLE)
+
+
+class _CollectingHandler(logging.Handler):
+    """Collect Pyomo warnings (sent through logging, not ``warnings``) into RawResults."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(f"pyomo: {record.getMessage()}")
+
+
+def _model_size(model: Any, raw: RawResults) -> None:
+    variables = list(model.component_data_objects(po.Var, active=True))
+    raw.n_variables = len(variables)
+    raw.n_binary_variables = sum(1 for v in variables if v.is_binary())
+    raw.n_constraints = sum(1 for _ in model.component_data_objects(po.Constraint, active=True))
 
 
 def _status(termination: str, best_feasible: float | None, optimal: bool) -> SolveStatus:
@@ -215,6 +253,8 @@ def _flow_table(compiled: CompiledModel) -> pd.DataFrame:
             "investment_id": s.investment_id,
             "nonconvex": s.nonconvex,
             "startup_cost": s.startup_cost,
+            "profile_fixed": s.profile_fixed,
+            "profile_absolute": s.profile_absolute,
         }
         for s in compiled.flows.values()
     ]
@@ -228,15 +268,17 @@ def _flow_table(compiled: CompiledModel) -> pd.DataFrame:
         "investment_id",
         "nonconvex",
         "startup_cost",
+        "profile_fixed",
+        "profile_absolute",
     ]
     return pd.DataFrame(rows, columns=columns).set_index("flow_id")
 
 
-def _per_flow(compiled: CompiledModel, attribute: str) -> pd.DataFrame:
+def _per_flow(compiled: CompiledModel, attribute: str, *, keep_zero: bool = False) -> pd.DataFrame:
     columns: dict[str, Any] = {}
     for fid, spec in compiled.flows.items():
         values = getattr(spec, attribute)
-        if values is not None and np.any(values):
+        if values is not None and (keep_zero or np.any(values)):
             columns[fid] = values
     return pd.DataFrame(columns, index=pd.RangeIndex(compiled.periods))
 
@@ -335,6 +377,8 @@ def _extract_investments(compiled: CompiledModel, raw: RawResults) -> None:
                 "maximum": spec.maximum,
                 "minimum": spec.minimum,
                 "ep_costs": spec.ep_costs,
+                "capex_cost": spec.capex_cost,
+                "fom_cost": spec.fom_cost,
                 "offset": spec.offset,
                 "nonconvex": spec.nonconvex,
                 "installed": installed,
@@ -350,6 +394,8 @@ def _extract_investments(compiled: CompiledModel, raw: RawResults) -> None:
         "maximum",
         "minimum",
         "ep_costs",
+        "capex_cost",
+        "fom_cost",
         "offset",
         "nonconvex",
         "installed",

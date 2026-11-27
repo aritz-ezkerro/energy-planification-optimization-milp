@@ -47,6 +47,12 @@ class FlowSpec:
     investment_id: str | None = None
     nonconvex: bool = False
     startup_cost: float = 0.0
+    #: Availability profile pi_{f,t}: upper bound (C-CAP) or fixed value (C-FIX) per step.
+    profile: FloatArray | None = None
+    #: True if the flow is fixed to the profile (C-FIX), False if bounded by it (C-CAP).
+    profile_fixed: bool = False
+    #: True if ``profile`` is already in MW (demands); otherwise it is per unit of capacity.
+    profile_absolute: bool = False
 
 
 @dataclass(frozen=True)
@@ -65,6 +71,9 @@ class InvestmentSpec:
     #: Prorated annualised fixed cost if built (EUR), O-CAPEX with y_f.
     offset: float
     nonconvex: bool
+    #: Split of ``ep_costs`` into capital annuity and fixed O&M (both prorated), for reporting.
+    capex_cost: float = 0.0
+    fom_cost: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -79,6 +88,15 @@ class StorageSpec:
     min_soc: float
     existing_energy: float
     investment_id: str | None
+
+
+@dataclass(frozen=True)
+class ConversionSpec:
+    """C-CONV of one converter: P_out = eta_out * P_in for each output flow."""
+
+    component_id: str
+    input_flow: str
+    outputs: dict[str, FloatArray]
 
 
 @dataclass
@@ -98,6 +116,10 @@ class CompiledModel:
     #: investment_id -> oemof node or (source, target) used to read the invest variables.
     investment_keys: dict[str, Any] = field(default_factory=dict)
     storage_nodes: dict[str, Any] = field(default_factory=dict)
+    conversions: list[ConversionSpec] = field(default_factory=list)
+    #: O-FOM-EX: prorated fixed O&M of existing capacity per component (EUR), outside the model.
+    fixed_om_existing: dict[str, float] = field(default_factory=dict)
+    co2_price: float = 0.0
     slack_enabled: bool = False
     #: Effective CO2 cap for the horizon (annual cap prorated), or ``None``.
     co2_cap: float | None = None
