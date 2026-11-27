@@ -60,6 +60,16 @@ from milp_energy.results.export import (
     write_json,
     write_results,
 )
+from milp_energy.scenarios.overrides import (
+    SWEEPS_DIR,
+    VARIANTS_DIR,
+    SweepSpec,
+    VariantSpec,
+    point_label,
+    run_label,
+    scenario_kind,
+    sweep_spec,
+)
 from milp_energy.scenarios.templates import TIMESERIES_FILE, Template, synthetic_timeseries
 from milp_energy.scenarios.templates import template_scenario as _template_scenario
 from milp_energy.solve import LOG_FILE, RawResults, SolveStatus, solve_scenario
@@ -75,16 +85,37 @@ _VERSIONED_PACKAGES = ("oemof.solph", "pyomo", "highspy", "pandas")
 # --- validation and time series ------------------------------------------------------------
 
 
-def validate_scenario_file(scenario_path: Path) -> ValidationReport:
+def validate_scenario_file(scenario_path: Path, point: int | None = None) -> ValidationReport:
     """Load a scenario with its catalogue and series and run all pre-solve checks.
 
-    Loading errors (schema, units, missing files) are returned as report errors too.
+    Loading errors (schema, units, missing files) are returned as report errors too. A sweep
+    file without ``point`` is checked at every point (messages prefixed with the point).
     """
+    if point is None and _is_sweep(scenario_path):
+        try:
+            spec = sweep_spec(scenario_path)
+        except ScenarioValidationError as exc:
+            return ValidationReport(errors=list(exc.problems))
+        report = ValidationReport()
+        for i in range(len(spec.values)):
+            sub = validate_scenario_file(scenario_path, i)
+            prefix = f"[{point_label(spec, i)}] "
+            report.errors += [prefix + e for e in sub.errors]
+            report.warnings += [prefix + w for w in sub.warnings]
+        return report
     try:
-        bundle = load_bundle(scenario_path)
+        bundle = load_bundle(scenario_path, point)
     except ScenarioValidationError as exc:
         return ValidationReport(errors=list(exc.problems))
     return validate_bundle(bundle)
+
+
+def _is_sweep(path: Path) -> bool:
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return False
+    return isinstance(raw, dict) and scenario_kind(raw) == "sweep"
 
 
 def import_timeseries_file(
@@ -206,8 +237,10 @@ def _versions(solver: str) -> dict[str, str]:
     return out
 
 
-def _load_valid(scenario_path: Path) -> tuple[ScenarioBundle, ValidationReport]:
-    bundle = load_bundle(scenario_path)
+def _load_valid(
+    scenario_path: Path, point: int | None = None
+) -> tuple[ScenarioBundle, ValidationReport]:
+    bundle = load_bundle(scenario_path, point)
     report = validate_bundle(bundle)
     report.raise_for_errors()
     return bundle, report
@@ -218,14 +251,18 @@ def run_scenario(
     *,
     run_id: str | None = None,
     variant: str | None = None,
+    point: int | None = None,
 ) -> RunSummary:
     """Validate, solve, check and persist a scenario in ``results/<run_id>/``.
 
     The run is recorded in ``runs.sqlite`` (created as ``running`` unless ``run_id`` was already
     registered by :func:`submit_run`). Validation errors raise ScenarioValidationError before
     any run is recorded; solver outcomes (infeasible, failed...) are returned in the summary.
+    Variants and sweep points (``point``) are resolved first; ``variant`` defaults to their
+    label (see :func:`milp_energy.scenarios.overrides.run_label`).
     """
-    bundle, report = _load_valid(scenario_path)
+    bundle, report = _load_valid(scenario_path, point)
+    variant = variant or run_label(scenario_path, point)
     scenario = bundle.scenario
     results_dir = bundle.project_root / RESULTS_DIR
     digest = input_hash(bundle)
@@ -242,6 +279,7 @@ def run_scenario(
         "scenario": scenario.name,
         "scenario_file": str(scenario_path),
         "variant": variant,
+        "sweep_point": point,
         "input_sha256": digest,
         "versions": _versions(scenario.solver.name),
         "solver": scenario.solver.model_dump(mode="json"),
@@ -343,14 +381,42 @@ def _raw_manifest(raw: RawResults) -> dict[str, Any]:
     }
 
 
-def submit_run(scenario_path: Path, manager: JobManager, *, variant: str | None = None) -> str:
+def submit_run(
+    scenario_path: Path,
+    manager: JobManager,
+    *,
+    variant: str | None = None,
+    point: int | None = None,
+) -> str:
     """Validate, register as ``queued`` and hand the run to a background JobManager."""
-    bundle, _ = _load_valid(scenario_path)
+    bundle, _ = _load_valid(scenario_path, point)
     results_dir = bundle.project_root / RESULTS_DIR
-    run_id = make_run_id(input_hash(bundle), results_dir)
-    manager.registry.create(run_id, str(scenario_path), status=RunStatus.QUEUED, variant=variant)
-    manager.submit(run_id, scenario_path.resolve(), results_dir / run_id)
+    base_id = run_id = make_run_id(input_hash(bundle), results_dir)
+    n = 2
+    while manager.registry.get(run_id) is not None:  # queued runs have no folder yet
+        run_id, n = f"{base_id}-{n}", n + 1
+    manager.registry.create(
+        run_id,
+        str(scenario_path),
+        status=RunStatus.QUEUED,
+        variant=variant or run_label(scenario_path, point),
+    )
+    manager.submit(run_id, scenario_path.resolve(), results_dir / run_id, point=point)
     return run_id
+
+
+def submit_sweep(sweep_path: Path, manager: JobManager) -> list[str]:
+    """Queue every point of a sweep (validated all together first); returns the run ids."""
+    validate_scenario_file(sweep_path).raise_for_errors()
+    return [
+        submit_run(sweep_path, manager, point=i) for i in range(len(sweep_spec(sweep_path).values))
+    ]
+
+
+def run_sweep(sweep_path: Path) -> list[RunSummary]:
+    """Solve every point of a sweep in this process, one after another (CLI)."""
+    validate_scenario_file(sweep_path).raise_for_errors()
+    return [run_scenario(sweep_path, point=i) for i in range(len(sweep_spec(sweep_path).values))]
 
 
 def job_manager(project_root: Path, *, timeout_s: float | None = None) -> JobManager:
@@ -979,3 +1045,155 @@ def abatement_costs(kpis: pd.DataFrame, reference: str, *, min_t: float = 1e-6) 
     avoided = co2[reference] - co2
     value = (cost - cost[reference]) / avoided.where(avoided.abs() > min_t)
     return value.rename("abatement_EUR_per_t")
+
+
+# --- variants and sweeps (UC-7, docs/DATA_SCHEMA.md §3) -------------------------------------
+
+
+def list_variants(project_root: Path) -> list[Path]:
+    """Variant files of a project (``scenarios/variants/*.yaml``)."""
+    folder = project_root / "scenarios" / VARIANTS_DIR
+    return sorted(folder.glob("*.yaml")) if folder.is_dir() else []
+
+
+def list_sweeps(project_root: Path) -> list[Path]:
+    """Sweep files of a project (``scenarios/sweeps/*.yaml``)."""
+    folder = project_root / "scenarios" / SWEEPS_DIR
+    return sorted(folder.glob("*.yaml")) if folder.is_dir() else []
+
+
+def derived_base(path: Path) -> Path | None:
+    """Absolute path of the base scenario a variant or sweep file points to (None if unreadable)."""
+    try:
+        raw = load_scenario_raw(path)
+    except (yaml.YAMLError, MilpEnergyError):
+        return None
+    base = raw.get("base")
+    return (path.parent / str(base)).resolve() if base else None
+
+
+def _write_spec(path: Path, spec: VariantSpec | SweepSpec, *, overwrite: bool) -> None:
+    if path.exists() and not overwrite:
+        raise MilpEnergyError(f"{path.name} already exists")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = spec.model_dump(exclude_defaults=True)
+    data = {"base": spec.base, "name": spec.name, **data}  # keep the keys first
+    path.write_text(
+        yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8", newline="\n"
+    )
+
+
+def _spec_or_error[T: (VariantSpec, SweepSpec)](model: type[T], data: dict[str, Any]) -> T:
+    try:
+        return model.model_validate(data)
+    except PydanticValidationError as exc:
+        raise ScenarioValidationError(
+            [f"{'.'.join(map(str, e['loc'])) or '<root>'}: {e['msg']}" for e in exc.errors()]
+        ) from exc
+
+
+def _relative_base(base: Path, folder: Path) -> str:
+    return base.resolve().relative_to(folder.resolve(), walk_up=True).as_posix()
+
+
+def save_variant(
+    project_root: Path,
+    base: Path,
+    name: str,
+    overrides: dict[str, Any],
+    *,
+    description: str = "",
+    overwrite: bool = False,
+) -> tuple[Path, ValidationReport]:
+    """Write ``scenarios/variants/<name>.yaml`` and validate the scenario it resolves to.
+
+    Raises ScenarioValidationError if the variant itself is malformed (name, empty base);
+    problems of the resolved scenario (bad path, wrong unit...) come back in the report.
+    """
+    folder = project_root / "scenarios" / VARIANTS_DIR
+    spec = _spec_or_error(
+        VariantSpec,
+        {
+            "base": _relative_base(base, folder),
+            "name": name,
+            "description": description,
+            "overrides": overrides,
+        },
+    )
+    path = folder / f"{spec.name}.yaml"
+    _write_spec(path, spec, overwrite=overwrite)
+    return path, validate_scenario_file(path)
+
+
+def save_sweep(
+    project_root: Path,
+    base: Path,
+    name: str,
+    parameter: str,
+    values: list[Any],
+    *,
+    overrides: dict[str, Any] | None = None,
+    description: str = "",
+    overwrite: bool = False,
+) -> tuple[Path, ValidationReport]:
+    """Write ``scenarios/sweeps/<name>.yaml`` and validate every point (see save_variant)."""
+    folder = project_root / "scenarios" / SWEEPS_DIR
+    spec = _spec_or_error(
+        SweepSpec,
+        {
+            "base": _relative_base(base, folder),
+            "name": name,
+            "description": description,
+            "parameter": parameter,
+            "values": values,
+            "overrides": overrides or {},
+        },
+    )
+    path = folder / f"{spec.name}.yaml"
+    _write_spec(path, spec, overwrite=overwrite)
+    return path, validate_scenario_file(path)
+
+
+def delete_derived_scenario(project_root: Path, path: Path) -> None:
+    """Delete a variant or sweep file of the project (never a base scenario or anything else)."""
+    allowed = {(project_root / "scenarios" / d).resolve() for d in (VARIANTS_DIR, SWEEPS_DIR)}
+    if path.resolve().parent not in allowed or path.suffix != ".yaml":
+        raise MilpEnergyError(f"{path} is not a variant or sweep file of this project")
+    path.unlink()
+
+
+_NOT_OVERRIDABLE = {"id", "type", "technology", "description", "bus", "input", "output"}
+
+
+def override_paths(raw: dict[str, Any]) -> list[str]:
+    """Override paths suggested for a base scenario: economics, constraints and the scalar
+    fields of each component (``components[<id>].<field>``, capacity and operation included)."""
+    paths = ["economics.co2_price", "constraints.co2_cap", "economics.discount_rate"]
+    for section in ("economics", "constraints"):
+        paths += [f"{section}.{key}" for key in raw.get(section) or {}]
+    for comp in raw.get("components") or []:
+        if not isinstance(comp, dict) or "id" not in comp:
+            continue
+        prefix = f"components[{comp['id']}]"
+        for key, value in comp.items():
+            if key in _NOT_OVERRIDABLE or key.startswith("output_"):
+                continue
+            if isinstance(value, dict):
+                paths += [f"{prefix}.{key}.{sub}" for sub in value]
+            else:
+                paths.append(f"{prefix}.{key}")
+        if "capacity" in COMPONENT_FIELDS.get(str(comp.get("type")), []):
+            paths.append(f"{prefix}.capacity.max")
+    return list(dict.fromkeys(paths))
+
+
+def sweep_points(path: Path) -> list[str]:
+    """Labels ``<parameter>=<value>`` of the points of a sweep file."""
+    spec = sweep_spec(path)
+    return [point_label(spec, i) for i in range(len(spec.values))]
+
+
+def sweep_run_labels(path: Path) -> list[str]:
+    """The ``variant`` label each point's runs get (``<sweep name>: <parameter>=<value>``)."""
+    spec = sweep_spec(path)
+    return [f"{spec.name}: {point_label(spec, i)}" for i in range(len(spec.values))]

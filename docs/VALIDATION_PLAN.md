@@ -53,6 +53,13 @@ Parámetros redondos y `mip_gap = 0`. Cada caso es un test de Python en `tests/r
 - **PR-3:** escalar todas las demandas y capacidades máximas por $k$ escala el objetivo por $k$ (homogeneidad, sin costes fijos).
 - **PR-4:** con holgura desactivada, cualquier escenario generado factible cumple V-BAL.
 
+Implementación: `tests/reference_cases/test_pr_properties.py`, con 25 ejemplos por propiedad y `derandomize=True` para que sean reproducibles.
+- **Sistema generado:** red y gas con precios y factores de emisión aleatorios; FV, batería y bomba de calor invertibles (convexas, sin costes fijos); caldera existente; demandas eléctrica y térmica aleatorias. Puede llegar a cero emisiones, así que cualquier tope ≥ 0 es factible sin holgura.
+- **PR-2:** usa topes que son fracciones de las emisiones sin tope.
+- **PR-3:** escala por $k$ las demandas, las capacidades máximas y la existente.
+- **Comprobaciones comunes:** cada resolución pasa todas las V-*, sin holgura y sin binarias.
+- **Tolerancia:** relativa de 10⁻⁶ (PR-3: 10⁻⁵).
+
 ## 5. Diagnóstico de infactibilidad (flujo)
 
 1. `validation` previa: demanda pico frente a la suma de capacidades máximas posibles por bus; buses sin fuente o sin sumidero; series fuera de rango.

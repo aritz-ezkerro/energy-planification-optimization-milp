@@ -68,8 +68,14 @@ def require_project() -> Path:
 
 @st.cache_resource
 def job_manager(project: str) -> Any:
-    """One background job manager per project, alive across reruns (owns child processes)."""
-    return api.job_manager(Path(project))
+    """One background job manager per project, alive across reruns (owns child processes).
+
+    It polls from its own thread, so queued runs (e.g. a sweep) keep starting while the user
+    is on any page.
+    """
+    manager = api.job_manager(Path(project))
+    manager.start_polling()
+    return manager
 
 
 @st.cache_data(show_spinner="Cargando resultados…")

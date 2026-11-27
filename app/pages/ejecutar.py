@@ -1,6 +1,9 @@
-"""Ejecutar (UC-5): validar y lanzar en segundo plano, log en vivo, cancelar."""
+"""Ejecutar (UC-5, UC-7): validar y lanzar en segundo plano un escenario, una variante o un
+barrido (una ejecución por punto); log en vivo, cancelar e historial."""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -16,11 +19,35 @@ manager = job_manager(str(project))
 st.title("Ejecutar")
 
 scenarios = api.list_scenarios(project)
+variants = api.list_variants(project)
+sweeps = api.list_sweeps(project)
 if not scenarios:
     st.warning("El proyecto no tiene escenarios en `scenarios/`.")
     st.stop()
 
-scenario = st.selectbox("Escenario", scenarios, format_func=lambda p: p.name)
+
+def file_label(path: Path) -> str:
+    if path in variants:
+        return f"Variante · {path.stem}"
+    if path in sweeps:
+        return f"Barrido · {path.stem}"
+    return path.name
+
+
+scenario = st.selectbox(
+    "Escenario, variante o barrido",
+    [*scenarios, *variants, *sweeps],
+    format_func=file_label,
+    help="Las variantes y los barridos se crean en la página «Escenario».",
+)
+points: list[str] = []
+if scenario in sweeps:
+    try:
+        points = api.sweep_points(scenario)
+    except api.ScenarioValidationError as exc:
+        st.error(f"El barrido no es válido: {'; '.join(exc.problems)}")
+        st.stop()
+    st.caption("Puntos: " + " · ".join(points))
 col_validate, col_run, _ = st.columns([2, 3, 2])
 
 if col_validate.button("Validar", icon=":material/fact_check:"):
@@ -34,16 +61,22 @@ if col_validate.button("Validar", icon=":material/fact_check:"):
     for warning in report.warnings:
         st.markdown(f"- :orange[**Aviso:**] {warning}")
 
-if col_run.button("Lanzar optimización", type="primary", icon=":material/play_arrow:"):
+launch = f"Lanzar barrido ({len(points)} ejecuciones)" if points else "Lanzar optimización"
+if col_run.button(launch, type="primary", icon=":material/play_arrow:"):
     try:
-        run_id = api.submit_run(scenario, manager)
+        run_ids = (
+            api.submit_sweep(scenario, manager) if points else [api.submit_run(scenario, manager)]
+        )
     except api.ScenarioValidationError as exc:
         st.error("El escenario no es válido; no se ha lanzado:")
         for problem in exc.problems:
             st.markdown(f"- {problem}")
     else:
-        st.session_state[RUN_KEY] = run_id
-        st.success(f"Ejecución {run_id} enviada.")
+        st.session_state[RUN_KEY] = run_ids[-1]
+        if points:
+            st.success(f"{len(run_ids)} ejecuciones en cola; se resuelven una tras otra.")
+        else:
+            st.success(f"Ejecución {run_ids[0]} enviada.")
 
 
 @st.fragment(run_every=3)
@@ -64,7 +97,8 @@ def live_runs() -> None:
         record = records.get(run_id)
         label = status_label(str(record.status)) if record else "—"
         cols = st.columns([3, 2, 2])
-        cols[0].markdown(f"**{run_id}**")
+        variant = f" · {record.variant}" if record and record.variant else ""
+        cols[0].markdown(f"**{run_id}**{variant}")
         cols[1].markdown(label)
         if cols[2].button("Cancelar", key=f"cancel-{run_id}", icon=":material/stop_circle:"):
             api.cancel_run(manager, run_id)
@@ -86,7 +120,8 @@ else:
             "estado": [status_label(str(r.status)) for r in runs],
             "objetivo (EUR)": [r.objective for r in runs],
             "gap": [r.mip_gap for r in runs],
-            "escenario": [r.scenario.split("\\")[-1].split("/")[-1] for r in runs],
+            "escenario": [Path(r.scenario).name for r in runs],
+            "variante": [r.variant or "" for r in runs],
             "inicio": [r.started_at for r in runs],
             "mensaje": [r.message or "" for r in runs],
         }

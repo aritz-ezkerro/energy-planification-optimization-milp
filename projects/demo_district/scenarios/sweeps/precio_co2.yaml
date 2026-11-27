@@ -1,0 +1,9 @@
+base: ../base.yaml
+name: precio_co2
+parameter: economics.co2_price
+values:
+- 0 EUR/t
+- 50 EUR/t
+- 100 EUR/t
+- 150 EUR/t
+- 200 EUR/t

@@ -10,6 +10,7 @@ import copy
 from pathlib import Path
 from typing import Any
 
+import derived_ui
 import pandas as pd
 import streamlit as st
 import yaml
@@ -95,8 +96,8 @@ except (api.MilpEnergyError, yaml.YAMLError) as exc:
 technologies = api.catalog_for_scenario(path) if raw else {}
 bus_ids = [str(b.get("id")) for b in raw.get("buses", []) or []]
 
-tab_general, tab_buses, tab_components, tab_graph, tab_yaml = st.tabs(
-    ["General", "Buses", "Componentes", "Topología", "YAML"]
+tab_general, tab_buses, tab_components, tab_graph, tab_variants, tab_sweeps, tab_yaml = st.tabs(
+    ["General", "Buses", "Componentes", "Topología", "Variantes", "Barridos", "YAML"]
 )
 
 # --- General (UC-4: economics, CO2 target, solver) --------------------------------------------
@@ -432,6 +433,12 @@ with tab_graph:
     st.caption(
         "Buses coloreados por vector energético; las flechas siguen el sentido de la energía."
     )
+
+# --- Variants and sweeps (UC-7) ----------------------------------------------------------------
+with tab_variants:
+    derived_ui.variants_tab(project, path, raw)
+with tab_sweeps:
+    derived_ui.sweeps_tab(project, path, raw)
 
 # --- YAML (advanced) ---------------------------------------------------------------------------
 with tab_yaml:

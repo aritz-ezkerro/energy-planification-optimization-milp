@@ -141,15 +141,47 @@ def run(
     run_id: Annotated[
         str | None, typer.Option(help="Id de ejecución ya registrado (uso interno de jobs).")
     ] = None,
+    point: Annotated[
+        int | None, typer.Option(help="Punto de un barrido (0, 1, ...), si el fichero es uno.")
+    ] = None,
 ) -> None:
-    """Valida, optimiza y guarda los resultados en results/<run_id>/."""
+    """Valida, optimiza y guarda los resultados en results/<run_id>/ (escenario o variante)."""
     try:
-        summary = api.run_scenario(scenario, run_id=run_id)
+        summary = api.run_scenario(scenario, run_id=run_id, point=point)
     except ScenarioValidationError as exc:
         for problem in exc.problems:
             typer.echo(f"ERROR: {problem}", err=True)
         typer.echo("Escenario NO válido: no se ha ejecutado.", err=True)
         raise typer.Exit(code=1) from exc
+    _print_summary(summary)
+    code = EXIT_CODES.get(summary.status, 5)
+    if code:
+        raise typer.Exit(code=code)
+
+
+@app.command()
+def sweep(
+    sweep_file: Annotated[
+        Path, typer.Argument(help="Fichero YAML del barrido (scenarios/sweeps/).")
+    ],
+) -> None:
+    """Optimiza todos los puntos de un barrido, uno tras otro, y resume sus KPIs."""
+    try:
+        summaries = api.run_sweep(sweep_file)
+    except ScenarioValidationError as exc:
+        for problem in exc.problems:
+            typer.echo(f"ERROR: {problem}", err=True)
+        typer.echo("Barrido NO válido: no se ha ejecutado.", err=True)
+        raise typer.Exit(code=1) from exc
+    for label, summary in zip(api.sweep_points(sweep_file), summaries, strict=True):
+        typer.echo(f"--- {label}")
+        _print_summary(summary)
+    code = max(EXIT_CODES.get(s.status, 5) for s in summaries)
+    if code:
+        raise typer.Exit(code=code)
+
+
+def _print_summary(summary: api.RunSummary) -> None:
     for warning in summary.warnings:
         typer.echo(f"AVISO: {warning}")
     typer.echo(f"Ejecución {summary.run_id}: {summary.status}")
@@ -165,9 +197,6 @@ def run(
     if co2:
         typer.echo(f"  Emisiones: {co2['annualised_t_per_a']:,.2f} tCO2eq/a")
     typer.echo(f"  Resultados: {summary.run_dir}")
-    code = EXIT_CODES.get(summary.status, 5)
-    if code:
-        raise typer.Exit(code=code)
 
 
 @app.command("list-runs")

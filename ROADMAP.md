@@ -70,6 +70,13 @@ Avance:
 - Overrides por ruta, barridos en lote, página de comparación y coste de abatimiento entre escenarios.
 - Tests de propiedades PR-1 a PR-4.
 
+Avance:
+- [x] Variantes (`scenarios/variants/`) y barridos (`scenarios/sweeps/`) con overrides por ruta (`scenarios/overrides.py`). Se resuelven al cargar, así que validar, ejecutar en segundo plano y la CLI (`run --point`, `sweep`) los tratan como escenarios.
+- [x] UI: pestañas Variantes y Barridos en Escenario, lanzamiento de barridos en Ejecutar y selección de un barrido en Comparar. El coste de abatimiento K-ABAT ya estaba en Comparar.
+- [x] La cola de ejecuciones avanza sola (`JobManager.start_polling`), sin depender de la página abierta.
+- [x] PR-1 a PR-4 con hypothesis (`tests/reference_cases/test_pr_properties.py`).
+- [ ] DoD sobre el demo de distrito.
+
 **DoD:** un barrido de 5 precios de CO₂ sobre el demo de distrito se lanza y compara desde la UI. **MVP completo.**
 
 ## Fase 6+ — Post-MVP (orden por decidir)

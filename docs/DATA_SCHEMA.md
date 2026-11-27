@@ -179,7 +179,15 @@ parameter: economics.co2_price
 values: ["0 EUR/t", "50 EUR/t", "100 EUR/t", "150 EUR/t", "200 EUR/t"]
 ```
 
-Rutas de override: notación con puntos, y `components[<id>]` para seleccionar un componente por id.
+Rutas de override: notación con puntos, y `nombre[<id>]` para seleccionar por id un elemento de una lista (`components[pv]`, `buses[el]`).
+
+Reglas (`scenarios/overrides.py`):
+- `base` es relativa al fichero. Puede ser otra variante; se admiten hasta 5 niveles de anidamiento, para detectar ciclos.
+- Una variante toma su `name` (identificador) y aplica `overrides` sobre el escenario base resuelto.
+- Si un mapa intermedio no existe o es `null`, se crea (p. ej. `constraints.co2_cap` con `constraints: null`). En cambio, el id de una lista debe existir, y una ruta no puede terminar en un elemento de lista entero.
+- Un barrido tiene `parameter`, `values` (al menos uno), `description` opcional y `overrides` comunes opcionales, que se aplican antes del parámetro. El punto `i` (base 0) se llama `<name>_<i+1>`, y sus ejecuciones llevan como variante `<name>: <parameter>=<valor>`.
+- Los errores de ruta se acumulan y se devuelven juntos. Después, el escenario resuelto pasa por la validación normal (esquema estricto, referencias, series...); en un barrido, cada error lleva delante el punto en el que ocurre.
+- Desde la UI, las variantes se guardan en `scenarios/variants/<name>.yaml` y los barridos en `scenarios/sweeps/<name>.yaml`. En la CLI: `milp-energy validate <fichero>` valida una variante o todos los puntos de un barrido; `milp-energy run <barrido> --point <i>` resuelve un punto, y `milp-energy sweep <barrido>` los resuelve todos.
 
 ## 4. Series temporales
 

@@ -13,6 +13,7 @@ from milp_energy.catalog import load_catalog
 from milp_energy.domain import DEFAULT_CATALOG, Catalog, Scenario, TimeSeriesTable
 from milp_energy.errors import ScenarioValidationError
 from milp_energy.io.timeseries import load_timeseries
+from milp_energy.scenarios.overrides import resolve_raw
 
 PROJECT_FILE = "project.yaml"
 STRICT = {"strict_units": True}
@@ -27,6 +28,8 @@ class ScenarioBundle:
     timeseries: TimeSeriesTable | None
     scenario_path: Path
     project_root: Path
+    #: Sweep point (0-based) when ``scenario_path`` is a sweep file.
+    point: int | None = None
 
 
 def find_project_root(scenario_path: Path) -> Path:
@@ -38,16 +41,12 @@ def find_project_root(scenario_path: Path) -> Path:
     return scenario_path.parent
 
 
-def load_scenario(path: Path) -> Scenario:
-    """Load a scenario YAML in strict-unit mode. Raises ScenarioValidationError."""
-    if not path.is_file():
-        raise ScenarioValidationError([f"scenario file not found: {path}"])
-    try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as exc:
-        raise ScenarioValidationError([f"{path.name}: invalid YAML: {exc}"]) from exc
-    if not isinstance(raw, dict):
-        raise ScenarioValidationError([f"{path.name}: the top level must be a mapping"])
+def load_scenario(path: Path, point: int | None = None) -> Scenario:
+    """Load a scenario YAML in strict-unit mode. Raises ScenarioValidationError.
+
+    Variant and sweep files (with a ``base`` key) are resolved first; a sweep needs ``point``.
+    """
+    raw = resolve_raw(path, point)
     try:
         return Scenario.model_validate(raw, context=STRICT)
     except ValidationError as exc:
@@ -63,9 +62,9 @@ def dump_scenario(scenario: Scenario, path: Path) -> None:
     )
 
 
-def load_bundle(scenario_path: Path) -> ScenarioBundle:
+def load_bundle(scenario_path: Path, point: int | None = None) -> ScenarioBundle:
     """Load scenario, catalogue and time series referenced by ``scenario_path``."""
-    scenario = load_scenario(scenario_path)
+    scenario = load_scenario(scenario_path, point)
     root = find_project_root(scenario_path)
     catalog_path = None if scenario.catalog == DEFAULT_CATALOG else root / scenario.catalog
     catalog = load_catalog(catalog_path)
@@ -75,7 +74,7 @@ def load_bundle(scenario_path: Path) -> ScenarioBundle:
         if not ts_path.is_file():
             raise ScenarioValidationError([f"timeseries: file not found: {ts_path}"])
         timeseries = load_timeseries(ts_path)
-    return ScenarioBundle(scenario, catalog, timeseries, scenario_path.resolve(), root)
+    return ScenarioBundle(scenario, catalog, timeseries, scenario_path.resolve(), root, point)
 
 
 def format_validation_errors(exc: ValidationError, raw: dict[str, Any]) -> list[str]:

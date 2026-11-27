@@ -1,6 +1,8 @@
 """Run registry (runs.sqlite) and background job manager (child processes)."""
 
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -78,6 +80,23 @@ def test_manager_timeout_cancel_and_queue(tmp_path: Path) -> None:
     assert reg.get("r3").status is RunStatus.CANCELLED  # type: ignore[union-attr]
     assert not manager.cancel("r1")
     assert manager.active() == []
+
+
+def test_background_polling_advances_the_queue(tmp_path: Path) -> None:
+    """With start_polling nobody has to call poll(): the queued run starts and finishes."""
+    manager, reg = _manager(tmp_path, FINISH.format(db=tmp_path / "runs.sqlite"))
+    manager.start_polling(interval_s=0.05)
+    manager.start_polling(interval_s=0.05)  # idempotent: one thread
+    for run_id in ("r1", "r2"):
+        reg.create(run_id, "s.yaml")
+        manager.submit(run_id, tmp_path / "s.yaml", tmp_path / run_id)
+    deadline = time.monotonic() + 60
+    while manager.active() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert manager.active() == []
+    assert all(reg.get(r).status is RunStatus.SUCCEEDED for r in ("r1", "r2"))  # type: ignore[union-attr]
+    pollers = [t for t in threading.enumerate() if t.name == "milp-energy-jobs"]
+    assert len(pollers) >= 1
 
 
 @pytest.mark.solver

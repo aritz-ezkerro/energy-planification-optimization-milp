@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,7 @@ class _Job:
     run_id: str
     scenario_path: Path
     run_dir: Path
+    point: int | None = None
     process: subprocess.Popen[bytes] | None = None
     started: float = 0.0
     log_file: IO[bytes] | None = None
@@ -49,14 +51,23 @@ class JobManager:
         self.python = python
         self._queue: list[_Job] = []
         self._running: dict[str, _Job] = {}
+        #: Guards the queue and the running jobs: the UI and the poller thread share them.
+        self._lock = threading.RLock()
+        self._poller: threading.Thread | None = None
 
-    def submit(self, run_id: str, scenario_path: Path, run_dir: Path) -> None:
-        """Queue a run already registered as ``queued`` and start it if there is room."""
-        self._queue.append(_Job(run_id, scenario_path, run_dir))
+    def submit(
+        self, run_id: str, scenario_path: Path, run_dir: Path, *, point: int | None = None
+    ) -> None:
+        """Queue a run already registered as ``queued`` and start it if there is room.
+
+        ``point`` selects the point of a sweep file (``--point`` of the child command).
+        """
+        with self._lock:
+            self._queue.append(_Job(run_id, scenario_path, run_dir, point))
         self.poll()
 
     def command(self, job: _Job) -> list[str]:
-        return [
+        cmd = [
             self.python,
             "-m",
             "milp_energy.cli",
@@ -65,6 +76,9 @@ class JobManager:
             "--run-id",
             job.run_id,
         ]
+        if job.point is not None:
+            cmd += ["--point", str(job.point)]
+        return cmd
 
     def _start(self, job: _Job) -> None:
         job.run_dir.mkdir(parents=True, exist_ok=True)
@@ -94,8 +108,33 @@ class JobManager:
             job.process.kill()
             job.process.wait()
 
+    def start_polling(self, interval_s: float = 2.0) -> None:
+        """Poll from a daemon thread every ``interval_s`` (idempotent).
+
+        Without it the queue only advances when someone calls :meth:`poll` (e.g. the Ejecutar
+        page), so a queued sweep would stall while the user looks at another page.
+        """
+        with self._lock:
+            if self._poller is not None and self._poller.is_alive():
+                return
+
+            def loop() -> None:
+                while True:
+                    try:
+                        self.poll()
+                    except Exception:  # pragma: no cover - keep polling after a bad tick
+                        log.exception("job poller tick failed")
+                    time.sleep(interval_s)
+
+            self._poller = threading.Thread(target=loop, name="milp-energy-jobs", daemon=True)
+            self._poller.start()
+
     def poll(self) -> None:
         """Reap finished children, enforce timeouts and start queued runs."""
+        with self._lock:
+            self._poll()
+
+    def _poll(self) -> None:
         for job in list(self._running.values()):
             assert job.process is not None
             code = job.process.poll()
@@ -118,6 +157,10 @@ class JobManager:
 
     def cancel(self, run_id: str) -> bool:
         """Cancel a queued or running run. Returns False if it was not active here."""
+        with self._lock:
+            return self._cancel(run_id)
+
+    def _cancel(self, run_id: str) -> bool:
         for job in self._queue:
             if job.run_id == run_id:
                 self._queue.remove(job)
@@ -131,7 +174,8 @@ class JobManager:
         return True
 
     def active(self) -> list[str]:
-        return [*self._running, *(j.run_id for j in self._queue)]
+        with self._lock:
+            return [*self._running, *(j.run_id for j in self._queue)]
 
     def wait(self, run_id: str, *, timeout_s: float = 3600.0, interval_s: float = 0.2) -> RunStatus:
         """Block until ``run_id`` finishes (polling); returns its final status."""

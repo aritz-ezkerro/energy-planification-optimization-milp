@@ -13,6 +13,9 @@ from ui_state import fmt, is_dark, require_project, status_label
 from milp_energy import api, viz
 
 MAX_RUNS = 8  # one categorical hue per run
+SELECT_KEY = "compare_runs"
+PRESET_KEY = "compare_preset"
+NONE = "—"
 WITH_RESULTS = {"succeeded", "succeeded_with_slack", "succeeded_suboptimal"}
 #: (row label, kpis column, number format) for the comparison table.
 ROWS: list[tuple[str, str, dict[str, Any]]] = [
@@ -49,15 +52,45 @@ def comparison(project: str, run_ids: tuple[str, ...]) -> api.RunComparison:
     return api.compare_runs(Path(project), list(run_ids))
 
 
+def short_variant(variant: str) -> str:
+    """``"precio: economics.co2_price=50 EUR/t"`` -> ``"precio · co2_price=50 EUR/t"``."""
+    if ": " not in variant or "=" not in variant:
+        return variant
+    name, point = variant.split(": ", 1)
+    parameter, value = point.split("=", 1)
+    return f"{name} · {parameter.rsplit('.', 1)[-1]}={value}"
+
+
 def run_labels(records: list[Any]) -> dict[str, str]:
-    """Short unique label per run: file stem[/variant] · dd/mm hh:mm (+ hash if repeated)."""
+    """Short unique label per run: the variant or sweep point, else file stem · dd/mm hh:mm
+    (with the input hash appended when two labels coincide)."""
     labels: dict[str, str] = {}
     for r in records:
-        name = Path(r.scenario).stem + (f"/{r.variant}" if r.variant else "")
         i = r.run_id
-        labels[i] = f"{name} · {i[6:8]}/{i[4:6]} {i[9:11]}:{i[11:13]}"
+        if r.variant:
+            labels[i] = short_variant(r.variant)
+        else:
+            labels[i] = f"{Path(r.scenario).stem} · {i[6:8]}/{i[4:6]} {i[9:11]}:{i[11:13]}"
     counts = pd.Series(list(labels.values())).value_counts()
     return {i: (f"{lab} ({i[-8:]})" if counts[lab] > 1 else lab) for i, lab in labels.items()}
+
+
+def sweep_runs(records: list[Any]) -> dict[str, list[str]]:
+    """Sweep name -> its latest run per point, in point order (at most MAX_RUNS)."""
+    out: dict[str, list[str]] = {}
+    for sweep in api.list_sweeps(project):
+        try:
+            labels = api.sweep_run_labels(sweep)
+        except api.ScenarioValidationError:
+            continue
+        latest: dict[str, str] = {}
+        for r in records:  # newest first
+            if Path(r.scenario).resolve() == sweep.resolve() and r.variant in labels:
+                latest.setdefault(r.variant, r.run_id)
+        ids = [latest[label] for label in labels if label in latest]
+        if ids:
+            out[sweep.stem] = ids[:MAX_RUNS]
+    return out
 
 
 def kpi_table(kpis: pd.DataFrame, labels: dict[str, str]) -> pd.DataFrame:
@@ -85,12 +118,28 @@ if not records:
     st.info("Todavía no hay ejecuciones con resultados. Lanza alguna en la página «Ejecutar».")
     st.stop()
 labels_all = run_labels(records)
+sweeps = sweep_runs(records)
+valid_ids = {r.run_id for r in records}
+if SELECT_KEY in st.session_state:  # drop runs of another project or deleted since
+    st.session_state[SELECT_KEY] = [i for i in st.session_state[SELECT_KEY] if i in valid_ids]
+else:
+    st.session_state[SELECT_KEY] = [r.run_id for r in records[: min(3, len(records))]]
+if sweeps:
+    st.selectbox(
+        "Seleccionar las ejecuciones de un barrido",
+        [NONE, *sweeps],
+        key=PRESET_KEY,
+        on_change=lambda: st.session_state.__setitem__(
+            SELECT_KEY, sweeps.get(st.session_state[PRESET_KEY], st.session_state[SELECT_KEY])
+        ),
+        help="La última ejecución de cada punto, en el orden del barrido.",
+    )
 selected = st.multiselect(
     "Ejecuciones a comparar",
     [r.run_id for r in records],
-    default=[r.run_id for r in records[: min(3, len(records))]],
     format_func=labels_all.__getitem__,
     max_selections=MAX_RUNS,
+    key=SELECT_KEY,
     help=f"Hasta {MAX_RUNS} ejecuciones con resultados.",
 )
 if not selected:
