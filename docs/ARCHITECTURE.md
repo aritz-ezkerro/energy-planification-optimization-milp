@@ -98,6 +98,20 @@ App multipágina:
 
 `st.session_state` solo guarda ids (proyecto, escenario, run_id). Los datos se leen con `api` y se cachean con `st.cache_data`, usando como clave `run_id` o el hash del fichero.
 
+Implementación:
+- `app/streamlit_app.py` registra las páginas con `st.navigation`.
+- `app/ui_state.py` concentra el estado compartido:
+  - el proyecto elegido;
+  - un `JobManager` por proyecto con `st.cache_resource`, que mantiene vivos los procesos hijo entre recargas;
+  - `load_run` con `st.cache_data`.
+- La página **Ejecutar** refresca la sección «En curso» con un `st.fragment(run_every=3)` que llama a `JobManager.poll()`. Cuando termina una ejecución, fuerza una recarga completa.
+- Las figuras salen de `viz/figures.py`:
+  - paleta categórica validada, con pasos claros u oscuros según `st.context.theme`;
+  - color fijo por componente según el orden del escenario;
+  - como máximo 8 series; el resto se agrupa en «Otros».
+- `.streamlit/config.toml` desactiva las estadísticas de uso de Streamlit (no salen datos del equipo).
+- `tests/unit/test_architecture.py` comprueba que `app/` solo importa `milp_energy.api` y `milp_energy.viz`.
+
 ## 6. Puntos de extensión
 
 - **Nuevo tipo de componente:** modelo en `domain/components.py` + *builder* `_<tipo>` en `compiler/build.py` registrado en `_BUILDERS` + entrada en `MATH_FORMULATION.md` + caso de referencia. Ver la skill `add-component-type`.

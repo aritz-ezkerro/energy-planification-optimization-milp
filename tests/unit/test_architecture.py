@@ -110,3 +110,39 @@ def test_import_rules(path: Path) -> None:
             if target in FORBIDDEN_INTERNAL.get(sub, set()):
                 violations.append(f"'{sub}' must not import '{module}'")
     assert not violations, "\n".join(violations)
+
+
+APP = SRC.parents[1] / "app"
+
+
+def _app_files() -> list[Path]:
+    return sorted(APP.rglob("*.py"))
+
+
+@pytest.mark.parametrize("path", _app_files(), ids=lambda p: str(p.relative_to(APP)))
+def test_app_only_uses_api_and_viz(path: Path) -> None:
+    """CLAUDE.md rule 2: the UI calls milp_energy.api (and viz for figures), nothing else."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.module
+            and node.module.startswith("milp_energy")
+        ):
+            names = {a.name for a in node.names}
+            allowed = node.module in ("milp_energy.api", "milp_energy.viz") or (
+                node.module == "milp_energy" and names <= {"api", "viz"}
+            )
+            if not allowed:
+                violations.append(f"from {node.module} import {sorted(names)}")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("milp_energy") and alias.name not in (
+                    "milp_energy.api",
+                    "milp_energy.viz",
+                ):
+                    violations.append(f"import {alias.name}")
+                if alias.name.split(".")[0] in ("oemof", "pyomo", "highspy"):
+                    violations.append(f"import {alias.name}")
+    assert not violations, "\n".join(violations)

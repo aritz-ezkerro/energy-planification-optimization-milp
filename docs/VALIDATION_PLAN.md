@@ -5,7 +5,7 @@
 | Nivel | Carpeta | Qué cubre | Solver |
 |---|---|---|---|
 | Unitario | `tests/unit/` | esquemas pydantic, conversión de unidades, importación de series (DST, 8784, NaN), anualidad, P-COP, overrides, arquitectura (imports) | no |
-| Integración | `tests/integration/` | escenario YAML → resultados persistidos; holguras; registro de ejecuciones; CLI | sí |
+| Integración | `tests/integration/` | escenario YAML → resultados persistidos; holguras; registro de ejecuciones; CLI; páginas de Streamlit con `streamlit.testing.v1.AppTest` | sí |
 | Referencia | `tests/reference_cases/` | casos con solución analítica conocida (§3) | sí |
 | Propiedades | `tests/properties/` | invariantes con `hypothesis` (§4) | sí, `slow` |
 

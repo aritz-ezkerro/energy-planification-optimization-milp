@@ -79,7 +79,7 @@ files = ["src"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["oemof.*", "pyomo.*", "highspy.*", "pint.*", "gurobipy.*"]
+module = ["oemof.*", "pyomo.*", "highspy.*", "pint.*", "gurobipy.*", "plotly.*"]
 ignore_missing_imports = true
 
 # --- pytest ---------------------------------------------------------------

@@ -1,0 +1,156 @@
+"""Resultados (UC-6, UC-8, UC-9): KPIs, capacidades, costes, despacho, almacenamiento,
+holguras y descargas de una ejecución terminada."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import streamlit as st
+from ui_state import RUN_KEY, fmt, is_dark, load_run, require_project, status_label
+
+from milp_energy import api, viz
+
+GRID_TYPES = {"grid_import", "grid_export"}
+
+
+def week_start(container: Any, days: int, *, key: str) -> int:
+    """Day (1-based) where the 7-day window starts; no slider if the horizon is one week."""
+    if days <= 7:
+        return 1
+    return int(container.slider("Primer día de la semana mostrada", 1, days - 6, 1, key=key))
+
+
+project = require_project()
+st.title("Resultados")
+
+finished = [r for r in api.list_runs(project, limit=500) if r.status.finished]
+if not finished:
+    st.info("Todavía no hay ejecuciones terminadas. Lanza una en la página «Ejecutar».")
+    st.stop()
+
+ids = [r.run_id for r in finished]
+current = st.session_state.get(RUN_KEY)
+run_id = st.selectbox(
+    "Ejecución",
+    ids,
+    index=ids.index(current) if current in ids else 0,
+    format_func=lambda i: (
+        f"{i} · {status_label(str(next(r.status for r in finished if r.run_id == i)))}"
+    ),
+)
+st.session_state[RUN_KEY] = run_id
+run = load_run(str(project), run_id)
+status = str(run.manifest.get("status", ""))
+message = run.manifest.get("message") or ""
+
+if status == "succeeded":
+    gap = run.manifest.get("gap")
+    st.success(f"Solución correcta · gap {fmt(gap, percent=True) if gap is not None else '0 %'}")
+elif status == "succeeded_with_slack":
+    st.warning(f"Solución NO física: usa holgura. {message}", icon=":material/warning:")
+elif status == "succeeded_suboptimal":
+    st.warning(f"Solución válida pero subóptima. {message}", icon=":material/hourglass_bottom:")
+else:
+    st.error(f"{status_label(status)}: {message}", icon=":material/error:")
+
+if not run.has_results:
+    st.caption("Esta ejecución no tiene resultados que mostrar. Revisa el manifiesto:")
+    st.json(run.manifest, expanded=False)
+    st.stop()
+
+kpis = run.kpis or {}
+cost, co2 = kpis.get("K-COST", {}), kpis.get("K-CO2", {})
+dark = is_dark()
+top, bottom = st.columns(3), st.columns(3)
+top[0].metric("Coste anualizado (EUR/a)", fmt(cost.get("annualised_EUR_per_a")))
+top[1].metric("Emisiones (tCO₂/a)", fmt(co2.get("annualised_t_per_a"), digits=1))
+top[2].metric("LCOE (EUR/MWh)", fmt(kpis.get("K-LCOE"), digits=1))
+bottom[0].metric("LCOH (EUR/MWh)", fmt(kpis.get("K-LCOH"), digits=1))
+bottom[1].metric("Autoconsumo", fmt(kpis.get("K-SC"), percent=True))
+bottom[2].metric("Autosuficiencia", fmt(kpis.get("K-SS"), percent=True))
+
+tables = run.tables
+tabs = st.tabs(["Capacidades", "Costes", "Despacho", "Almacenamiento", "Holguras", "Exportar"])
+
+with tabs[0]:
+    caps = tables["capacities"]
+    real = caps[~caps["component_id"].map(run.component_types).isin(GRID_TYPES)]
+    st.plotly_chart(viz.capacities_figure(real, unit="MW", dark=dark), width="stretch")
+    if (real["unit"] == "MWh").any():
+        st.plotly_chart(viz.capacities_figure(real, unit="MWh", dark=dark), width="stretch")
+    st.dataframe(caps, hide_index=True, width="stretch")
+    st.caption("Los límites de importación y exportación de red figuran solo en la tabla.")
+
+with tabs[1]:
+    st.plotly_chart(viz.costs_figure(tables["costs"], dark=dark), width="stretch")
+    by_type = cost.get("by_type_EUR", {})
+    st.caption(
+        "EUR en el horizonte optimizado; la exportación aparece como coste negativo. "
+        + " · ".join(f"{k}: {fmt(v, 'EUR')}" for k, v in by_type.items() if v)
+    )
+    st.dataframe(tables["costs"], hide_index=True, width="stretch")
+
+flows = tables["flows"]
+hours = int(flows["t"].max()) + 1
+days = max(1, hours // 24)
+
+with tabs[2]:
+    bus_ids = list(run.buses) or sorted(set(flows["target"]) & set(flows["source"]))
+    col_bus, col_day = st.columns([1, 3])
+    bus = col_bus.selectbox("Bus", bus_ids, format_func=lambda b: f"{b} ({run.buses.get(b, '')})")
+    day = week_start(col_day, days, key="dispatch_day")
+    start = (day - 1) * 24
+    st.plotly_chart(
+        viz.dispatch_figure(
+            flows,
+            bus,
+            start=start,
+            hours=min(168, hours),
+            order=list(run.component_types),
+            dark=dark,
+        ),
+        width="stretch",
+    )
+
+with tabs[3]:
+    storage = tables["storage"]
+    if storage.empty:
+        st.caption("No hay almacenamientos en este escenario.")
+    else:
+        day_s = week_start(st, days, key="storage_day")
+        st.plotly_chart(
+            viz.storage_figure(storage, start=(day_s - 1) * 24, hours=min(168, hours), dark=dark),
+            width="stretch",
+        )
+
+with tabs[4]:
+    slack = api.slack_by_hour(run)
+    if slack.empty:
+        st.success("La solución no usa holgura: el balance se cumple con suministro real.")
+    else:
+        energy = slack.groupby(["bus", "kind"])["value_MW"].sum().reset_index()
+        st.warning(
+            "Hay horas con déficit o exceso no físico. Indican qué bus y qué horas hacen "
+            "infactible el escenario (UC-8)."
+        )
+        st.plotly_chart(viz.slack_figure(slack, dark=dark), width="stretch")
+        st.dataframe(energy.rename(columns={"value_MW": "energía (MWh)"}), hide_index=True)
+
+with tabs[5]:
+    for name, label, mime in (
+        (
+            "results.xlsx",
+            "Resultados (Excel)",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+        ("manifest.json", "Manifiesto (JSON)", "application/json"),
+        ("kpis.json", "KPIs (JSON)", "application/json"),
+        ("model.lp", "Modelo (.lp)", "text/plain"),
+        ("solver.log", "Log del solver", "text/plain"),
+    ):
+        path = run.file(name)
+        if path is not None:
+            st.download_button(
+                label, path.read_bytes(), file_name=f"{run_id}_{name}", mime=mime, key=f"dl-{name}"
+            )
+    st.json(run.manifest, expanded=False)

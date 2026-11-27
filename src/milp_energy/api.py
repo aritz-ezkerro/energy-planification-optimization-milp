@@ -11,9 +11,12 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import pandas as pd
 import yaml
 
 from milp_energy import __version__
+from milp_energy.compiler import SLACK_EXCESS_PREFIX, SLACK_SHORTAGE_PREFIX
 from milp_energy.domain import TimeSeriesTable
 from milp_energy.errors import (
     InfeasibleModelError,
@@ -26,12 +29,23 @@ from milp_energy.io import ScenarioBundle, import_timeseries, load_bundle, save_
 from milp_energy.io.scenario_files import PROJECT_FILE
 from milp_energy.io.timeseries import FillMethod
 from milp_energy.jobs import JobManager, RunRecord, RunRegistry, RunStatus
+from milp_energy.jobs.manager import PROCESS_LOG
 from milp_energy.jobs.registry import now
 from milp_energy.results import compute_kpis, cost_table, failed_fatal, run_checks
-from milp_energy.results.export import MANIFEST, export_run, write_json, write_results
+from milp_energy.results.export import (
+    KPIS,
+    MANIFEST,
+    RESOLVED_SCENARIO,
+    export_run,
+    read_json,
+    read_run_tables,
+    write_json,
+    write_results,
+)
 from milp_energy.scenarios.templates import TIMESERIES_FILE, Template, synthetic_timeseries
 from milp_energy.scenarios.templates import template_scenario as _template_scenario
-from milp_energy.solve import RawResults, SolveStatus, solve_scenario
+from milp_energy.solve import LOG_FILE, RawResults, SolveStatus, solve_scenario
+from milp_energy.solve.warm_start import RELAXATION_LOG_FILE
 from milp_energy.validation import ValidationReport, validate_bundle
 
 log = logging.getLogger(__name__)
@@ -344,3 +358,96 @@ def export_run_files(
     if not (run_dir / "kpis.json").is_file():
         raise MilpEnergyError(f"run '{run_id}' has no results to export (see its manifest.json)")
     return export_run(run_dir, destination, fmt=fmt)
+
+
+# --- UI support (read-only views of projects and runs) ---------------------------------------
+
+
+def discover_projects(base: Path) -> list[Path]:
+    """Project folders (containing project.yaml) directly under ``base``, sorted by name."""
+    if not base.is_dir():
+        return []
+    return sorted(p for p in base.iterdir() if (p / PROJECT_FILE).is_file())
+
+
+def list_scenarios(project_root: Path) -> list[Path]:
+    """Scenario YAML files of a project (``scenarios/*.yaml``)."""
+    folder = project_root / "scenarios"
+    return sorted(folder.glob("*.yaml")) if folder.is_dir() else []
+
+
+@dataclass
+class RunData:
+    """Everything the UI shows for one run (read from ``results/<run_id>/``)."""
+
+    run_id: str
+    run_dir: Path
+    manifest: dict[str, Any]
+    kpis: dict[str, Any] | None
+    tables: dict[str, pd.DataFrame]
+    #: component id -> type ("grid_import", "heat_pump"...), from scenario.resolved.yaml.
+    component_types: dict[str, str] = field(default_factory=dict)
+    #: bus id -> carrier, from scenario.resolved.yaml.
+    buses: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def has_results(self) -> bool:
+        return self.kpis is not None
+
+    def file(self, name: str) -> Path | None:
+        path = self.run_dir / name
+        return path if path.is_file() else None
+
+
+def load_run(project_root: Path, run_id: str) -> RunData:
+    """Manifest, KPIs and result tables of a run (tables empty if the run has no solution)."""
+    run_dir = run_directory(project_root, run_id)
+    manifest = read_json(run_dir / MANIFEST)
+    kpi_path = run_dir / KPIS
+    if not kpi_path.is_file():
+        return RunData(run_id, run_dir, manifest, None, {})
+    types: dict[str, str] = {}
+    buses: dict[str, str] = {}
+    resolved = run_dir / RESOLVED_SCENARIO
+    if resolved.is_file():
+        data = yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}
+        for comp in data.get("scenario", {}).get("components", []):
+            types[str(comp["id"])] = str(comp["type"])
+        for bus in data.get("scenario", {}).get("buses", []):
+            buses[str(bus["id"])] = str(bus["carrier"])
+    return RunData(
+        run_id, run_dir, manifest, read_json(kpi_path), read_run_tables(run_dir), types, buses
+    )
+
+
+def read_run_log(project_root: Path, run_id: str, *, max_chars: int = 20_000) -> str:
+    """Tail of the run's logs (child process, LP relaxation and solver), for live display."""
+    run_dir = project_root / RESULTS_DIR / run_id
+    parts = []
+    for name in (PROCESS_LOG, RELAXATION_LOG_FILE, LOG_FILE):
+        path = run_dir / name
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="replace")
+            parts.append(f"===== {name} =====\n{text}")
+    text = "\n".join(parts)
+    return text[-max_chars:]
+
+
+def slack_by_hour(run: RunData) -> pd.DataFrame:
+    """UC-8: hours with slack, ``t, bus, kind (shortage|excess), value_MW`` (empty if none)."""
+    flows = run.tables.get("flows")
+    columns = ["t", "bus", "kind", "value_MW"]
+    if flows is None or flows.empty:
+        return pd.DataFrame(columns=columns)
+    shortage = flows["source"].str.startswith(SLACK_SHORTAGE_PREFIX)
+    excess = flows["target"].str.startswith(SLACK_EXCESS_PREFIX)
+    rows = flows[(shortage | excess) & (flows["value_MW"] > 1e-6)].copy()
+    rows["kind"] = np.where(
+        rows["source"].str.startswith(SLACK_SHORTAGE_PREFIX), "shortage", "excess"
+    )
+    rows["bus"] = np.where(rows["kind"] == "shortage", rows["target"], rows["source"])
+    return rows[columns].reset_index(drop=True)
+
+
+def cancel_run(manager: JobManager, run_id: str) -> bool:
+    return manager.cancel(run_id)

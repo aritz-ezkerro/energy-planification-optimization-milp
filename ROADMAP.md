@@ -52,6 +52,12 @@ Resultado: 151 tests, cobertura del 98 % en `src/`. `milp-energy validate` e `im
 - Las 7 páginas de `ARCHITECTURE.md` §5 y los gráficos de `viz/` (Sankey, despacho apilado, estado de carga, capacidades, costes, heatmaps).
 - Log en vivo y cancelación desde la UI.
 
+Avance:
+- [x] Estructura (`app/streamlit_app.py` con `st.navigation`, selector de proyecto, `ui_state.py`).
+- [x] **Ejecutar** (UC-5): validar, lanzar en segundo plano (`jobs/`), log en vivo, cancelar e historial.
+- [x] **Resultados** (UC-6, UC-8, UC-9): KPIs, capacidades, costes, despacho semanal por bus, estado de carga, holguras por hora y descargas.
+- [ ] Proyecto (UC-1), Escenario (UC-3, UC-4), Series (UC-2), Catálogo y Comparar; Sankey y heatmaps.
+
 **DoD:** UC-1 a UC-9 se completan solo desde la UI (criterio de aceptación 3 del PRD).
 
 ## Fase 5 — Escenarios, variantes y barridos
