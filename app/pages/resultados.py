@@ -70,9 +70,32 @@ bottom[1].metric("Autoconsumo", fmt(kpis.get("K-SC"), percent=True))
 bottom[2].metric("Autosuficiencia", fmt(kpis.get("K-SS"), percent=True))
 
 tables = run.tables
-tabs = st.tabs(["Capacidades", "Costes", "Despacho", "Almacenamiento", "Holguras", "Exportar"])
+tabs = st.tabs(
+    ["Flujos", "Capacidades", "Costes", "Despacho", "Almacenamiento", "Holguras", "Exportar"]
+)
+
+flows = tables["flows"]
+hours = int(flows["t"].max()) + 1
+days = max(1, hours // 24)
 
 with tabs[0]:
+    st.plotly_chart(
+        viz.sankey_figure(
+            flows,
+            buses=run.buses,
+            storages=[c for c, t in run.component_types.items() if t == "storage"],
+            dt_h=float(kpis.get("horizon_hours") or hours) / hours,
+            annual_weight=float(kpis.get("annual_weight") or 1.0),
+            dark=dark,
+        ),
+        width="stretch",
+    )
+    st.caption(
+        "Energía anual (MWh/a) de cada flujo; el color indica el vector energético. Los "
+        "almacenamientos aparecen como «carga» y «descarga», y la diferencia son sus pérdidas."
+    )
+
+with tabs[1]:
     caps = tables["capacities"]
     real = caps[~caps["component_id"].map(run.component_types).isin(GRID_TYPES)]
     st.plotly_chart(viz.capacities_figure(real, unit="MW", dark=dark), width="stretch")
@@ -81,7 +104,7 @@ with tabs[0]:
     st.dataframe(caps, hide_index=True, width="stretch")
     st.caption("Los límites de importación y exportación de red figuran solo en la tabla.")
 
-with tabs[1]:
+with tabs[2]:
     st.plotly_chart(viz.costs_figure(tables["costs"], dark=dark), width="stretch")
     by_type = cost.get("by_type_EUR", {})
     st.caption(
@@ -90,11 +113,8 @@ with tabs[1]:
     )
     st.dataframe(tables["costs"], hide_index=True, width="stretch")
 
-flows = tables["flows"]
-hours = int(flows["t"].max()) + 1
-days = max(1, hours // 24)
 
-with tabs[2]:
+with tabs[3]:
     bus_ids = list(run.buses) or sorted(set(flows["target"]) & set(flows["source"]))
     col_bus, col_day = st.columns([1, 3])
     bus = col_bus.selectbox("Bus", bus_ids, format_func=lambda b: f"{b} ({run.buses.get(b, '')})")
@@ -112,7 +132,7 @@ with tabs[2]:
         width="stretch",
     )
 
-with tabs[3]:
+with tabs[4]:
     storage = tables["storage"]
     if storage.empty:
         st.caption("No hay almacenamientos en este escenario.")
@@ -123,7 +143,7 @@ with tabs[3]:
             width="stretch",
         )
 
-with tabs[4]:
+with tabs[5]:
     slack = api.slack_by_hour(run)
     if slack.empty:
         st.success("La solución no usa holgura: el balance se cumple con suministro real.")
@@ -136,7 +156,7 @@ with tabs[4]:
         st.plotly_chart(viz.slack_figure(slack, dark=dark), width="stretch")
         st.dataframe(energy.rename(columns={"value_MW": "energía (MWh)"}), hide_index=True)
 
-with tabs[5]:
+with tabs[6]:
     for name, label, mime in (
         (
             "results.xlsx",

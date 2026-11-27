@@ -17,6 +17,7 @@ from milp_energy.viz.figures import (
     storage_figure,
     timeseries_figure,
 )
+from milp_energy.viz.sankey import sankey_figure
 from milp_energy.viz.topology import topology_dot
 
 __all__ = [
@@ -29,6 +30,7 @@ __all__ = [
     "costs_figure",
     "dispatch_figure",
     "heatmap_figure",
+    "sankey_figure",
     "slack_figure",
     "storage_figure",
     "timeseries_figure",

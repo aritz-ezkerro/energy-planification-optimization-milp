@@ -47,7 +47,7 @@ Resultado: 151 tests, cobertura del 98 % en `src/`. `milp-energy validate` e `im
 
 **DoD:** el demo de distrito se resuelve en menos de 10 min con gap ≤ 1 % y genera todos los ficheros de `DATA_SCHEMA.md` §6. **Primera entrega usable (solo CLI).** Cumplido: 466 s y gap 0,006 % con S-WARM (`uv run pytest -m benchmark`).
 
-## Fase 4 — UI Streamlit  ← **actual**
+## Fase 4 — UI Streamlit  ✅ completada 2026-11-27
 
 - Las 7 páginas de `ARCHITECTURE.md` §5 y los gráficos de `viz/` (Sankey, despacho apilado, estado de carga, capacidades, costes, heatmaps).
 - Log en vivo y cancelación desde la UI.
@@ -61,11 +61,11 @@ Avance:
 - [x] **Escenario** (UC-3, UC-4): datos generales (economía, tope y precio de CO₂, solver, series), buses, componentes (añadir, editar y eliminar, con formularios generados a partir del esquema), topología (Graphviz) y editor YAML. Guarda solo si el esquema es válido.
 - [x] **Catálogo**: tabla de tecnologías con coste anualizado (P-ANN) y aviso de valores provisionales; copia del catálogo del paquete en el proyecto (`catalog.yaml`), que se edita (añadir, editar y eliminar tecnologías, o YAML). No deja eliminar ni renombrar una tecnología que use un escenario.
 - [x] **Comparar** (UC-7, parte de la Fase 5): tabla de KPIs de hasta 8 ejecuciones, coste de abatimiento K-ABAT frente a una referencia, coste frente a emisiones, costes por tipo, capacidades y un KPI a elegir; descarga en CSV.
-- [ ] Sankey en Resultados.
+- [x] **Sankey** en Resultados (pestaña «Flujos»): energía anual por flujo en MWh/a, coloreada por vector; los almacenamientos se separan en carga y descarga, y las holguras aparecen como nodos «no físicos».
 
-**DoD:** UC-1 a UC-9 se completan solo desde la UI (criterio de aceptación 3 del PRD).
+**DoD:** UC-1 a UC-9 se completan solo desde la UI (criterio de aceptación 3 del PRD). Cumplido salvo la parte de UC-7 que es de la Fase 5: crear variantes y barridos (comparar ejecuciones ya está en la página Comparar).
 
-## Fase 5 — Escenarios, variantes y barridos
+## Fase 5 — Escenarios, variantes y barridos  ← **actual**
 
 - Overrides por ruta, barridos en lote, página de comparación y coste de abatimiento entre escenarios.
 - Tests de propiedades PR-1 a PR-4.

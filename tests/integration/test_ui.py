@@ -78,6 +78,9 @@ def test_results_page_renders(solved_project: tuple[Path, str]) -> None:
     assert at.title[0].value == "Resultados"
     labels = [m.label for m in at.metric]
     assert "Coste anualizado (EUR/a)" in labels
+    assert next(t.label for t in at.tabs) == "Flujos"
+    sankey = [c for c in at.get("plotly_chart") if '"type":"sankey"' in c.proto.spec]
+    assert sankey, "the Flujos tab draws a Sankey"
     assert any("Solución correcta" in s.value for s in at.success)
 
 
