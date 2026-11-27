@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import tempfile
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -25,7 +26,14 @@ from milp_energy.errors import (
     ScenarioValidationError,
     UnboundedModelError,
 )
-from milp_energy.io import ScenarioBundle, import_timeseries, load_bundle, save_timeseries
+from milp_energy.io import (
+    ScenarioBundle,
+    find_project_root,
+    import_timeseries,
+    load_bundle,
+    load_timeseries,
+    save_timeseries,
+)
 from milp_energy.io.scenario_files import PROJECT_FILE
 from milp_energy.io.timeseries import FillMethod
 from milp_energy.jobs import JobManager, RunRecord, RunRegistry, RunStatus
@@ -451,3 +459,130 @@ def slack_by_hour(run: RunData) -> pd.DataFrame:
 
 def cancel_run(manager: JobManager, run_id: str) -> bool:
     return manager.cancel(run_id)
+
+
+# --- UI support: project page (UC-1) and series page (UC-2) ---------------------------------
+
+
+@dataclass
+class ProjectInfo:
+    root: Path
+    name: str
+    description: str
+    scale: str
+    scenarios: list[Path]
+    timeseries: list[Path]
+    #: scenario file name -> referenced time-series file (relative), or None.
+    scenario_series: dict[str, str | None]
+
+
+def project_info(root: Path) -> ProjectInfo:
+    """Summary of a project folder for the UI (tolerant of hand-edited YAML)."""
+    if not (root / PROJECT_FILE).is_file():
+        raise MilpEnergyError(f"{root} is not a project (no {PROJECT_FILE})")
+    data = yaml.safe_load((root / PROJECT_FILE).read_text(encoding="utf-8")) or {}
+    scenarios = list_scenarios(root)
+    series: dict[str, str | None] = {}
+    for path in scenarios:
+        try:
+            raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError:
+            raw = {}
+        value = raw.get("timeseries") if isinstance(raw, dict) else None
+        series[path.name] = str(value) if value else None
+    return ProjectInfo(
+        root=root,
+        name=str(data.get("name", root.name)),
+        description=str(data.get("description", "")),
+        scale=str(data.get("scale", "")),
+        scenarios=scenarios,
+        timeseries=list_timeseries(root),
+        scenario_series=series,
+    )
+
+
+def add_template_scenario(root: Path, template: Template, name: str) -> Path:
+    """Add ``scenarios/<name>.yaml`` from a template; creates its synthetic series if missing."""
+    if not name.isidentifier():
+        raise MilpEnergyError(
+            f"invalid scenario name '{name}': use letters, digits and '_' (no spaces)"
+        )
+    path = root / "scenarios" / f"{name}.yaml"
+    if path.exists():
+        raise MilpEnergyError(f"{path.name} already exists in {root / 'scenarios'}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        yaml.safe_dump(
+            _template_scenario(template, name=name), sort_keys=False, allow_unicode=True
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    if not (root / TIMESERIES_FILE).is_file():
+        save_timeseries(synthetic_timeseries(template), root / TIMESERIES_FILE)
+    return path
+
+
+def list_timeseries(root: Path) -> list[Path]:
+    """Time-series tables of a project (``timeseries/*.parquet``)."""
+    folder = root / "timeseries"
+    return sorted(folder.glob("*.parquet")) if folder.is_dir() else []
+
+
+def load_timeseries_file(path: Path) -> TimeSeriesTable:
+    return load_timeseries(path)
+
+
+def import_timeseries_upload(
+    content: bytes,
+    filename: str,
+    *,
+    destination: Path | None = None,
+    timezone: str | None = None,
+    sep: str = ",",
+    decimal: str = ".",
+    sheet: str | int | None = None,
+    fill: FillMethod = "none",
+    periods: int = 8760,
+    source_label: str = "",
+) -> tuple[TimeSeriesTable, Path | None]:
+    """Import uploaded CSV/Excel bytes (same rules as ``import-ts``); save if ``destination``.
+
+    Raises ScenarioValidationError with every problem found.
+    """
+    suffix = Path(filename).suffix.lower()
+    if suffix not in (".csv", ".txt", ".xlsx", ".xls"):
+        raise ScenarioValidationError([f"{filename}: use a .csv or .xlsx file"])
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / Path(filename).name
+        source.write_bytes(content)
+        table = import_timeseries(
+            source,
+            timezone=timezone,
+            sep=sep,
+            decimal=decimal,
+            sheet=sheet,
+            fill=fill,
+            periods=periods,
+            source_label=source_label or filename,
+        )
+    saved = save_timeseries(table, destination) if destination is not None else None
+    return table, saved
+
+
+def set_scenario_timeseries(scenario_path: Path, timeseries: Path) -> None:
+    """Point a scenario's ``timeseries`` field to a file of its project (relative path)."""
+    root = find_project_root(scenario_path)
+    try:
+        relative = timeseries.resolve().relative_to(root.resolve())
+    except ValueError as exc:
+        raise MilpEnergyError(f"{timeseries} is not inside the project {root}") from exc
+    raw = yaml.safe_load(scenario_path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raise MilpEnergyError(f"{scenario_path.name}: the top level must be a mapping")
+    raw["timeseries"] = relative.as_posix()
+    scenario_path.write_text(
+        yaml.safe_dump(raw, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+        newline="\n",
+    )

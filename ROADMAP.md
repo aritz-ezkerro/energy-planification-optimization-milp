@@ -56,7 +56,9 @@ Avance:
 - [x] Estructura (`app/streamlit_app.py` con `st.navigation`, selector de proyecto, `ui_state.py`).
 - [x] **Ejecutar** (UC-5): validar, lanzar en segundo plano (`jobs/`), log en vivo, cancelar e historial.
 - [x] **Resultados** (UC-6, UC-8, UC-9): KPIs, capacidades, costes, despacho semanal por bus, estado de carga, holguras por hora y descargas.
-- [ ] Proyecto (UC-1), Escenario (UC-3, UC-4), Series (UC-2), Catálogo y Comparar; Sankey y heatmaps.
+- [x] **Proyecto** (UC-1): crear un proyecto o un escenario desde plantilla (edificio, distrito o vacío) y ver escenarios y series.
+- [x] **Series** (UC-2): importar CSV o Excel con conversión de unidades y validación, guardar en Parquet, asignar a un escenario, tabla de columnas y heatmap día × hora.
+- [ ] Escenario (UC-3, UC-4), Catálogo y Comparar; Sankey.
 
 **DoD:** UC-1 a UC-9 se completan solo desde la UI (criterio de aceptación 3 del PRD).
 

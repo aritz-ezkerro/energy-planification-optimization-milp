@@ -2,7 +2,7 @@
 
 Aplicación local en Python para optimizar la descarbonización de sistemas energéticos (edificio y distrito) mediante MILP, usando `oemof.solph` como motor de formulación y HiGHS como solver por defecto.
 
-**Estado actual:** Fases 0 a 3 completadas (dominio, unidades, catálogo y series; compilador y resolución con arranque MIP; comprobaciones V-*; KPIs, persistencia, ejecuciones en segundo plano, CLI y demos). Fase 4 (UI Streamlit) en curso: páginas Ejecutar y Resultados hechas; faltan Proyecto, Escenario, Series, Catálogo y Comparar. Consulta `ROADMAP.md`.
+**Estado actual:** Fases 0 a 3 completadas (dominio, unidades, catálogo y series; compilador y resolución con arranque MIP; comprobaciones V-*; KPIs, persistencia, ejecuciones en segundo plano, CLI y demos). Fase 4 (UI Streamlit) en curso: páginas Proyecto, Series, Ejecutar y Resultados hechas; faltan Escenario, Catálogo y Comparar. Consulta `ROADMAP.md`.
 
 <!-- BEGIN RESUMEN: CONTEXTO METODOLÓGICO -->
 

@@ -238,3 +238,61 @@ def slack_figure(slack: pd.DataFrame, *, dark: bool = False) -> go.Figure:
         )
     fig.update_layout(barmode="stack")
     return _layout(fig, "Holguras por hora (energía no física)", "MW", "hora del año")
+
+
+#: Sequential ramp (blue, step 100 -> 700). On a dark surface it is reversed so that low values
+#: recede toward the surface.
+SEQUENTIAL = (
+    "#cde2fb",
+    "#b7d3f6",
+    "#9ec5f4",
+    "#86b6ef",
+    "#6da7ec",
+    "#5598e7",
+    "#3987e5",
+    "#2a78d6",
+    "#256abf",
+    "#1c5cab",
+    "#184f95",
+    "#104281",
+    "#0d366b",
+)
+
+
+def timeseries_figure(
+    values: pd.Series, *, unit: str, start: int = 0, hours: int = 168, dark: bool = False
+) -> go.Figure:
+    """One column of a time-series table over a window of hours (single series, single axis)."""
+    window = values.iloc[start : start + hours]
+    fig = go.Figure(
+        go.Scatter(
+            x=window.index,
+            y=window.to_numpy(),
+            name=str(values.name),
+            mode="lines",
+            line={"width": 2, "color": color_map([str(values.name)], dark=dark)[str(values.name)]},
+            hovertemplate=f"hora %{{x}}: %{{y:.4g}} {unit}<extra></extra>",
+        )
+    )
+    fig.update_layout(hovermode="x unified", showlegend=False)
+    return _layout(fig, f"{values.name} [{unit}]", unit, "hora")
+
+
+def heatmap_figure(values: pd.Series, *, unit: str, dark: bool = False) -> go.Figure:
+    """Day x hour heatmap of an hourly series (sequential one-hue ramp)."""
+    n = (len(values) // 24) * 24
+    grid = values.iloc[:n].to_numpy().reshape(-1, 24)
+    ramp = SEQUENTIAL[::-1] if dark else SEQUENTIAL
+    scale = [[i / (len(ramp) - 1), c] for i, c in enumerate(ramp)]
+    fig = go.Figure(
+        go.Heatmap(
+            z=grid.T,
+            x=list(range(1, grid.shape[0] + 1)),
+            y=list(range(24)),
+            colorscale=scale,
+            colorbar={"title": {"text": unit}},
+            hovertemplate=f"día %{{x}}, hora %{{y}}: %{{z:.4g}} {unit}<extra></extra>",
+        )
+    )
+    fig.update_yaxes(autorange="reversed", dtick=6)
+    return _layout(fig, f"{values.name}: día x hora", "hora del día", "día del año")

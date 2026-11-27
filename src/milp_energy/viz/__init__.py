@@ -6,8 +6,10 @@ from milp_energy.viz.figures import (
     color_map,
     costs_figure,
     dispatch_figure,
+    heatmap_figure,
     slack_figure,
     storage_figure,
+    timeseries_figure,
 )
 
 __all__ = [
@@ -16,6 +18,8 @@ __all__ = [
     "color_map",
     "costs_figure",
     "dispatch_figure",
+    "heatmap_figure",
     "slack_figure",
     "storage_figure",
+    "timeseries_figure",
 ]

@@ -17,7 +17,9 @@ from ui_state import project_selector
 st.set_page_config(page_title="milp_energy", page_icon="⚡", layout="wide")
 
 pages = [
-    st.Page("pages/ejecutar.py", title="Ejecutar", icon=":material/play_circle:", default=True),
+    st.Page("pages/proyecto.py", title="Proyecto", icon=":material/folder_open:", default=True),
+    st.Page("pages/series.py", title="Series", icon=":material/show_chart:"),
+    st.Page("pages/ejecutar.py", title="Ejecutar", icon=":material/play_circle:"),
     st.Page("pages/resultados.py", title="Resultados", icon=":material/insights:"),
 ]
 navigation = st.navigation(pages)
