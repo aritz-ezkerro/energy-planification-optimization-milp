@@ -143,6 +143,7 @@ Si la relajación es infactible o no acotada, el MILP también lo es y no se res
 | K-CURT | Curtailment | $\sum(\overline{P}_f\pi_{f,t} - P_{f,t})\Delta t$ para las renovables curtailables |
 | K-FLH | Horas equivalentes | $\sum_t P_{f,t}\Delta t / (\overline{P}_f\, w)$ (h/a) para renovables, salidas de conversores y descarga de almacenamiento |
 | K-SLACK | Energía de holgura | $\sum \sigma\Delta t$ por bus. Si > 0, la ejecución es "no física" |
+| K-ABAT | Coste de abatimiento frente a una ejecución de referencia | $(C_s - C_{ref}) / (E_{ref} - E_s)$ en EUR/tCO2eq, con $C$ = K-COST anualizado sin el término O-CO2 y $E$ = K-CO2 anualizado. Indefinido si $|E_{ref} - E_s| \le 10^{-6}$ t. Se calcula al comparar (`api.abatement_costs`), no en cada ejecución |
 
 **Método de la energía para LCOE y LCOH** (`results/kpis.py::levelised_costs`). Para cada bus $b$, el coste nivelado $\lambda_b$ cumple
 

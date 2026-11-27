@@ -110,6 +110,9 @@ Implementación:
   - color fijo por componente según el orden del escenario;
   - como máximo 8 series; el resto se agrupa en «Otros».
 - La página **Escenario** edita el YAML en bruto, sin convertir unidades: los campos de cada componente salen del esquema (`api.COMPONENT_FIELDS`) y `api.save_scenario_raw` solo escribe si el esquema es válido. Las claves de los widgets incluyen un hash del contenido, así que se reinician cuando el fichero cambia.
+- La página **Catálogo** solo lee el catálogo del paquete. Para editar, `api.copy_default_catalog` lo copia a `<proyecto>/catalog.yaml` y apunta a él los escenarios elegidos. `api.save_catalog_raw` solo escribe si el esquema es válido, y la página no deja eliminar ni renombrar una tecnología que use un escenario (`api.catalog_usage`). Los campos de cada categoría están en `api.TECH_FIELDS`.
+- La página **Comparar** lee las ejecuciones con `api.compare_runs` (KPIs, capacidades sin las conexiones a red y costes anualizados por tipo) y calcula K-ABAT con `api.abatement_costs`. Admite hasta 8 ejecuciones, una por color de la paleta. Las figuras están en `viz/compare.py`.
+- `app/forms.py` reúne los helpers de formularios que comparten Escenario y Catálogo (valor YAML ↔ texto, hash de contenido para las claves, mensaje tras guardar).
 - `viz/topology.py` devuelve código DOT (Graphviz) para `st.graphviz_chart`. Es la única función de `viz` que no devuelve una figura de Plotly.
 - `.streamlit/config.toml` desactiva las estadísticas de uso de Streamlit (no salen datos del equipo).
 - `tests/unit/test_architecture.py` comprueba que `app/` solo importa `milp_energy.api` y `milp_energy.viz`.

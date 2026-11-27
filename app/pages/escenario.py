@@ -7,14 +7,13 @@ The YAML file is the only state: every form reads it, and "Guardar" writes it ba
 from __future__ import annotations
 
 import copy
-import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import streamlit as st
 import yaml
+from forms import digest, parse, put, show, show_save_message
 from ui_state import is_dark, require_project
 
 from milp_energy import api, viz
@@ -55,35 +54,6 @@ TYPE_LABELS = {
 VALUE_HELP = "Número con unidad (p. ej. «45 EUR/MWh», «200 kW») o una serie «ts:columna»."
 
 
-def digest(value: Any) -> str:
-    """Short content hash used in widget keys, so widgets reset when the file changes."""
-    return hashlib.sha1(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:8]
-
-
-def parse(text: str) -> Any:
-    """Form text -> YAML value: '' -> None, numbers -> float/int, the rest stays a string."""
-    text = text.strip()
-    if not text:
-        return None
-    try:
-        value = yaml.safe_load(text)
-    except yaml.YAMLError:
-        return text
-    return value if isinstance(value, int | float | str) else text
-
-
-def show(value: Any) -> str:
-    return "" if value is None else str(value)
-
-
-def put(target: dict[str, Any], key: str, value: Any) -> None:
-    """Set ``key`` or drop it when empty (so schema defaults apply)."""
-    if value is None or value in ("", {}):
-        target.pop(key, None)
-    else:
-        target[key] = value
-
-
 def save(path: Path, raw: dict[str, Any], what: str) -> None:
     saved, report = api.save_scenario_raw(path, raw)
     st.session_state[MESSAGE_KEY] = {
@@ -107,16 +77,7 @@ path = st.selectbox("Escenario", scenarios, format_func=lambda p: p.name)
 
 message = st.session_state.pop(MESSAGE_KEY, None)
 if message:
-    if not message["saved"]:
-        st.error(f"No se ha guardado ({message['what']}): el esquema no es válido.")
-    elif message["errors"]:
-        st.warning(f"Guardado ({message['what']}), pero el escenario todavía no es válido.")
-    else:
-        st.success(f"Guardado ({message['what']}). Escenario válido.")
-    for error in message["errors"]:
-        st.markdown(f"- :red[**Error:**] {error}")
-    for warning in message["warnings"]:
-        st.markdown(f"- :orange[**Aviso:**] {warning}")
+    show_save_message(message, "escenario")
 else:
     report = api.validate_scenario_file(path)
     if report.ok:

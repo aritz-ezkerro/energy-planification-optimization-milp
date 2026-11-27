@@ -206,7 +206,7 @@ columns:
 
 ## 5. Catálogo tecnológico (`src/milp_energy/catalog/data/technologies.yaml`)
 
-El catálogo por defecto va dentro del paquete (`catalog: default`). Un proyecto puede usar su propia copia con `catalog: <ruta relativa>`.
+El catálogo por defecto va dentro del paquete (`catalog: default`) y es de solo lectura. Un proyecto puede usar su propia copia con `catalog: <ruta relativa>`; la página Catálogo la crea como `catalog.yaml` en la raíz del proyecto.
 
 ```yaml
 catalog_version: 1

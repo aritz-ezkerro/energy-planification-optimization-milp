@@ -1,0 +1,163 @@
+"""Comparar (UC-7): tabla de KPIs y gráficos de varias ejecuciones terminadas, con el coste de
+abatimiento frente a una ejecución de referencia (K-ABAT)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import streamlit as st
+from ui_state import fmt, is_dark, require_project, status_label
+
+from milp_energy import api, viz
+
+MAX_RUNS = 8  # one categorical hue per run
+WITH_RESULTS = {"succeeded", "succeeded_with_slack", "succeeded_suboptimal"}
+#: (row label, kpis column, number format) for the comparison table.
+ROWS: list[tuple[str, str, dict[str, Any]]] = [
+    ("Coste anualizado (EUR/a)", "cost_EUR_per_a", {}),
+    ("Coste sin el pago de CO₂ (EUR/a)", "cost_ex_co2_EUR_per_a", {}),
+    ("Δ coste sin CO₂ frente a la referencia (EUR/a)", "delta_cost", {}),
+    ("Emisiones (tCO₂/a)", "co2_t_per_a", {"digits": 1}),
+    ("Δ emisiones frente a la referencia (tCO₂/a)", "delta_co2", {"digits": 1}),
+    ("Coste de abatimiento (EUR/tCO₂)", "abatement_EUR_per_t", {"digits": 1}),
+    ("LCOE (EUR/MWh)", "lcoe_EUR_per_MWh", {"digits": 1}),
+    ("LCOH (EUR/MWh)", "lcoh_EUR_per_MWh", {"digits": 1}),
+    ("Autoconsumo", "self_consumption", {"percent": True}),
+    ("Autosuficiencia", "self_sufficiency", {"percent": True}),
+    ("Vertido renovable (MWh/a)", "curtailment_MWh", {"digits": 2}),
+    ("Holgura (MWh/a)", "slack_MWh", {"digits": 2}),
+    ("Gap MIP", "gap", {"percent": True}),
+    ("Tiempo de resolución (s)", "solve_s", {}),
+]
+#: KPIs offered in the single-KPI bar chart: column -> (title, unit, scale).
+BAR_KPIS = {
+    "cost_EUR_per_a": ("Coste anualizado", "EUR/a", 1.0),
+    "co2_t_per_a": ("Emisiones", "tCO₂/a", 1.0),
+    "abatement_EUR_per_t": ("Coste de abatimiento", "EUR/tCO₂", 1.0),
+    "lcoe_EUR_per_MWh": ("LCOE", "EUR/MWh", 1.0),
+    "lcoh_EUR_per_MWh": ("LCOH", "EUR/MWh", 1.0),
+    "self_consumption": ("Autoconsumo", "%", 100.0),
+    "self_sufficiency": ("Autosuficiencia", "%", 100.0),
+    "curtailment_MWh": ("Vertido renovable", "MWh/a", 1.0),
+}
+
+
+@st.cache_data(show_spinner="Cargando ejecuciones…")
+def comparison(project: str, run_ids: tuple[str, ...]) -> api.RunComparison:
+    return api.compare_runs(Path(project), list(run_ids))
+
+
+def run_labels(records: list[Any]) -> dict[str, str]:
+    """Short unique label per run: file stem[/variant] · dd/mm hh:mm (+ hash if repeated)."""
+    labels: dict[str, str] = {}
+    for r in records:
+        name = Path(r.scenario).stem + (f"/{r.variant}" if r.variant else "")
+        i = r.run_id
+        labels[i] = f"{name} · {i[6:8]}/{i[4:6]} {i[9:11]}:{i[11:13]}"
+    counts = pd.Series(list(labels.values())).value_counts()
+    return {i: (f"{lab} ({i[-8:]})" if counts[lab] > 1 else lab) for i, lab in labels.items()}
+
+
+def kpi_table(kpis: pd.DataFrame, labels: dict[str, str]) -> pd.DataFrame:
+    """KPIs as rows and runs as columns, formatted as text (mixed units per row)."""
+    table: dict[str, list[str]] = {}
+    for run_id in kpis.index:
+        row = kpis.loc[run_id]
+        column = [
+            str(row["scenario"]),
+            str(row["variant"] or "—"),
+            status_label(str(row["status"])),
+        ]
+        column += [fmt(row[col], **options) for _, col, options in ROWS]
+        table[labels[run_id]] = column
+    index = ["Escenario", "Variante", "Estado", *(label for label, _, _ in ROWS)]
+    return pd.DataFrame(table, index=index)
+
+
+project = require_project()
+dark = is_dark()
+st.title("Comparar")
+
+records = [r for r in api.list_runs(project, limit=500) if str(r.status) in WITH_RESULTS]
+if not records:
+    st.info("Todavía no hay ejecuciones con resultados. Lanza alguna en la página «Ejecutar».")
+    st.stop()
+labels_all = run_labels(records)
+selected = st.multiselect(
+    "Ejecuciones a comparar",
+    [r.run_id for r in records],
+    default=[r.run_id for r in records[: min(3, len(records))]],
+    format_func=labels_all.__getitem__,
+    max_selections=MAX_RUNS,
+    help=f"Hasta {MAX_RUNS} ejecuciones con resultados.",
+)
+if not selected:
+    st.info("Elige al menos una ejecución.")
+    st.stop()
+
+data = comparison(str(project), tuple(selected))
+for run_id in data.skipped:
+    st.warning(f"{labels_all[run_id]}: no tiene resultados y se omite.")
+kpis = data.kpis.copy()
+if kpis.empty:
+    st.stop()
+labels = {i: labels_all[i] for i in kpis.index}
+reference = st.selectbox(
+    "Referencia para el coste de abatimiento",
+    list(kpis.index),
+    format_func=labels.__getitem__,
+    help=(
+        "K-ABAT = (coste sin CO₂ - el de la referencia) / (emisiones de la referencia - "
+        "emisiones). Se excluye el pago por CO₂ para comparar ejecuciones con precios distintos."
+    ),
+)
+kpis["delta_cost"] = kpis["cost_ex_co2_EUR_per_a"] - kpis.at[reference, "cost_ex_co2_EUR_per_a"]
+kpis["delta_co2"] = kpis["co2_t_per_a"] - kpis.at[reference, "co2_t_per_a"]
+kpis["abatement_EUR_per_t"] = api.abatement_costs(kpis, reference)
+
+non_physical = [labels[i] for i in kpis.index if kpis.at[i, "status"] == "succeeded_with_slack"]
+if non_physical:
+    st.warning(
+        "Usan holgura (solución NO física): " + ", ".join(non_physical),
+        icon=":material/warning:",
+    )
+
+st.dataframe(kpi_table(kpis, labels), width="stretch")
+st.caption(
+    "El coste de abatimiento queda vacío para la referencia y para las ejecuciones que no "
+    "reducen emisiones respecto a ella."
+)
+st.download_button(
+    "Descargar tabla (CSV)",
+    kpis.assign(label=pd.Series(labels)).to_csv().encode("utf-8"),
+    file_name="comparacion.csv",
+    mime="text/csv",
+    icon=":material/download:",
+)
+
+tabs = st.tabs(["Coste y emisiones", "Capacidades", "Un KPI"])
+with tabs[0]:
+    st.plotly_chart(viz.tradeoff_figure(kpis, labels, dark=dark), width="stretch")
+    st.plotly_chart(viz.comparison_costs_figure(data.costs, labels, dark=dark), width="stretch")
+with tabs[1]:
+    caps = data.capacities
+    if caps.empty:
+        st.info("Ninguna de las ejecuciones tiene capacidades que mostrar.")
+    for unit in ("MW", "MWh"):
+        if (caps["unit"] == unit).any():
+            st.plotly_chart(
+                viz.comparison_capacities_figure(caps, labels, unit=unit, dark=dark),
+                width="stretch",
+            )
+with tabs[2]:
+    column = st.selectbox(
+        "KPI", list(BAR_KPIS), format_func=lambda c: f"{BAR_KPIS[c][0]} ({BAR_KPIS[c][1]})"
+    )
+    title, unit, scale = BAR_KPIS[column]
+    values = kpis[column].astype(float) * scale
+    st.plotly_chart(
+        viz.comparison_bar_figure(values, labels, title=title, unit=unit, dark=dark),
+        width="stretch",
+    )

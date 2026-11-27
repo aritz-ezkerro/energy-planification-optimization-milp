@@ -20,8 +20,10 @@ pages = [
     st.Page("pages/proyecto.py", title="Proyecto", icon=":material/folder_open:", default=True),
     st.Page("pages/series.py", title="Series", icon=":material/show_chart:"),
     st.Page("pages/escenario.py", title="Escenario", icon=":material/tune:"),
+    st.Page("pages/catalogo.py", title="Catálogo", icon=":material/inventory_2:"),
     st.Page("pages/ejecutar.py", title="Ejecutar", icon=":material/play_circle:"),
     st.Page("pages/resultados.py", title="Resultados", icon=":material/insights:"),
+    st.Page("pages/comparar.py", title="Comparar", icon=":material/compare_arrows:"),
 ]
 navigation = st.navigation(pages)
 project_selector()

@@ -18,9 +18,17 @@ import yaml
 from pydantic import ValidationError as PydanticValidationError
 
 from milp_energy import __version__
-from milp_energy.catalog import load_catalog
+from milp_energy.catalog import annualised_cost, default_catalog_path, load_catalog
 from milp_energy.compiler import SLACK_EXCESS_PREFIX, SLACK_SHORTAGE_PREFIX
-from milp_energy.domain import DEFAULT_CATALOG, Carrier, Component, Scenario, TimeSeriesTable
+from milp_energy.domain import (
+    DEFAULT_CATALOG,
+    Carrier,
+    Catalog,
+    Component,
+    Scenario,
+    TechnologyCategory,
+    TimeSeriesTable,
+)
 from milp_energy.errors import (
     InfeasibleModelError,
     MilpEnergyError,
@@ -685,3 +693,289 @@ def default_component(
         elif name in _NEW_VALUES:
             component[name] = "0 MW" if kind == "demand" else _NEW_VALUES[name]
     return component
+
+
+# --- UI support: catalogue page ----------------------------------------------------------------
+
+#: File name of a project's own catalogue (a copy of the packaged one the user can edit).
+PROJECT_CATALOG = "catalog.yaml"
+TECH_CATEGORIES: list[str] = [str(c) for c in TechnologyCategory]
+_CATEGORY_TECH_FIELDS: dict[str, tuple[str, ...]] = {
+    "renewable": (),
+    "heat_pump": ("carnot_efficiency", "sink_temperature", "cop_max"),
+    "boiler": ("efficiency",),
+    "electric_heater": ("efficiency",),
+    "chiller": ("eer",),
+    "chp": ("efficiency_el", "efficiency_th"),
+    "storage": (
+        "efficiency_charge",
+        "efficiency_discharge",
+        "self_discharge",
+        "c_rate_charge",
+        "c_rate_discharge",
+        "min_soc",
+    ),
+}
+#: Editable fields of a catalogue technology, per category (``category`` excluded).
+TECH_FIELDS: dict[str, list[str]] = {
+    category: [
+        "name",
+        "lifetime",
+        *(("capex_energy", "capex_power") if category == "storage" else ("capex",)),
+        "fom",
+        "vom",
+        "fixed_cost",
+        "min_size",
+        *_CATEGORY_TECH_FIELDS[category],
+        "source",
+    ]
+    for category in TECH_CATEGORIES
+}
+
+
+def project_catalogs(root: Path) -> list[str]:
+    """Catalogues a project can use: ``default`` plus the files its scenarios reference."""
+    names: set[str] = set()
+    for scenario in list_scenarios(root):
+        try:
+            names.add(str(load_scenario_raw(scenario).get("catalog", DEFAULT_CATALOG)))
+        except (yaml.YAMLError, MilpEnergyError):
+            continue
+    if (root / PROJECT_CATALOG).is_file():
+        names.add(PROJECT_CATALOG)
+    names.discard(DEFAULT_CATALOG)
+    return [DEFAULT_CATALOG, *sorted(names)]
+
+
+def catalog_file(root: Path, name: str) -> Path:
+    """Path of catalogue ``name`` (``default`` is the read-only one shipped with the package)."""
+    return default_catalog_path() if name == DEFAULT_CATALOG else root / name
+
+
+def load_catalog_raw(root: Path, name: str) -> dict[str, Any]:
+    """The catalogue YAML as written (values keep their unit strings)."""
+    path = catalog_file(root, name)
+    if not path.is_file():
+        raise MilpEnergyError(f"catalog file not found: {path}")
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raise MilpEnergyError(f"{path.name}: the top level must be a mapping")
+    return raw
+
+
+def validate_catalog_raw(raw: dict[str, Any]) -> list[str]:
+    """Schema errors of a raw catalogue (strict units); empty if valid."""
+    try:
+        Catalog.model_validate(raw, context=STRICT)
+    except PydanticValidationError as exc:
+        return [
+            f"{'.'.join(str(p) for p in e['loc']) or '<root>'}: {e['msg']}" for e in exc.errors()
+        ]
+    return []
+
+
+def save_catalog_raw(root: Path, name: str, raw: dict[str, Any]) -> list[str]:
+    """Write a project catalogue if it passes the schema; returns the errors (nothing saved)."""
+    if name == DEFAULT_CATALOG:
+        raise MilpEnergyError("the packaged catalogue is read-only: copy it into the project")
+    errors = validate_catalog_raw(raw)
+    if not errors:
+        catalog_file(root, name).write_text(
+            yaml.safe_dump(raw, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+            newline="\n",
+        )
+    return errors
+
+
+def catalog_usage(root: Path, name: str) -> dict[str, list[str]]:
+    """technology id -> scenario files of the project that use it from catalogue ``name``."""
+    usage: dict[str, list[str]] = {}
+    for scenario in list_scenarios(root):
+        try:
+            raw = load_scenario_raw(scenario)
+        except (yaml.YAMLError, MilpEnergyError):
+            continue
+        if str(raw.get("catalog", DEFAULT_CATALOG)) != name:
+            continue
+        for comp in raw.get("components") or []:
+            if isinstance(comp, dict) and comp.get("technology"):
+                usage.setdefault(str(comp["technology"]), []).append(scenario.name)
+    return usage
+
+
+def copy_default_catalog(root: Path, scenarios: list[Path]) -> Path:
+    """Copy the packaged catalogue to ``<root>/catalog.yaml`` and point ``scenarios`` at it."""
+    target = root / PROJECT_CATALOG
+    if target.exists():
+        raise MilpEnergyError(f"{target.name} already exists in the project")
+    target.write_text(
+        default_catalog_path().read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+    )
+    for scenario in scenarios:
+        raw = load_scenario_raw(scenario)
+        raw["catalog"] = PROJECT_CATALOG
+        save_scenario_raw(scenario, raw)
+    return target
+
+
+def catalog_overview(raw: dict[str, Any], *, discount_rate: float) -> pd.DataFrame:
+    """One row per technology with its annualised capacity cost (P-ANN, O-CAPEX).
+
+    The annual cost is ``a(r, n)·capex + fom·capex`` per kW (per kWh of energy capacity for
+    storage). Raises :class:`ScenarioValidationError` if the catalogue fails the schema.
+    """
+    errors = validate_catalog_raw(raw)
+    if errors:
+        raise ScenarioValidationError(errors)
+    catalog = Catalog.model_validate(raw, context=STRICT)
+    rows = []
+    for tech_id, tech in catalog.technologies.items():
+        storage = tech.category is TechnologyCategory.STORAGE
+        capex = (tech.capex_energy if storage else tech.capex) or 0.0  # EUR/MWh or EUR/MW
+        rows.append(
+            {
+                "id": tech_id,
+                "category": str(tech.category),
+                "name": tech.name,
+                "capex": capex / 1000,
+                "annual_cost": annualised_cost(capex, tech.fom, discount_rate, tech.lifetime)
+                / 1000,
+                "unit": "EUR/(kWh·a)" if storage else "EUR/(kW·a)",
+                "lifetime_a": tech.lifetime,
+                "source": tech.source,
+                "provisional": "PROVISIONAL" in tech.source.upper(),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def new_technology(category: str) -> dict[str, Any]:
+    """A new technology of ``category`` that passes the schema: a copy of the first packaged
+    entry of that category, with a placeholder source the user has to replace."""
+    raw = load_catalog_raw(Path(), DEFAULT_CATALOG)
+    for tech in (raw.get("technologies") or {}).values():
+        if tech.get("category") == category:
+            return {**tech, "name": "", "source": "VALOR PROVISIONAL - indicar la fuente"}
+    raise MilpEnergyError(f"unknown technology category '{category}'")
+
+
+# --- UI support: comparison page (UC-7) --------------------------------------------------------
+
+#: KPI columns of :attr:`RunComparison.kpis` (besides scenario, variant and status).
+COMPARISON_KPIS: tuple[str, ...] = (
+    "cost_EUR_per_a",
+    "cost_ex_co2_EUR_per_a",
+    "co2_t_per_a",
+    "lcoe_EUR_per_MWh",
+    "lcoh_EUR_per_MWh",
+    "self_consumption",
+    "self_sufficiency",
+    "curtailment_MWh",
+    "slack_MWh",
+    "gap",
+    "solve_s",
+)
+_GRID_TYPES = {"grid_import", "grid_export"}
+_CAP_COLUMNS = ["run_id", "component_id", "unit", "total"]
+_COST_COLUMNS = ["run_id", "cost_type", "value_EUR_per_a"]
+
+
+@dataclass
+class RunComparison:
+    """Side-by-side view of several finished runs (only those with results)."""
+
+    #: index ``run_id``; columns scenario, variant, status and :data:`COMPARISON_KPIS`.
+    kpis: pd.DataFrame
+    #: run_id, component_id, unit (MW | MWh), total: installed capacity, grid links excluded.
+    capacities: pd.DataFrame
+    #: run_id, cost_type, value_EUR_per_a: annualised costs by type.
+    costs: pd.DataFrame
+    #: Requested runs left out because they have no results.
+    skipped: list[str] = field(default_factory=list)
+
+
+def _kpi_row(run: RunData) -> dict[str, Any]:
+    kpis = run.kpis or {}
+    weight = float(kpis.get("annual_weight") or 1.0)
+    cost, co2 = kpis.get("K-COST", {}), kpis.get("K-CO2", {})
+    return {
+        "run_id": run.run_id,
+        "scenario": run.manifest.get("scenario"),
+        "variant": run.manifest.get("variant"),
+        "status": run.manifest.get("status"),
+        "cost_EUR_per_a": cost.get("annualised_EUR_per_a"),
+        "cost_ex_co2_EUR_per_a": (
+            float(cost.get("annualised_EUR_per_a") or 0.0)
+            - float(cost.get("by_type_EUR", {}).get("co2", 0.0)) / weight
+        ),
+        "co2_t_per_a": co2.get("annualised_t_per_a"),
+        "lcoe_EUR_per_MWh": kpis.get("K-LCOE"),
+        "lcoh_EUR_per_MWh": kpis.get("K-LCOH"),
+        "self_consumption": kpis.get("K-SC"),
+        "self_sufficiency": kpis.get("K-SS"),
+        "curtailment_MWh": float(kpis.get("K-CURT", {}).get("total_MWh", 0.0)) / weight,
+        "slack_MWh": float(kpis.get("K-SLACK", {}).get("total_MWh", 0.0)) / weight,
+        "gap": run.manifest.get("gap"),
+        "solve_s": run.manifest.get("solve_seconds"),
+    }
+
+
+def compare_runs(project_root: Path, run_ids: list[str]) -> RunComparison:
+    """KPIs, capacities and annualised costs of ``run_ids`` (in that order)."""
+    kpi_rows: list[dict[str, Any]] = []
+    caps: list[pd.DataFrame] = []
+    costs: list[pd.DataFrame] = []
+    skipped: list[str] = []
+    for run_id in run_ids:
+        run = load_run(project_root, run_id)
+        if not run.has_results:
+            skipped.append(run_id)
+            continue
+        kpi_rows.append(_kpi_row(run))
+        weight = float((run.kpis or {}).get("annual_weight") or 1.0)
+        cap = run.tables["capacities"]
+        cap = cap[~cap["component_id"].map(run.component_types).isin(_GRID_TYPES)]
+        # a storage has one row per direction: its power capacity is the larger one
+        cap_max = cap.groupby(["component_id", "unit"], sort=False)["total"].max().reset_index()
+        caps.append(cap_max.assign(run_id=run_id))
+        cost = run.tables["costs"].groupby("cost_type", sort=False, as_index=False)["value_EUR"]
+        cost_sum = cost.sum()
+        costs.append(
+            pd.DataFrame(
+                {
+                    "run_id": run_id,
+                    "cost_type": cost_sum["cost_type"],
+                    "value_EUR_per_a": cost_sum["value_EUR"] / weight,
+                }
+            )
+        )
+    columns = ["run_id", "scenario", "variant", "status", *COMPARISON_KPIS]
+    return RunComparison(
+        kpis=pd.DataFrame(kpi_rows, columns=columns).set_index("run_id"),
+        capacities=(
+            pd.concat(caps, ignore_index=True)[_CAP_COLUMNS]
+            if caps
+            else pd.DataFrame(columns=_CAP_COLUMNS)
+        ),
+        costs=(
+            pd.concat(costs, ignore_index=True)[_COST_COLUMNS]
+            if costs
+            else pd.DataFrame(columns=_COST_COLUMNS)
+        ),
+        skipped=skipped,
+    )
+
+
+def abatement_costs(kpis: pd.DataFrame, reference: str, *, min_t: float = 1e-6) -> pd.Series:
+    """K-ABAT (EUR/tCO2eq) of each run against ``reference``: extra annual cost per tonne
+    avoided, ``(C - C_ref) / (E_ref - E)``, with ``C`` the annualised cost without the CO2
+    charge (so runs with different CO2 prices compare resource costs). NaN for the reference
+    itself and for runs that avoid less than ``min_t`` tonnes in absolute value."""
+    if reference not in kpis.index:
+        raise MilpEnergyError(f"reference run '{reference}' is not in the comparison")
+    cost = kpis["cost_ex_co2_EUR_per_a"].astype(float)
+    co2 = kpis["co2_t_per_a"].astype(float)
+    avoided = co2[reference] - co2
+    value = (cost - cost[reference]) / avoided.where(avoided.abs() > min_t)
+    return value.rename("abatement_EUR_per_t")

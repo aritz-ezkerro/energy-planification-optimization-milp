@@ -59,7 +59,9 @@ Avance:
 - [x] **Proyecto** (UC-1): crear un proyecto o un escenario desde plantilla (edificio, distrito o vacío) y ver escenarios y series.
 - [x] **Series** (UC-2): importar CSV o Excel con conversión de unidades y validación, guardar en Parquet, asignar a un escenario, tabla de columnas y heatmap día × hora.
 - [x] **Escenario** (UC-3, UC-4): datos generales (economía, tope y precio de CO₂, solver, series), buses, componentes (añadir, editar y eliminar, con formularios generados a partir del esquema), topología (Graphviz) y editor YAML. Guarda solo si el esquema es válido.
-- [ ] Catálogo y Comparar; Sankey.
+- [x] **Catálogo**: tabla de tecnologías con coste anualizado (P-ANN) y aviso de valores provisionales; copia del catálogo del paquete en el proyecto (`catalog.yaml`), que se edita (añadir, editar y eliminar tecnologías, o YAML). No deja eliminar ni renombrar una tecnología que use un escenario.
+- [x] **Comparar** (UC-7, parte de la Fase 5): tabla de KPIs de hasta 8 ejecuciones, coste de abatimiento K-ABAT frente a una referencia, coste frente a emisiones, costes por tipo, capacidades y un KPI a elegir; descarga en CSV.
+- [ ] Sankey en Resultados.
 
 **DoD:** UC-1 a UC-9 se completan solo desde la UI (criterio de aceptación 3 del PRD).
 
