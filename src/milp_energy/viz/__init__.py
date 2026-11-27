@@ -11,6 +11,7 @@ from milp_energy.viz.figures import (
     storage_figure,
     timeseries_figure,
 )
+from milp_energy.viz.topology import topology_dot
 
 __all__ = [
     "CATEGORICAL",
@@ -22,4 +23,5 @@ __all__ = [
     "slack_figure",
     "storage_figure",
     "timeseries_figure",
+    "topology_dot",
 ]

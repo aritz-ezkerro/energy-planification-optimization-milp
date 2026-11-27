@@ -109,6 +109,8 @@ Implementación:
   - paleta categórica validada, con pasos claros u oscuros según `st.context.theme`;
   - color fijo por componente según el orden del escenario;
   - como máximo 8 series; el resto se agrupa en «Otros».
+- La página **Escenario** edita el YAML en bruto, sin convertir unidades: los campos de cada componente salen del esquema (`api.COMPONENT_FIELDS`) y `api.save_scenario_raw` solo escribe si el esquema es válido. Las claves de los widgets incluyen un hash del contenido, así que se reinician cuando el fichero cambia.
+- `viz/topology.py` devuelve código DOT (Graphviz) para `st.graphviz_chart`. Es la única función de `viz` que no devuelve una figura de Plotly.
 - `.streamlit/config.toml` desactiva las estadísticas de uso de Streamlit (no salen datos del equipo).
 - `tests/unit/test_architecture.py` comprueba que `app/` solo importa `milp_energy.api` y `milp_energy.viz`.
 

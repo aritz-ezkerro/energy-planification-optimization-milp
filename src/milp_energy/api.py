@@ -10,15 +10,17 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import numpy as np
 import pandas as pd
 import yaml
+from pydantic import ValidationError as PydanticValidationError
 
 from milp_energy import __version__
+from milp_energy.catalog import load_catalog
 from milp_energy.compiler import SLACK_EXCESS_PREFIX, SLACK_SHORTAGE_PREFIX
-from milp_energy.domain import TimeSeriesTable
+from milp_energy.domain import DEFAULT_CATALOG, Carrier, Component, Scenario, TimeSeriesTable
 from milp_energy.errors import (
     InfeasibleModelError,
     MilpEnergyError,
@@ -34,7 +36,7 @@ from milp_energy.io import (
     load_timeseries,
     save_timeseries,
 )
-from milp_energy.io.scenario_files import PROJECT_FILE
+from milp_energy.io.scenario_files import PROJECT_FILE, STRICT, format_validation_errors
 from milp_energy.io.timeseries import FillMethod
 from milp_energy.jobs import JobManager, RunRecord, RunRegistry, RunStatus
 from milp_energy.jobs.manager import PROCESS_LOG
@@ -586,3 +588,100 @@ def set_scenario_timeseries(scenario_path: Path, timeseries: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
+
+
+# --- UI support: scenario editor (UC-3, UC-4) ------------------------------------------------
+
+
+def _component_models() -> dict[str, Any]:
+    """component ``type`` -> pydantic model, from the discriminated union in domain."""
+    members = get_args(get_args(Component)[0])
+    return {m.model_fields["type"].default: m for m in members}
+
+
+#: Editable fields of each component type, in schema order (``type`` excluded).
+COMPONENT_FIELDS: dict[str, list[str]] = {
+    kind: [name for name in model.model_fields if name != "type"]
+    for kind, model in _component_models().items()
+}
+#: Catalogue category required by each technology-based component type.
+COMPONENT_CATEGORY: dict[str, str] = {
+    kind: str(model.technology_category)
+    for kind, model in _component_models().items()
+    if hasattr(model, "technology_category")
+}
+CARRIERS: list[str] = [str(c) for c in Carrier]
+
+
+def load_scenario_raw(path: Path) -> dict[str, Any]:
+    """The scenario YAML as written (values keep their unit strings)."""
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raise MilpEnergyError(f"{path.name}: the top level must be a mapping")
+    return raw
+
+
+def save_scenario_raw(path: Path, raw: dict[str, Any]) -> tuple[bool, ValidationReport]:
+    """Save ``raw`` if it passes the schema (strict units); then run the full validation.
+
+    Returns ``(saved, report)``. Schema errors block saving; cross-reference and physical
+    problems (unknown bus, missing series...) are reported but the file is still saved, so a
+    scenario can be edited step by step.
+    """
+    try:
+        Scenario.model_validate(raw, context=STRICT)
+    except PydanticValidationError as exc:
+        return False, ValidationReport(errors=format_validation_errors(exc, raw))
+    path.write_text(
+        yaml.safe_dump(raw, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+        newline="\n",
+    )
+    return True, validate_scenario_file(path)
+
+
+def catalog_for_scenario(scenario_path: Path) -> dict[str, dict[str, str]]:
+    """Technologies available to a scenario: id -> {category, name, source}."""
+    raw = load_scenario_raw(scenario_path)
+    name = str(raw.get("catalog", DEFAULT_CATALOG))
+    root = find_project_root(scenario_path)
+    catalog = load_catalog(None if name == DEFAULT_CATALOG else root / name)
+    return {
+        tech_id: {"category": str(t.category), "name": t.name, "source": t.source}
+        for tech_id, t in catalog.technologies.items()
+    }
+
+
+#: Initial values (unit strings, as a user would write them) for new components.
+_NEW_VALUES: dict[str, Any] = {
+    "price": "0 EUR/MWh",
+    "emission_factor": "0 t/MWh",
+    "profile": 0.0,
+}
+
+
+def default_component(
+    kind: str, component_id: str, buses: list[str], technologies: dict[str, dict[str, str]]
+) -> dict[str, Any]:
+    """A new component of type ``kind`` that passes the schema; the user then edits it.
+
+    Bus fields take the first bus; ``technology`` the first catalogue entry of the right
+    category; demands start at 0 MW.
+    """
+    if kind not in COMPONENT_FIELDS:
+        raise MilpEnergyError(f"unknown component type '{kind}'")
+    if not buses:
+        raise MilpEnergyError("add a bus before adding components")
+    component: dict[str, Any] = {"id": component_id, "type": kind}
+    for name in COMPONENT_FIELDS[kind]:
+        if name in ("bus", "input", "output", "output_el", "output_heat"):
+            component[name] = buses[0]
+        elif name == "technology":
+            category = COMPONENT_CATEGORY[kind]
+            matches = [t for t, info in technologies.items() if info["category"] == category]
+            if not matches:
+                raise MilpEnergyError(f"the catalogue has no technology of category '{category}'")
+            component[name] = matches[0]
+        elif name in _NEW_VALUES:
+            component[name] = "0 MW" if kind == "demand" else _NEW_VALUES[name]
+    return component

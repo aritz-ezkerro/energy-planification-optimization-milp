@@ -58,7 +58,8 @@ Avance:
 - [x] **Resultados** (UC-6, UC-8, UC-9): KPIs, capacidades, costes, despacho semanal por bus, estado de carga, holguras por hora y descargas.
 - [x] **Proyecto** (UC-1): crear un proyecto o un escenario desde plantilla (edificio, distrito o vacío) y ver escenarios y series.
 - [x] **Series** (UC-2): importar CSV o Excel con conversión de unidades y validación, guardar en Parquet, asignar a un escenario, tabla de columnas y heatmap día × hora.
-- [ ] Escenario (UC-3, UC-4), Catálogo y Comparar; Sankey.
+- [x] **Escenario** (UC-3, UC-4): datos generales (economía, tope y precio de CO₂, solver, series), buses, componentes (añadir, editar y eliminar, con formularios generados a partir del esquema), topología (Graphviz) y editor YAML. Guarda solo si el esquema es válido.
+- [ ] Catálogo y Comparar; Sankey.
 
 **DoD:** UC-1 a UC-9 se completan solo desde la UI (criterio de aceptación 3 del PRD).
 
