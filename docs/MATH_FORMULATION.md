@@ -1,6 +1,6 @@
 # Formulación matemática — milp_energy (MVP)
 
-Cada restricción y término del objetivo tiene un ID. El código que lo implementa lo cita en un comentario (`# C-BAL`). La columna "solph" indica si lo genera `oemof.solph` de forma nativa o si es una restricción propia que añade `compiler/constraints/`.
+Cada restricción y término del objetivo tiene un ID. El código que lo implementa lo cita en un comentario (`# C-BAL`). La columna "solph" indica si lo genera `oemof.solph` de forma nativa o si es una restricción propia. Todo el compilador está en `compiler/build.py` (un *builder* `_<tipo>` por tipo de componente; las restricciones propias, como `_add_co2_cap`, en el mismo módulo).
 
 ## 1. Conjuntos
 
@@ -68,7 +68,15 @@ $$
 + \underbrace{\sum_{t,b} M^{slack}\left(\sigma^{-}_{b,t}+\sigma^{+}_{b,t}\right)\Delta t}_{\text{O-SLACK}}
 $$
 
-Implementación en solph: `Investment(ep_costs = a·capex + fom, offset = a·c_fix, nonconvex = ...)`; O-VAR y O-CO2 se combinan en `variable_costs = c_var + p_CO2·e` del flujo. O-FOM-EX es constante: se suma en el postproceso y **no** entra en el modelo.
+$$
++ \underbrace{\sum_{t\in T}\sum_{f\in F^{nc}} c^{start}_f\, v_{f,t}}_{\text{O-START}}
+$$
+
+Implementación en solph: `Investment(ep_costs = w·(a + fom)·capex, offset = w·a·c_fix, nonconvex = ...)`; O-VAR y O-CO2 se combinan en `variable_costs = c_var + p_CO2·e` del flujo; O-START es `NonConvex(startup_costs=...)`. O-FOM-EX es constante: se suma en el postproceso y **no** entra en el modelo. El O&M fijo (`fom`) se expresa como fracción del CAPEX por año.
+
+**Prorrateo de términos anuales (W-PRORATE).** Si el horizonte no es un año completo, los términos anuales (O-CAPEX, O-CAPEX-STO, incluido el `offset` de coste fijo, y O-FOM-EX en el postproceso) y el tope de CO₂ (C-CO2) se multiplican por $w = |T|\,\Delta t / 8760$. El número máximo de arranques por año (C-OP-NC-3) se convierte en $\lceil w \cdot N^{start}\rceil$ arranques en el horizonte (redondeo hacia arriba, para que un horizonte corto conserve al menos el arranque inicial). Así, un caso de 48 h compara el coste de capital de esas 48 h con la operación de esas 48 h. Con 8760 pasos, $w = 1$.
+
+**Almacenamiento:** el CAPEX de energía (`capex_energy`) va sobre $\hat E_s$; el de potencia (`capex_power`), si existe, sobre la capacidad de descarga.
 
 El coste total anualizado que se informa es $Z$ − O-SLACK + O-FOM-EX.
 
@@ -84,17 +92,24 @@ El coste total anualizado que se informa es $Z$ − O-SLACK + O-FOM-EX.
 | **C-INV** | $0 \le \hat P_f \le \overline{P}^{max}_f$ (convexa) | `Investment(maximum)` |
 | **C-OP-NC-1** | $P_{f,t} \le \overline{P}_f\, u_{f,t}$ | `NonConvex` |
 | **C-OP-NC-2** | $P_{f,t} \ge \underline{u}_f\,\overline{P}_f\, u_{f,t}$ | `NonConvex` + `Flow(min)` |
-| **C-OP-NC-3** | $v_{f,t} \ge u_{f,t} - u_{f,t-1}$ (arranques) | `NonConvex(startup_costs / maximum_startups)` |
+| **C-OP-NC-3** | $v_{f,t} \ge u_{f,t} - u_{f,t-1}$, con $u_{f,-1} = 0$ (la unidad está apagada antes de $t=0$, así que encenderla en $t=0$ cuenta un arranque); $\sum_t v_{f,t} \le \lceil w\,N^{start}_f\rceil$ | `NonConvex(startup_costs / maximum_startups)` (solph usa `initial_status=0`) |
 | **C-STO-1** | $E_{s,t} = E_{s,t-1}(1-\lambda_s)^{\Delta t} + \eta^{c}_s P^{c}_{s,t}\Delta t - \dfrac{P^{d}_{s,t}}{\eta^{d}_s}\Delta t$ | `GenericStorage` |
 | **C-STO-2** | $\underline{e}_s\,\overline{E}_s \le E_{s,t} \le \overline{E}_s$, con $\overline{E}_s = \overline{E}^{ex}_s + \hat E_s$ | `GenericStorage(min/max_storage_level)` |
 | **C-STO-3** | $E_{s,T-1} = E_{s,-1}$ (ciclo anual cerrado, nivel inicial libre) | `GenericStorage(balanced=True, initial_storage_level=None)` |
-| **C-STO-4** | $\overline{P}^{c}_s = \gamma^{c}_s\,\overline{E}_s,\ \overline{P}^{d}_s = \gamma^{d}_s\,\overline{E}_s$ | `invest_relation_input/output_capacity` |
-| **C-CO2** | $\sum_{t}\sum_{f\in F^{em}} e_{f,t}\, P_{f,t}\,\Delta t \le \overline{E}^{CO_2}$ | propia (`compiler/constraints/co2_cap.py`), equivalente a `constraints.emission_limit` con factores horarios |
+| **C-STO-4** | $\overline{P}^{c}_s = \gamma^{c}_s\,\overline{E}_s,\ \overline{P}^{d}_s = \gamma^{d}_s\,\overline{E}_s$ (capacidades totales, existente incluida) | `invest_relation_input/output_capacity`; sin inversión, `nominal_capacity` fija $=\gamma\,\overline{E}^{ex}_s$ |
+| **C-CO2** | $\sum_{t}\sum_{f\in F^{em}} e_{f,t}\, P_{f,t}\,\Delta t \le w\,\overline{E}^{CO_2}$ | propia (`compiler/build.py::_add_co2_cap`), sobre `model.flow` con factores horarios |
 | **C-GRID** | $P_{imp,t} \le \overline{P}^{grid}_{imp},\ P_{exp,t} \le \overline{P}^{grid}_{exp}$ | `Flow(nominal_capacity)` |
 
 ### Combinaciones y big-M
 
-- **Inversión + operación no convexa en el mismo flujo** (p. ej. una bomba de calor invertible con carga mínima): solph usa el bloque `InvestNonConvexFlow`, que linealiza el producto $u_{f,t}\hat P_f$ con big-M $=\overline{P}^{ex}_f + \overline{P}^{max}_f$. Por eso **toda inversión debe tener un máximo finito** (lo comprueba `validation`).
+- **Inversión + operación no convexa en el mismo flujo** (p. ej. una bomba de calor invertible con carga mínima): solph usa el bloque `InvestNonConvexFlowBlock`, que linealiza el producto $u_{f,t}\hat P_f$ con big-M $=\overline{P}^{max}_f$. Por eso **toda inversión debe tener un máximo finito** (lo comprueba `validation`). En ese bloque la variable `invest` es la capacidad **total**.
+- **Limitaciones de solph 0.6 que impone `validation`:**
+  - una inversión no convexa (C-INV-NC: `min`, `fixed_cost`, o `fixed_cost`/`min_size` del catálogo) exige $\overline{P}^{ex}_f = 0$;
+  - inversión + operación no convexa en el mismo flujo también exige $\overline{P}^{ex}_f = 0$;
+  - en almacenamiento, una inversión no convexa exige $\overline{E}^{ex}_s = 0$.
+
+  En todos los casos, la unidad existente se modela como un componente aparte.
+- **Holguras (C-BAL):** se implementan como una `Source` `_slack_shortage__<bus>` y un `Sink` `_slack_excess__<bus>` por bus, con coste $M^{slack}$. Las holguras no emiten, así que un tope de CO₂ imposible de cumplir aparece como uso de holgura de déficit.
 - **Importación y exportación simultáneas:** si $c^{var}_{exp} < c^{var}_{imp}$ en todo $t$, el óptimo no las combina y no se añade binaria. Si algún precio de exportación supera al de importación en la misma hora, `validation` lanza un aviso. Opción futura: binaria de exclusión (`C-GRID-EXCL`, fuera del MVP).
 
 ## 6. Preprocesado (fuera del solver)

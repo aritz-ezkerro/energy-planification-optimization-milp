@@ -25,5 +25,13 @@ class InfeasibleModelError(MilpEnergyError):
     """The optimisation model is infeasible."""
 
 
+class UnboundedModelError(MilpEnergyError):
+    """The optimisation model is unbounded (e.g. export pays more than import costs)."""
+
+
+class NoSolutionError(MilpEnergyError):
+    """The solver stopped (time limit, error) without a feasible solution."""
+
+
 class EnergyBalanceError(MilpEnergyError):
     """A post-solve physical check (V-*) failed; likely a compiler bug."""

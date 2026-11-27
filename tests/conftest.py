@@ -64,13 +64,13 @@ DISTRICT_RAW: dict[str, Any] = {
     "scale": "district",
     "time": {"year": 2025, "periods": PERIODS, "timestep": "1 h", "timezone": "Europe/Madrid"},
     "economics": {"discount_rate": 0.05, "co2_price": "80 EUR/t"},
-    "constraints": {"co2_cap": "1500 t"},
+    "constraints": {"co2_cap": "50000 t"},
     "solver": {
         "name": "highs",
         "mip_gap": 0.01,
         "time_limit": "600 s",
         "threads": 0,
-        "slack": {"enabled": True, "penalty": "1e5 EUR/MWh"},
+        "slack": {"penalty": "1e5 EUR/MWh"},
     },
     "timeseries": "timeseries/base.parquet",
     "buses": [

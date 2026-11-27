@@ -2,7 +2,7 @@
 
 Aplicación local en Python para optimizar la descarbonización de sistemas energéticos (edificio y distrito) mediante MILP, usando `oemof.solph` como motor de formulación y HiGHS como solver por defecto.
 
-**Estado actual:** Fases 0 y 1 completadas (bootstrap; dominio, unidades, catálogo, importación de series y validación). Siguiente: Fase 2 (compilador a solph y resolución). Consulta `ROADMAP.md`.
+**Estado actual:** Fases 0, 1 y 2 completadas (bootstrap; dominio, unidades, catálogo, series y validación; compilador a solph, resolución y comprobaciones V-*). Siguiente: Fase 3 (KPIs, persistencia, CLI y registro de ejecuciones). Consulta `ROADMAP.md`.
 
 ## Documentos de referencia (léelos antes de tocar la zona correspondiente)
 
@@ -28,7 +28,15 @@ Si un cambio contradice uno de estos documentos, **actualiza el documento en el 
 
 - HiGHS se invoca con `model.solve(solver="highs")`: solph usa directamente la API appsi de Pyomo. **No** uses `"appsi_highs"`, porque pasa por `SolverFactory(solver_io=...)` y falla.
 - `model.solve()` devuelve un objeto `solph.Results`. Estado, objetivo y gap están en `results.solver["optimal" | "termination_condition" | "objective" | "gap"]`, y los flujos en `results["flow"]` (columnas `(nodo_origen, nodo_destino)`). `solph.processing.results` y `Model.results()` están obsoletos: no los uses.
-- Si el resultado no es óptimo, `solve()` lanza `RuntimeError` salvo que se pase `allow_nonoptimal=True`. `solve/` debe capturarlo y traducirlo a `InfeasibleModelError` o a un estado de ejecución.
+- Si el resultado no es óptimo, `solve()` lanza `RuntimeError` salvo que se pase `allow_nonoptimal=True`. `solve/` lo llama con `allow_nonoptimal=True` y traduce el estado a `SolveStatus`, o a `InfeasibleModelError`.
+- `solve/runner.py` lee los resultados directamente de las variables Pyomo de solph, no de `solph.Results`:
+  - `model.flow[i, o, t]`;
+  - `InvestmentFlowBlock.invest` es la capacidad **nueva**, mientras que `InvestNonConvexFlowBlock.invest` es la capacidad **total**;
+  - `storage_content[n, t]` se indexa en `TIMEPOINTS` (0..N), y el instante `t+1` es el final del paso `t`.
+- Los bloques de solph pueden existir **vacíos**, sin variables: usa `getattr(block, "status", None)`, nunca `block.status` directamente.
+- Opciones de HiGHS vía `cmdline_options`: `mip_rel_gap`, `time_limit`, `threads` y `log_file`. La salida de consola de HiGHS va al `logging` de Python.
+- `NonConvex` asume la unidad apagada antes de $t=0$ (`initial_status=0`): encenderla en $t=0$ cuenta un arranque.
+- `Investment(nonconvex=True)` no admite `existing`, y `InvestNonConvexFlowBlock` ignora `existing`. `validation` lo impide con un error explícito.
 
 ### Entorno Windows
 
@@ -104,7 +112,7 @@ docs/
 ## Tests
 
 - Cualquier cambio en `compiler/` o `solve/` necesita un test, y si añade física nueva, un **caso de referencia con solución analítica** en `tests/reference_cases/` (ver `docs/VALIDATION_PLAN.md`).
-- Tras cada resolución, en los tests de integración se ejecuta la comprobación de balance por bus y paso de tiempo (`results.checks.assert_energy_balance`).
+- Tras cada resolución, en los tests de integración se ejecutan todas las comprobaciones V-* (`results.assert_energy_balance`: balance, almacenamiento, ciclo, capacidad, objetivo recalculado y CO₂). En los casos de referencia lo hace `tests/reference_cases/helpers.solve`.
 - Los tests que dependen del solver se marcan con `@pytest.mark.solver`, y los que tardan más de 5 s con `@pytest.mark.slow`.
 - Los MILP de los tests se resuelven con `mip_gap=0` o con tolerancias explícitas.
 

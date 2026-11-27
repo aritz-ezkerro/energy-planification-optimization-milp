@@ -66,7 +66,9 @@ class Constraints(_Strict):
 
 
 class SlackConfig(_Strict):
-    enabled: bool = True
+    #: Slack from the first solve. Off by default: the penalty only dominates variable costs, so
+    #: with slack on the optimum may prefer slack over building capacity (ADR 0006).
+    enabled: bool = False
     penalty: CostPerEnergy = 1e5
     #: Re-solve with slack if the model without slack is infeasible (VALIDATION_PLAN §5).
     auto_retry: bool = True

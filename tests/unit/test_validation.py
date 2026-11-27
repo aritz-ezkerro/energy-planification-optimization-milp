@@ -201,7 +201,11 @@ def test_chp_contributes_to_both_buses(district_raw: dict[str, Any]) -> None:
 
 
 def test_slack_check_skipped_when_disabled(district_raw: dict[str, Any]) -> None:
-    district_raw["solver"]["slack"] = {"enabled": False, "penalty": "1 EUR/MWh"}
+    district_raw["solver"]["slack"] = {
+        "enabled": False,
+        "auto_retry": False,
+        "penalty": "1 EUR/MWh",
+    }
     assert run(district_raw).ok
 
 
@@ -210,3 +214,76 @@ def test_meta_unit_mismatch_detected(district_raw: dict[str, Any]) -> None:
     table.meta.columns["pv_cf"] = ColumnMeta(unit_internal="MW", unit_source="kW")
     report = run(district_raw, table)
     assert any("'pv_cf' is in 'MW', expected '-'" in e for e in report.errors)
+
+
+def test_existing_capacity_with_nonconvex_investment(district_raw: dict[str, Any]) -> None:
+    component(district_raw, "pv")["capacity"] = {
+        "existing": "0.2 MW",
+        "invest": True,
+        "max": "3 MW",
+        "min": "1 MW",
+    }
+    report = run(district_raw)
+    assert any("'capacity.existing' must be 0" in e and "non-convex" in e for e in report.errors)
+
+
+def test_existing_capacity_with_nonconvex_operation_and_investment(
+    district_raw: dict[str, Any],
+) -> None:
+    component(district_raw, "hp")["capacity"] = {
+        "existing": "1 MW",
+        "invest": True,
+        "max": "4 MW",
+    }
+    report = run(district_raw)
+    assert any("operation is non-convex" in e for e in report.errors)
+
+
+def test_existing_storage_with_nonconvex_investment(district_raw: dict[str, Any]) -> None:
+    component(district_raw, "battery")["capacity"] = {
+        "existing_energy": "1 MWh",
+        "invest": True,
+        "max_energy": "10 MWh",
+        "fixed_cost": "5000 EUR",
+    }
+    report = run(district_raw)
+    assert any("'existing_energy' must be 0" in e for e in report.errors)
+
+
+def test_explicit_zero_min_overrides_catalogue_min_size(district_raw: dict[str, Any]) -> None:
+    """capacity.min = 0 wins over the catalogue min_size (same rule as the compiler)."""
+    pv = component(district_raw, "pv")
+    pv["capacity"]["min"] = "0 MW"
+    pv["overrides"] = {"min_size": "1 MW", "fixed_cost": "0 EUR"}
+    assert run(district_raw).errors == []
+
+
+def test_catalogue_min_size_above_max(district_raw: dict[str, Any]) -> None:
+    pv = component(district_raw, "pv")
+    pv["capacity"] = {"invest": True, "max": "3 MW"}
+    pv["overrides"] = {"min_size": "5 MW"}
+    report = run(district_raw)
+    assert any("catalogue 'min_size' (5 MW) exceeds capacity.max" in e for e in report.errors)
+
+
+def test_slack_enabled_warns(district_raw: dict[str, Any]) -> None:
+    district_raw["solver"]["slack"]["enabled"] = True
+    report = run(district_raw)
+    assert report.errors == []
+    assert any("solver.slack.enabled is true" in w for w in report.warnings)
+
+
+def test_unbounded_export_is_an_error(district_raw: dict[str, Any]) -> None:
+    component(district_raw, "grid_import").pop("max_power")
+    export = component(district_raw, "grid_export")
+    export.pop("max_power")
+    export["price"] = "1000 EUR/MWh"
+    report = run(district_raw)
+    assert any("would be unbounded" in e for e in report.errors)
+
+
+def test_export_above_import_with_limit_is_a_warning(district_raw: dict[str, Any]) -> None:
+    component(district_raw, "grid_export")["price"] = "1000 EUR/MWh"
+    report = run(district_raw)
+    assert not any("unbounded" in e for e in report.errors)
+    assert any("import and export simultaneously" in w for w in report.warnings)

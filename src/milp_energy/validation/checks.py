@@ -97,6 +97,7 @@ def validate_scenario(
     _check_ids(scenario, report)
     _check_bus_references(scenario, report)
     technologies = _check_technologies(scenario, catalog, report)
+    _check_solver_limitations(scenario, technologies, report)
     _check_bus_connectivity(scenario, report)
     _check_series(scenario, timeseries, report)
     if report.errors:
@@ -197,6 +198,55 @@ def _check_technologies(
         except ScenarioValidationError as exc:
             report.errors.extend(exc.problems)
     return resolved
+
+
+def _check_solver_limitations(
+    scenario: Scenario, technologies: dict[str, Technology], report: ValidationReport
+) -> None:
+    """oemof.solph 0.6 cannot combine existing capacity with some non-convex options."""
+    for c in scenario.components:
+        tech = technologies.get(c.id)
+        if tech is None:
+            continue
+        cap = getattr(c, "capacity", None)
+        if isinstance(c, Storage):
+            # Same expressions as compiler/build.py::_storage (C-INV-NC).
+            fixed = c.capacity.fixed_cost
+            if fixed is None:
+                fixed = tech.fixed_cost or 0.0
+            nonconvex_inv = c.capacity.invest and ((c.capacity.min_energy or 0.0) > 0 or fixed > 0)
+            if nonconvex_inv and c.capacity.existing_energy > 0:
+                report.errors.append(
+                    f"component '{c.id}': 'existing_energy' must be 0 when the investment is "
+                    "non-convex ('min_energy' or 'fixed_cost'); model existing and new storage as "
+                    "two components"
+                )
+            continue
+        if cap is None or not cap.invest:
+            continue
+        # Same expressions as compiler/build.py::_investment (C-INV-NC).
+        fixed = cap.fixed_cost if cap.fixed_cost is not None else (tech.fixed_cost or 0.0)
+        minimum = cap.min if cap.min is not None else (tech.min_size or 0.0)
+        nonconvex_inv = minimum > 0 or fixed > 0
+        if cap.max is not None and minimum > cap.max:
+            source = "capacity.min" if cap.min is not None else "catalogue 'min_size'"
+            report.errors.append(
+                f"component '{c.id}': {source} ({minimum:g} MW) exceeds capacity.max "
+                f"({cap.max:g} MW), so it could never be built"
+            )
+        operation = getattr(c, "operation", None)
+        nonconvex_op = bool(operation is not None and operation.nonconvex)
+        if cap.existing > 0 and (nonconvex_inv or nonconvex_op):
+            reason = (
+                "the investment is non-convex ('min', 'fixed_cost' or catalogue "
+                "'fixed_cost'/'min_size')"
+                if nonconvex_inv
+                else "the operation is non-convex (on/off) and capacity is invested"
+            )
+            report.errors.append(
+                f"component '{c.id}': 'capacity.existing' must be 0 when {reason}; model the "
+                "existing unit as a separate component"
+            )
 
 
 # --- time series and ranges ----------------------------------------------------------------
@@ -348,8 +398,15 @@ def _check_slack_penalty(
     report: ValidationReport,
 ) -> None:
     slack = scenario.solver.slack
-    if not slack.enabled:
+    if not (slack.enabled or slack.auto_retry):
         return
+    if slack.enabled:
+        report.warnings.append(
+            "solver.slack.enabled is true: the penalty only dominates variable costs, not "
+            "investment, fixed or start-up costs, so the optimum may use slack instead of "
+            "building capacity; use it for diagnosis only and rely on auto_retry otherwise "
+            "(ADR 0006)"
+        )
     co2 = scenario.economics.co2_price
     largest = 0.0
     for c in scenario.components:
@@ -371,19 +428,34 @@ def _check_slack_penalty(
 def _check_export_vs_import_price(
     scenario: Scenario, table: TimeSeriesTable | None, report: ValidationReport
 ) -> None:
+    """Export paid above the effective import cost (price + CO2 price * ef) is arbitrage.
+
+    With max_power on either side it is only a warning (simultaneous import/export); with both
+    unbounded the model is unbounded, which is an error.
+    """
     imports = [c for c in scenario.components if isinstance(c, GridImport)]
     exports = [c for c in scenario.components if isinstance(c, GridExport)]
+    co2 = scenario.economics.co2_price
     for exp in exports:
         for imp in imports:
             if imp.bus != exp.bus:
                 continue
             exp_p = _array(exp.price, table)
-            imp_p = _array(imp.price, table)
-            n = max(len(exp_p), len(imp_p))
-            diff = np.broadcast_to(exp_p, n) - np.broadcast_to(imp_p, n)
+            imp_cost = _array(imp.price, table) + co2 * _array(imp.emission_factor, table)
+            n = max(len(exp_p), len(imp_cost))
+            diff = np.broadcast_to(exp_p, n) - np.broadcast_to(imp_cost, n)
             hours = int((diff > 0).sum())
-            if hours:
+            if not hours:
+                continue
+            if imp.max_power is None and exp.max_power is None:
+                report.errors.append(
+                    f"'{exp.id}' pays more than '{imp.id}' costs (price + CO2) in {hours} time "
+                    "steps and neither has max_power: the model would be unbounded; set "
+                    "max_power on one of them or fix the prices"
+                )
+            else:
                 report.warnings.append(
-                    f"'{exp.id}' pays more than '{imp.id}' costs in {hours} time steps; the model "
-                    "could import and export simultaneously (see MATH_FORMULATION C-GRID)"
+                    f"'{exp.id}' pays more than '{imp.id}' costs (price + CO2) in {hours} time "
+                    "steps; the model could import and export simultaneously (see "
+                    "MATH_FORMULATION C-GRID)"
                 )

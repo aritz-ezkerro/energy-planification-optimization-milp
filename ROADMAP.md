@@ -26,19 +26,20 @@ Resultado: 151 tests, cobertura del 98 % en `src/`. `milp-energy validate` e `im
 
 **DoD:** tests unitarios con cobertura ≥ 85 % en estos módulos; `milp-energy validate` funciona sobre un YAML de ejemplo.
 
-## Fase 2 — Compilador y resolución  ← **actual**
+## Fase 2 — Compilador y resolución  ✅
 
-- `compiler/builders/` para cada tipo de componente; `compiler/constraints/co2_cap.py`; holguras.
+- `compiler/build.py`: un *builder* por tipo de componente, tope de CO₂ (`_add_co2_cap`) y holguras.
 - `solve/`: HiGHS y Gurobi, opciones, `.lp`, log, estados de terminación, reintento con holgura.
 - `RawResults` independiente de solph.
 - `results/checks.py`: V-BAL, V-STO, V-CYC, V-CAP, V-OBJ y V-CO2.
-- Casos de referencia RC-1 a RC-7.
+- Casos de referencia RC-1 a RC-12.
 
 **DoD:** todos los RC pasan; revisión del agente `milp-formulation-reviewer` sin hallazgos bloqueantes.
 
-## Fase 3 — Resultados, KPIs, CLI y registro de ejecuciones
+## Fase 3 — Resultados, KPIs, CLI y registro de ejecuciones  ← **actual**
 
 - `results/kpis.py` (K-*), persistencia completa de `results/<run_id>/` y `results.xlsx`.
+- Pendiente de la revisión de la Fase 2: V-SLACK y estado `succeeded_with_slack`; guardar el `fom` de la capacidad existente en `specs` para O-FOM-EX (prorrateado con $w$); V-CONV (comprobación de C-CONV/C-FIX); recoger en `raw.messages` los avisos de Pyomo emitidos por `logging`.
 - `jobs/`: proceso hijo, `runs.sqlite`, cancelación y timeout.
 - `cli.py`: `init`, `import-ts`, `validate`, `run`, `list-runs` y `export`.
 - Proyectos demo `projects/demo_building` y `projects/demo_district` con datos sintéticos.

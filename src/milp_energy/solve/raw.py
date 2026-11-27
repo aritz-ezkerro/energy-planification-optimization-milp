@@ -1,0 +1,75 @@
+"""Solver-independent raw results (no oemof objects). Consumed by milp_energy.results."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+import pandas as pd
+
+
+class SolveStatus(StrEnum):
+    OPTIMAL = "optimal"
+    #: Stopped (time limit, interrupt) with a feasible incumbent; ``gap`` tells how good it is.
+    FEASIBLE = "feasible"
+    INFEASIBLE = "infeasible"
+    UNBOUNDED = "unbounded"
+    #: Stopped without any feasible solution, or solver error.
+    NO_SOLUTION = "no_solution"
+
+
+@dataclass
+class RawResults:
+    status: SolveStatus
+    termination_condition: str
+    solver: str
+    objective: float | None
+    best_bound: float | None
+    gap: float | None
+    solve_seconds: float | None
+    periods: int
+    dt_h: float
+    annual_weight: float
+    slack_enabled: bool
+    #: True if the model was re-solved with slack after being infeasible (ADR 0006).
+    retried_with_slack: bool = False
+    co2_cap: float | None = None
+
+    #: index flow_id; columns component_id, bus_id, sign (+1 into bus), kind, nominal_capacity,
+    #: investment_id, nonconvex, startup_cost.
+    flow_table: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: index t (0..periods-1), columns flow_id, values MW.
+    flows: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: index t, columns flow_id, EUR/MWh (incl. CO2 price). Only flows with non-zero cost.
+    variable_costs: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: index t, columns flow_id, tCO2eq/MWh. Only emitting flows.
+    emission_factors: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: index investment_id; columns component_id, target, existing, new, total, maximum,
+    #: minimum, ep_costs, offset, nonconvex, installed.
+    investments: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: index storage_id; columns bus_id, charge_flow, discharge_flow, efficiency_charge,
+    #: efficiency_discharge, loss_rate, min_soc, capacity (MWh, existing + new).
+    storages: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: index t' (0..periods): energy content at time points, columns storage_id, MWh.
+    storage_content: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: index t, columns flow_id of non-convex flows: on/off status (0/1).
+    status_on: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: index t, columns flow_id with start-up costs: start-up indicator (0/1).
+    startups: pd.DataFrame = field(default_factory=pd.DataFrame)
+    messages: list[str] = field(default_factory=list)
+
+    @property
+    def has_solution(self) -> bool:
+        return self.status in (SolveStatus.OPTIMAL, SolveStatus.FEASIBLE)
+
+    def slack_energy(self) -> pd.Series:
+        """MWh of slack per slack flow (empty if slack is disabled)."""
+        if self.flow_table.empty:
+            return pd.Series(dtype=float)
+        kinds = self.flow_table["kind"]
+        ids = kinds[kinds.isin(["slack_shortage", "slack_excess"])].index
+        return self.flows[list(ids)].sum() * self.dt_h
+
+    @property
+    def slack_used(self) -> bool:
+        return bool((self.slack_energy() > 1e-6).any())

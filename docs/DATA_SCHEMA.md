@@ -45,7 +45,8 @@ solver:
   time_limit: "600 s"
   threads: 0                    # 0 = automático
   slack:
-    enabled: true
+    enabled: false              # true solo para diagnosticar (ADR 0006)
+    auto_retry: true              # si es infactible, se resuelve de nuevo con holgura
     penalty: "1e5 EUR/MWh"
   write_lp: true
 
@@ -156,7 +157,7 @@ components:
 
 **`capacity`:** `existing` (por defecto 0), `invest` (bool), `min` (tamaño mínimo si se instala, que activa la inversión no convexa), `max` (**obligatorio** si `invest: true`) y `fixed_cost` (coste fijo de instalación, que también activa la no convexidad).
 
-**`operation`:** `nonconvex` (bool), `min_load` (fracción), `startup_cost` (EUR/arranque), `max_startups` (por año).
+**`operation`:** `nonconvex` (bool), `min_load` (fracción), `startup_cost` (EUR/arranque), `max_startups` (por año; en horizontes más cortos se prorratea como ⌈w·N⌉, MATH_FORMULATION W-PRORATE).
 
 ## 3. Variantes y barridos
 
