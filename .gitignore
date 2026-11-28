@@ -31,3 +31,4 @@ Thumbs.db
 
 # Registro local de benchmarks
 tests/benchmarks/benchmarks.csv
+projects/*/.steps.json

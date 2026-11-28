@@ -17,6 +17,12 @@ from milp_energy import api
 PROJECTS_DIR = Path(__file__).resolve().parents[1] / "projects"
 PROJECT_KEY = "project"
 RUN_KEY = "run_id"
+SCENARIO_KEY = "scenario"
+STATUS_ICONS = {
+    api.COMPLETE: ":material/check_circle:",
+    api.INCOMPLETE: ":material/error:",
+    api.PENDING: ":material/radio_button_unchecked:",
+}
 
 STATUS_LABELS = {
     "queued": "En cola",
@@ -49,6 +55,7 @@ def project_selector() -> None:
     if choice != current:
         st.session_state[PROJECT_KEY] = choice
         st.session_state.pop(RUN_KEY, None)
+        st.session_state.pop(SCENARIO_KEY, None)
     st.sidebar.caption(choice)
 
 
@@ -64,6 +71,89 @@ def require_project() -> Path:
         st.stop()
     assert project is not None
     return project
+
+
+def current_scenario(project: Path) -> Path | None:
+    """Scenario chosen in the Escenario page (session keeps its path); else the first one."""
+    scenarios = api.list_scenarios(project)
+    value = st.session_state.get(SCENARIO_KEY)
+    if value and Path(value) in scenarios:
+        return Path(value)
+    return scenarios[0] if scenarios else None
+
+
+def _mtime(path: Path) -> float:
+    return path.stat().st_mtime if path.exists() else 0.0
+
+
+@st.cache_data(show_spinner=False, max_entries=32)
+def _cached_steps(
+    project: str | None, scenario: str | None, stamp: tuple[float, ...]
+) -> dict[str, api.StepState]:
+    return api.step_states(Path(project) if project else None, Path(scenario) if scenario else None)
+
+
+def steps() -> dict[str, api.StepState]:
+    """Status of every step for the current project and scenario (cached on file times)."""
+    project = current_project()
+    scenario = current_scenario(project) if project is not None else None
+    stamp: tuple[float, ...] = ()
+    if project is not None:
+        files = [project / "project.yaml", project / "runs.sqlite", project / "catalog.yaml"]
+        files += api.list_timeseries(project)
+        if scenario is not None:
+            files += [scenario, api.diagram_layout_path(scenario)]
+        stamp = (*(_mtime(p) for p in files), len(files))
+    return _cached_steps(
+        str(project) if project else None, str(scenario) if scenario else None, stamp
+    )
+
+
+def require_step(key: str) -> api.StepState:
+    """Stop the page when the step is locked, saying which step to complete first."""
+    state = steps()[key]
+    if not state.unlocked:
+        blocker = next(s for s in steps().values() if s.label == state.blocked_by)
+        st.warning(f"Completa «{state.blocked_by}» para continuar.", icon=":material/lock:")
+        for item in blocker.missing:
+            st.markdown(f"- {item}")
+        st.stop()
+    return state
+
+
+def step_banner(state: api.StepState) -> None:
+    """Status of a step at the top of its page: what is missing and what changed."""
+    if state.status == api.COMPLETE:
+        st.success("Paso completo.", icon=":material/check_circle:")
+        return
+    if state.changed:
+        st.warning(
+            "Este paso ha dejado de estar completo porque ha cambiado: "
+            + ", ".join(f"`{c}`" for c in state.changed),
+            icon=":material/history:",
+        )
+    label = "pendiente" if state.status == api.PENDING else "incompleto"
+    with st.expander(f"Paso {label}: falta {len(state.missing)} cosa(s)", expanded=True):
+        for item in state.missing:
+            st.markdown(f"- {item}")
+
+
+def step_navigation(pages: dict[str, Any]) -> None:
+    """Sidebar links of the steps: locked steps are disabled with a tooltip."""
+    st.sidebar.header("Pasos")
+    for key, state in steps().items():
+        page = pages[key]
+        if state.unlocked:
+            icon = STATUS_ICONS[state.status]
+            help_text = "; ".join(state.missing[:3]) or None
+        else:
+            icon = ":material/lock:"
+            help_text = f"Completa {state.blocked_by} para continuar"
+        st.sidebar.page_link(
+            page, label=state.label, icon=icon, disabled=not state.unlocked, help=help_text
+        )
+        if state.unlocked and state.changed and state.status != api.COMPLETE:
+            st.sidebar.caption(f":orange[{state.label}: ha cambiado {', '.join(state.changed)}]")
 
 
 @st.cache_resource

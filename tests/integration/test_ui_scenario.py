@@ -104,7 +104,7 @@ def _button(at: AppTest, label: str, nth: int = 0) -> Any:
 def test_page_renders_and_saves_general_data(scenario_path: Path) -> None:
     at = _page(scenario_path)
     assert not at.exception, at.exception
-    assert any("Escenario válido" in s.value for s in at.success)
+    assert any("Paso completo" in s.value for s in at.success)
     next(t for t in at.text_input if t.label.startswith("Tope anual de CO₂")).set_value("50 t")
     _button(at, "Guardar datos generales").click().run()
     assert not at.exception, at.exception
@@ -121,41 +121,42 @@ def test_page_reports_schema_errors_without_saving(scenario_path: Path) -> None:
     assert scenario_path.read_text(encoding="utf-8") == before
 
 
-def test_page_adds_edits_and_deletes_components(scenario_path: Path) -> None:
+def test_diagram_adds_connects_edits_and_deletes_blocks(scenario_path: Path) -> None:
+    """Buses, components and topology are edited in the Diagrama tab (manual controls)."""
     at = _page(scenario_path)
-    next(s for s in at.selectbox if s.label == "Tipo").set_value("electric_heater")
-    next(t for t in at.text_input if t.placeholder == "p. ej. pv_cubierta").set_value("eh")
+    next(s for s in at.selectbox if s.label == "Añadir bloque").set_value("electric_heater")
     _button(at, "Añadir").click().run()
     assert not at.exception, at.exception
-    ids = [c["id"] for c in _yaml(scenario_path)["components"]]
-    assert ids[-1] == "eh"
+    for source, target in [("el", "resistencia"), ("resistencia", "heat")]:
+        next(s for s in at.selectbox if s.label == "Conectar desde").set_value(source)
+        next(s for s in at.selectbox if s.label == "hasta").set_value(target)
+        _button(at, "Conectar").click().run()
+        assert not at.exception, at.exception
+    heater = next(c for c in _yaml(scenario_path)["components"] if c["id"] == "resistencia")
+    assert (heater["input"], heater["output"]) == ("el", "heat")
 
-    # edit: maximum new capacity of the heat pump (index 4 in the building template)
-    hp_index = ids.index("hp")
-    at = _page(scenario_path)
-    _by_key(at.text_input, f":{hp_index}:" + _yaml_digest(at, hp_index) + ":cap.max").set_value(
-        "80 kW"
-    )
-    _button(at, "Guardar componente", hp_index).click().run()
+    # edit: maximum new capacity of the heat pump, selected in the diagram
+    at.session_state["diagram_selected"] = "hp"
+    at.run()
+    _by_key(at.text_input, "cap.max").set_value("80 kW")
+    _button(at, "Guardar bloque").click().run()
     assert not at.exception, at.exception
     hp = next(c for c in _yaml(scenario_path)["components"] if c["id"] == "hp")
     assert hp["capacity"]["max"] == "80 kW"
+    assert (hp["input"], hp["output"]) == ("el", "heat")
 
-    # delete the new heater (last component) after confirming
-    at = _page(scenario_path)
-    last = len(ids) - 1
-    next(
-        c for c in at.checkbox if c.key and f":{last}:" in c.key and c.key.endswith(":confirm")
-    ).check()
-    _button(at, "Eliminar", last).click().run()
+    # a wrong connection is refused with the reason
+    next(s for s in at.selectbox if s.label == "Conectar desde").set_value("gas")
+    next(s for s in at.selectbox if s.label == "hasta").set_value("hp")
+    _button(at, "Conectar").click().run()
+    assert any("No se puede conectar" in e.value for e in at.error)
+
+    # delete the heater
+    at.session_state["diagram_selected"] = "resistencia"
+    at.run()
+    _button(at, "Eliminar bloque").click().run()
     assert not at.exception, at.exception
-    assert "eh" not in [c["id"] for c in _yaml(scenario_path)["components"]]
-
-
-def _yaml_digest(at: AppTest, index: int) -> str:
-    """The content digest embedded in a component's widget keys."""
-    key = next(w.key for w in at.text_input if w.key and f":{index}:" in w.key)
-    return key.split(":")[3]
+    assert "resistencia" not in [c["id"] for c in _yaml(scenario_path)["components"]]
 
 
 def test_page_saves_yaml(scenario_path: Path) -> None:

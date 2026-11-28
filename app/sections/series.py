@@ -1,4 +1,5 @@
-"""Series (UC-2): importar CSV/Excel con unidades, validar, guardar, asignar y visualizar."""
+"""Entradas > Series temporales (UC-2): importar CSV/Excel con unidades, validar, guardar,
+asignar y visualizar."""
 
 from __future__ import annotations
 
@@ -7,15 +8,13 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
-from ui_state import fmt, is_dark, require_project
+from ui_state import fmt, is_dark
 
 from milp_energy import api, viz
 
-VALID_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+defaults = api.defaults
 
-project = require_project()
-dark = is_dark()
-st.title("Series temporales")
+VALID_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 
 
 @st.cache_data(show_spinner="Leyendo series…")
@@ -23,9 +22,8 @@ def load_table(path: str, modified: float) -> api.TimeSeriesTable:  # modified: 
     return api.load_timeseries_file(Path(path))
 
 
-tab_view, tab_import = st.tabs(["Ver series", "Importar CSV/Excel"])
-
-with tab_view:
+def view_tab(project: Path, dark: bool) -> None:
+    """Browse a series table: stats, week plot and heatmap."""
     files = api.list_timeseries(project)
     if not files:
         st.info("El proyecto no tiene series. Impórtalas en la pestaña «Importar CSV/Excel».")
@@ -81,7 +79,9 @@ with tab_view:
             summary = f"Media: {fmt(values.mean(), unit, digits=3)}"
         st.caption(f"{summary} · pico: {fmt(values.max(), unit, digits=3)}")
 
-with tab_import:
+
+def import_tab(project: Path) -> None:
+    """Import a CSV/Excel file (check, then save as Parquet)."""
     st.markdown(
         "Primera columna `timestamp` (ISO 8601) u `hour` (0..n-1); el resto con la unidad en la "
         "cabecera, p. ej. `demand_el [kW]`, `price_import [EUR/MWh]`, `ef_grid [kg/kWh]`, "
@@ -90,18 +90,32 @@ with tab_import:
     upload = st.file_uploader("Fichero CSV o Excel", type=["csv", "txt", "xlsx", "xls"])
     with st.expander("Opciones de lectura"):
         c1, c2, c3 = st.columns(3)
-        sep = c1.text_input("Separador (CSV)", value=",")
-        decimal = c2.text_input("Separador decimal (CSV)", value=".")
-        sheet = c3.text_input("Hoja (Excel)", value="", placeholder="primera")
+        sep = c1.text_input("Separador (CSV)", value=defaults.IMPORT_OPTIONS["sep"])
+        decimal = c2.text_input("Separador decimal (CSV)", value=defaults.IMPORT_OPTIONS["decimal"])
+        sheet = c3.text_input(
+            "Hoja (Excel)", value=defaults.IMPORT_OPTIONS["sheet"], placeholder="primera"
+        )
         c4, c5, c6 = st.columns(3)
-        timezone = c4.text_input("Zona horaria de marcas sin desfase", value="Europe/Madrid")
+        timezone = c4.text_input(
+            "Zona horaria de marcas sin desfase", value=defaults.IMPORT_OPTIONS["timezone"]
+        )
         fill = c5.selectbox(
             "Huecos",
             ["none", "linear"],
+            index=["none", "linear"].index(defaults.IMPORT_OPTIONS["fill"]),
             format_func={"none": "Error si faltan datos", "linear": "Interpolar"}.__getitem__,
         )
-        periods = int(c6.number_input("Pasos esperados", value=8760, min_value=24, step=24))
-    target = st.text_input("Guardar como (timeseries/<nombre>.parquet)", value="base")
+        periods = int(
+            c6.number_input(
+                "Pasos esperados",
+                value=defaults.IMPORT_OPTIONS["periods"],
+                min_value=24,
+                step=24,
+            )
+        )
+    target = st.text_input(
+        "Guardar como (timeseries/<nombre>.parquet)", value=defaults.IMPORT_OPTIONS["target"]
+    )
     options = {
         "timezone": timezone or None,
         "sep": sep or ",",
@@ -120,7 +134,7 @@ with tab_import:
         if save:
             if not VALID_NAME.match(target):
                 st.error("Nombre no válido: usa letras, números, '_' o '-'.")
-                st.stop()
+                return
             destination = project / "timeseries" / f"{target}.parquet"
         try:
             imported, saved = api.import_timeseries_upload(
@@ -152,7 +166,9 @@ with tab_import:
                 width="stretch",
             )
 
-    st.divider()
+
+def assign_section(project: Path) -> None:
+    """Point a scenario to a series table of the project."""
     st.markdown("**Asignar series a un escenario**")
     scenarios = api.list_scenarios(project)
     files = api.list_timeseries(project)
@@ -177,3 +193,14 @@ with tab_import:
                         st.markdown(f"- {error}")
     else:
         st.caption("Hace falta al menos un escenario y un fichero de series.")
+
+
+def render(project: Path) -> None:
+    """Series tab of Entradas."""
+    tab_view, tab_import = st.tabs(["Ver series", "Importar CSV/Excel"])
+    with tab_view:
+        view_tab(project, is_dark())
+    with tab_import:
+        import_tab(project)
+        st.divider()
+        assign_section(project)

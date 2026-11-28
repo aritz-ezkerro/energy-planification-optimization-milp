@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import tempfile
 import time
@@ -17,7 +18,7 @@ import pandas as pd
 import yaml
 from pydantic import ValidationError as PydanticValidationError
 
-from milp_energy import __version__
+from milp_energy import __version__, defaults
 from milp_energy.catalog import annualised_cost, default_catalog_path, load_catalog
 from milp_energy.compiler import SLACK_EXCESS_PREFIX, SLACK_SHORTAGE_PREFIX
 from milp_energy.domain import (
@@ -60,6 +61,7 @@ from milp_energy.results.export import (
     write_json,
     write_results,
 )
+from milp_energy.scenarios import diagram as dg
 from milp_energy.scenarios.overrides import (
     SWEEPS_DIR,
     VARIANTS_DIR,
@@ -159,7 +161,7 @@ def create_project(root: Path, *, template: Template | None = None, name: str = 
     project = {
         "name": name or root.name,
         "description": f"Proyecto creado con la plantilla '{template}'" if template else "",
-        "scale": template or "district",
+        "scale": "building" if template == "building" else defaults.PROJECT_SCALE,
         "catalog": "default",
     }
     created = [root / PROJECT_FILE]
@@ -727,11 +729,7 @@ def catalog_for_scenario(scenario_path: Path) -> dict[str, dict[str, str]]:
 
 
 #: Initial values (unit strings, as a user would write them) for new components.
-_NEW_VALUES: dict[str, Any] = {
-    "price": "0 EUR/MWh",
-    "emission_factor": "0 t/MWh",
-    "profile": 0.0,
-}
+_NEW_VALUES: dict[str, Any] = dict(defaults.NEW_COMPONENT_VALUES)
 
 
 def default_component(
@@ -1197,3 +1195,321 @@ def sweep_run_labels(path: Path) -> list[str]:
     """The ``variant`` label each point's runs get (``<sweep name>: <parameter>=<value>``)."""
     spec = sweep_spec(path)
     return [f"{spec.name}: {point_label(spec, i)}" for i in range(len(spec.values))]
+
+
+# --- UI support: energy-flow diagram (Escenario > Diagrama) ----------------------------------
+
+Diagram = dg.Diagram
+DiagramReport = dg.DiagramReport
+DiagramError = dg.DiagramError
+DIAGRAMS_DIR = "diagrams"
+
+
+def diagram_layout_path(scenario_path: Path) -> Path:
+    """Layout of a scenario's diagram: ``scenarios/diagrams/<name>.yaml`` (DATA_SCHEMA §2.1)."""
+    return scenario_path.parent / DIAGRAMS_DIR / f"{scenario_path.stem}.yaml"
+
+
+def load_diagram(scenario_path: Path) -> dg.Diagram:
+    """Diagram of a scenario file plus its layout (missing or broken layout = default order)."""
+    raw = load_scenario_raw(scenario_path)
+    layout_path = diagram_layout_path(scenario_path)
+    layout: dict[str, Any] = {}
+    if layout_path.is_file():
+        try:
+            data = yaml.safe_load(layout_path.read_text(encoding="utf-8"))
+        except yaml.YAMLError:
+            log.warning("ignoring unreadable diagram layout %s", layout_path)
+        else:
+            layout = data if isinstance(data, dict) else {}
+    return dg.from_scenario(raw, layout)
+
+
+def save_diagram(scenario_path: Path, diagram: dg.Diagram) -> tuple[bool, ValidationReport]:
+    """Write the scenario derived from ``diagram`` and its layout (``save_scenario_raw`` rules)."""
+    raw, layout = dg.to_scenario(load_scenario_raw(scenario_path), diagram)
+    saved, report = save_scenario_raw(scenario_path, raw)
+    if saved:
+        layout_path = diagram_layout_path(scenario_path)
+        layout_path.parent.mkdir(parents=True, exist_ok=True)
+        layout_path.write_text(
+            yaml.safe_dump(layout, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+            newline="\n",
+        )
+    return saved, report
+
+
+def scenario_series_columns(scenario_path: Path) -> set[str] | None:
+    """Columns of the series table a scenario uses; None if it has none or it can't be read."""
+    try:
+        raw = load_scenario_raw(scenario_path)
+        value = raw.get("timeseries")
+        if not value:
+            return None
+        table = load_timeseries(find_project_root(scenario_path) / str(value))
+    except (MilpEnergyError, OSError, ValueError, yaml.YAMLError):
+        return None
+    return {str(c) for c in table.data.columns}
+
+
+def diagram_report(scenario_path: Path, diagram: dg.Diagram) -> dg.DiagramReport:
+    """Live checks of the diagram, including catalogue and series references."""
+    techs: dict[str, str] | None
+    try:
+        techs = {t: info["category"] for t, info in catalog_for_scenario(scenario_path).items()}
+    except (MilpEnergyError, OSError, ValueError, yaml.YAMLError, PydanticValidationError):
+        techs = None
+    return dg.validate(
+        diagram, technologies=techs, series_columns=scenario_series_columns(scenario_path)
+    )
+
+
+# --- UI support: default values ("Restaurar valores por defecto") ----------------------------
+
+_DEFAULT_TEMPLATE: Template = "community"
+
+
+def _write_yaml(path: Path, data: dict[str, Any]) -> None:
+    path.write_text(
+        yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8", newline="\n"
+    )
+
+
+def restore_default_project(root: Path) -> None:
+    """Reset ``project.yaml`` to the defaults (keeps the project name)."""
+    data = yaml.safe_load((root / PROJECT_FILE).read_text(encoding="utf-8")) or {}
+    name = str(data.get("name") or root.name) if isinstance(data, dict) else root.name
+    _write_yaml(
+        root / PROJECT_FILE,
+        {
+            "name": name,
+            "description": "",
+            "scale": defaults.PROJECT_SCALE,
+            "catalog": defaults.PROJECT_CATALOG,
+        },
+    )
+
+
+def restore_default_series(root: Path) -> Path:
+    """Overwrite ``timeseries/base.parquet`` with the default synthetic series."""
+    return save_timeseries(synthetic_timeseries(_DEFAULT_TEMPLATE), root / TIMESERIES_FILE)
+
+
+def restore_default_catalog(root: Path) -> Path | None:
+    """Overwrite the project's ``catalog.yaml`` (if any) with the packaged catalogue."""
+    target = root / PROJECT_CATALOG
+    if not target.is_file():
+        return None
+    target.write_text(
+        default_catalog_path().read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+    )
+    return target
+
+
+def restore_default_scenario(scenario_path: Path) -> None:
+    """Overwrite a scenario with the default one (same name) and drop its diagram layout."""
+    root = find_project_root(scenario_path)
+    _write_yaml(scenario_path, _template_scenario(_DEFAULT_TEMPLATE, name=scenario_path.stem))
+    diagram_layout_path(scenario_path).unlink(missing_ok=True)
+    if not (root / TIMESERIES_FILE).is_file():
+        restore_default_series(root)
+
+
+# --- UI support: step gating ------------------------------------------------------------------
+
+PENDING, INCOMPLETE, COMPLETE = "pendiente", "incompleto", "completo"
+#: (key, label) of the UI steps, in order.
+STEPS: list[tuple[str, str]] = [
+    ("proyecto", "Proyecto"),
+    ("entradas", "Entradas"),
+    ("escenario", "Escenario"),
+    ("ejecutar", "Ejecutar"),
+    ("resultados", "Resultados"),
+    ("comparar", "Comparar"),
+]
+#: Step that must be complete to unlock each step.
+STEP_REQUIRES: dict[str, str | None] = {
+    "proyecto": None,
+    "entradas": "proyecto",
+    "escenario": "entradas",
+    "ejecutar": "escenario",
+    "resultados": "ejecutar",
+    "comparar": "ejecutar",
+}
+STEPS_FILE = ".steps.json"
+_FINISHED = {
+    RunStatus.SUCCEEDED,
+    RunStatus.SUCCEEDED_WITH_SLACK,
+    RunStatus.SUCCEEDED_SUBOPTIMAL,
+    RunStatus.INFEASIBLE,
+}
+_StepResult = tuple[str, list[str], list[Path]]
+
+
+@dataclass
+class StepState:
+    key: str
+    label: str
+    #: ``pendiente`` (nothing done), ``incompleto`` (started, something missing) or ``completo``.
+    status: str
+    #: What is missing for the step to be complete (shown in the UI).
+    missing: list[str] = field(default_factory=list)
+    #: Input files changed since the step was last complete (when it is no longer complete).
+    changed: list[str] = field(default_factory=list)
+    unlocked: bool = False
+    #: Label of the step to complete first, when locked.
+    blocked_by: str | None = None
+
+
+def _series_roles(columns: set[str]) -> list[str]:
+    """Labels of the required series roles not covered by ``columns``."""
+    return [
+        label
+        for label, prefix, suffix in defaults.REQUIRED_SERIES.values()
+        if not any(c.startswith(prefix) and c.endswith(suffix) for c in columns)
+    ]
+
+
+def _project_step(root: Path | None) -> _StepResult:
+    if root is None or not (root / PROJECT_FILE).is_file():
+        return PENDING, ["crea o elige un proyecto"], []
+    try:
+        data = yaml.safe_load((root / PROJECT_FILE).read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError:
+        data = {}
+    missing = []
+    if not isinstance(data, dict) or not str(data.get("name") or "").strip():
+        missing.append("el proyecto no tiene nombre (project.yaml)")
+    elif data.get("scale", "district") not in ("building", "district"):
+        missing.append("la escala del proyecto debe ser «building» o «district»")
+    return (INCOMPLETE if missing else COMPLETE), missing, [root / PROJECT_FILE]
+
+
+def _series_missing(files: list[Path]) -> tuple[list[str], list[Path]]:
+    """Missing series roles of the best table in ``files``, and that table."""
+    if not files:
+        return ["importa una tabla de series temporales"], []
+    best: tuple[list[str], list[Path]] | None = None
+    for path in files:
+        try:
+            columns = {str(c) for c in load_timeseries(path).data.columns}
+        except (MilpEnergyError, OSError, ValueError):
+            continue
+        lacking = [f"falta una serie con {label}" for label in _series_roles(columns)]
+        if best is None or len(lacking) < len(best[0]):
+            best = (lacking, [path])
+    return best if best is not None else (["no se puede leer ninguna tabla de series"], [])
+
+
+def _catalog_missing(root: Path, name: str) -> list[str]:
+    try:
+        raw = load_catalog_raw(root, name)
+        errors = validate_catalog_raw(raw)
+    except (MilpEnergyError, yaml.YAMLError):
+        return [f"no se puede leer el catálogo «{name}»"]
+    if errors:
+        return [f"el catálogo «{name}» no es válido"]
+    if not raw.get("technologies"):
+        return ["el catálogo no tiene ninguna tecnología"]
+    return []
+
+
+def _inputs_step(root: Path, scenario: Path | None) -> _StepResult:
+    """Series with the required roles (those of ``scenario`` if it has one) and a catalogue."""
+    files = list_timeseries(root)
+    catalog_name = DEFAULT_CATALOG
+    if scenario is not None and scenario.is_file():
+        try:
+            raw = load_scenario_raw(scenario)
+        except (MilpEnergyError, yaml.YAMLError):
+            raw = {}
+        if raw.get("timeseries") and (root / str(raw["timeseries"])).is_file():
+            files = [root / str(raw["timeseries"])]
+        catalog_name = str(raw.get("catalog", DEFAULT_CATALOG))
+    missing, inputs = _series_missing(files)
+    missing += _catalog_missing(root, catalog_name)
+    if catalog_name != DEFAULT_CATALOG:
+        inputs.append(catalog_file(root, catalog_name))
+    if not files:
+        return PENDING, missing, inputs
+    return (INCOMPLETE if missing else COMPLETE), missing, inputs
+
+
+def _scenario_step(scenario: Path | None) -> _StepResult:
+    if scenario is None or not scenario.is_file():
+        return PENDING, ["crea o elige un escenario"], []
+    inputs = [scenario, diagram_layout_path(scenario)]
+    try:
+        diagram = load_diagram(scenario)
+    except (MilpEnergyError, yaml.YAMLError) as exc:
+        return INCOMPLETE, [f"no se puede leer el escenario: {exc}"], inputs
+    missing = [f"diagrama: {m}" for m in diagram_report(scenario, diagram).messages()]
+    missing += validate_scenario_file(scenario).errors
+    return (INCOMPLETE if missing else COMPLETE), missing, inputs
+
+
+def _file_digest(path: Path) -> str:
+    return hashlib.sha1(path.read_bytes()).hexdigest()[:12] if path.is_file() else ""
+
+
+def step_states(
+    root: Path | None, scenario: Path | None = None, *, record: bool = True
+) -> dict[str, StepState]:
+    """Status of every UI step, computed from the project files (docs/ARCHITECTURE.md §5).
+
+    A step is unlocked when the step it requires (``STEP_REQUIRES``) is complete. With
+    ``record``, the input digests of complete steps are kept in ``<project>/.steps.json``, so a
+    step that stops being complete can say which input file changed.
+    """
+    computed: dict[str, _StepResult] = {"proyecto": _project_step(root)}
+    if root is not None and computed["proyecto"][0] == COMPLETE:
+        computed["entradas"] = _inputs_step(root, scenario)
+        computed["escenario"] = _scenario_step(scenario)
+        has_registry = (root / "runs.sqlite").is_file()
+        finished = has_registry and any(r.status in _FINISHED for r in list_runs(root))
+        run_missing = [] if finished else ["lanza una ejecución y espera a que termine"]
+        for key in ("ejecutar", "resultados", "comparar"):
+            computed[key] = (COMPLETE if finished else PENDING, list(run_missing), [])
+    else:
+        for key in ("entradas", "escenario", "ejecutar", "resultados", "comparar"):
+            computed[key] = (PENDING, [], [])
+
+    record_path = root / STEPS_FILE if root is not None else None
+    history: dict[str, dict[str, str]] = {}
+    if record_path is not None and record_path.is_file():
+        try:
+            history = json.loads(record_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            history = {}
+    labels = dict(STEPS)
+    states: dict[str, StepState] = {}
+    upstream: list[Path] = []
+    new_history = dict(history)
+    for key, label in STEPS:
+        status, missing, inputs = computed[key]
+        upstream = [*upstream, *inputs]
+        digests = {
+            (p.relative_to(root).as_posix() if root is not None else p.name): _file_digest(p)
+            for p in upstream
+        }
+        changed: list[str] = []
+        if status == COMPLETE:
+            new_history[key] = digests
+        elif key in history:
+            old = history[key]
+            changed = sorted(f for f in set(old) | set(digests) if old.get(f) != digests.get(f))
+        required = STEP_REQUIRES[key]
+        unlocked = required is None or states[required].status == COMPLETE
+        states[key] = StepState(
+            key=key,
+            label=label,
+            status=status,
+            missing=missing,
+            changed=changed,
+            unlocked=unlocked,
+            blocked_by=None if unlocked or required is None else labels[required],
+        )
+    if record and record_path is not None and new_history != history:
+        record_path.write_text(json.dumps(new_history, indent=1), encoding="utf-8")
+    return states

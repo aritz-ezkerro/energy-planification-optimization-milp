@@ -6,6 +6,7 @@ from milp_energy.viz.compare import (
     comparison_costs_figure,
     tradeoff_figure,
 )
+from milp_energy.viz.diagram import CARRIER_LABELS, TYPE_LABELS, diagram_view
 from milp_energy.viz.figures import (
     CATEGORICAL,
     capacities_figure,
@@ -21,13 +22,16 @@ from milp_energy.viz.sankey import sankey_figure
 from milp_energy.viz.topology import topology_dot
 
 __all__ = [
+    "CARRIER_LABELS",
     "CATEGORICAL",
+    "TYPE_LABELS",
     "capacities_figure",
     "color_map",
     "comparison_bar_figure",
     "comparison_capacities_figure",
     "comparison_costs_figure",
     "costs_figure",
+    "diagram_view",
     "dispatch_figure",
     "heatmap_figure",
     "sankey_figure",

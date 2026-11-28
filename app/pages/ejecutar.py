@@ -7,13 +7,14 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
-from ui_state import RUN_KEY, job_manager, require_project, status_label
+from ui_state import RUN_KEY, job_manager, require_project, require_step, status_label
 
 from milp_energy import api
 
 ACTIVE_KEY = "active_runs"
 
 project = require_project()
+require_step("ejecutar")
 manager = job_manager(str(project))
 
 st.title("Ejecutar")

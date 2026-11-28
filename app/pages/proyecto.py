@@ -6,11 +6,22 @@ import re
 
 import pandas as pd
 import streamlit as st
-from ui_state import PROJECT_KEY, PROJECTS_DIR, RUN_KEY, current_project
+from ui_state import (
+    PROJECT_KEY,
+    PROJECTS_DIR,
+    RUN_KEY,
+    SCENARIO_KEY,
+    current_project,
+    step_banner,
+    steps,
+)
 
 from milp_energy import api
 
+defaults = api.defaults
+
 TEMPLATES = {
+    "community": "Comunidad (viviendas y servicios: FV, batería, bomba de calor, caldera)",
     "district": "Distrito (FV, bomba de calor, enfriadora, baterías, depósito térmico)",
     "building": "Edificio (FV, bomba de calor, caldera, batería)",
     "": "Vacío (solo carpetas)",
@@ -18,6 +29,7 @@ TEMPLATES = {
 VALID_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 
 st.title("Proyecto")
+step_banner(steps()["proyecto"])
 
 project = current_project()
 if project is not None:
@@ -55,13 +67,13 @@ if project is not None:
                     width="stretch",
                 )
             else:
-                st.caption("Sin series. Impórtalas en la página «Series».")
+                st.caption("Sin series. Impórtalas en el paso «Entradas».")
 
         with (
             st.expander("Añadir un escenario desde plantilla"),
             st.form("new_scenario", border=False),
         ):
-            scenario_name = st.text_input("Nombre del escenario", value="base")
+            scenario_name = st.text_input("Nombre del escenario", value=defaults.SCENARIO_NAME)
             template = st.selectbox(
                 "Plantilla",
                 [t for t in TEMPLATES if t],
@@ -77,12 +89,20 @@ if project is not None:
                     st.success(f"Creado {path.name}.")
                     st.rerun()
 
+        with st.expander("Restaurar valores por defecto", icon=":material/restart_alt:"):
+            st.caption("Restablece la descripción, la escala y el catálogo de `project.yaml`.")
+            with st.form("project:restore", border=False):
+                confirm = st.checkbox("Confirmo que quiero restaurar el proyecto")
+                if st.form_submit_button("Restaurar proyecto") and confirm:
+                    api.restore_default_project(project)
+                    st.rerun()
+
 st.divider()
 st.subheader("Nuevo proyecto")
 with st.form("new_project"):
     name = st.text_input(
         "Nombre (carpeta dentro de projects/)",
-        placeholder="mi_distrito",
+        value=defaults.PROJECT_NAME,
         help="Letras, números, '_' y '-'; empieza por una letra.",
     )
     template = st.selectbox(
@@ -90,7 +110,7 @@ with st.form("new_project"):
     )
     st.caption(
         "Las plantillas incluyen un escenario base y un año de series horarias SINTÉTICAS para "
-        "probar la herramienta; sustitúyelas por datos reales en la página «Series»."
+        "probar la herramienta; sustitúyelas por datos reales en el paso «Entradas»."
     )
     if st.form_submit_button("Crear proyecto", type="primary", icon=":material/create_new_folder:"):
         if not VALID_NAME.match(name):
@@ -103,4 +123,5 @@ with st.form("new_project"):
             else:
                 st.session_state[PROJECT_KEY] = str(PROJECTS_DIR / name)
                 st.session_state.pop(RUN_KEY, None)
+                st.session_state.pop(SCENARIO_KEY, None)
                 st.rerun()

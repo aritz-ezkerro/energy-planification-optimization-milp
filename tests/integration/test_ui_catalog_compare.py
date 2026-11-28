@@ -107,10 +107,10 @@ def test_copy_save_and_usage(project: Path) -> None:
 
 
 def test_catalog_page_copies_and_edits(project: Path) -> None:
-    at = _page("catalogo.py", project)
+    at = _page("entradas.py", project)
     assert not at.exception, at.exception
     assert any("PROVISIONALES" in w.value for w in at.warning)
-    assert len(at.dataframe) == 1
+    assert len(at.dataframe) >= 1  # series table (Entradas) + technologies table
     _button(at, "Crear copia en el proyecto").click().run()
     assert not at.exception, at.exception
     assert (project / api.PROJECT_CATALOG).is_file()
@@ -124,7 +124,7 @@ def test_catalog_page_copies_and_edits(project: Path) -> None:
     techs = _yaml(project / api.PROJECT_CATALOG)["technologies"]
     assert techs["hp2"]["category"] == "heat_pump"
 
-    at = _page("catalogo.py", project)
+    at = _page("entradas.py", project)
     at.selectbox(key="catalog_name").set_value(api.PROJECT_CATALOG).run()
     capex = next(
         t for t in at.text_input if t.key and ":hp2:" in t.key and t.key.endswith(":capex")
@@ -138,7 +138,7 @@ def test_catalog_page_copies_and_edits(project: Path) -> None:
 
 def test_catalog_page_blocks_deleting_a_used_technology(project: Path) -> None:
     api.copy_default_catalog(project, [project / "scenarios" / "base.yaml"])
-    at = _page("catalogo.py", project)
+    at = _page("entradas.py", project)
     at.selectbox(key="catalog_name").set_value(api.PROJECT_CATALOG).run()
     techs = list(_yaml(project / api.PROJECT_CATALOG)["technologies"])
     used = techs.index("pv_rooftop")
@@ -153,7 +153,7 @@ def test_catalog_page_blocks_deleting_a_used_technology(project: Path) -> None:
 
 
 def test_catalog_page_default_is_read_only(project: Path) -> None:
-    at = _page("catalogo.py", project)
+    at = _page("entradas.py", project)
     assert not [b for b in at.button if b.label in ("Guardar YAML", "Guardar tecnología")]
     assert at.code  # the packaged YAML is shown read-only
 
@@ -250,4 +250,5 @@ def test_compare_page_renders(two_runs: tuple[Path, str, str]) -> None:
 def test_compare_page_without_runs(project: Path) -> None:
     at = _page("comparar.py", project)
     assert not at.exception, at.exception
-    assert any("Todavía no hay ejecuciones" in i.value for i in at.info)
+    # without a finished run the step is locked (gating)
+    assert any("Completa «Ejecutar» para continuar" in w.value for w in at.warning)

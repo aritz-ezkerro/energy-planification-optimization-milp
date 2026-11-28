@@ -23,7 +23,9 @@ def test_synthetic_series_are_plausible(template: str) -> None:
     assert data["pv_cf"].between(0, 1).all()
     assert (data["price_export"] <= data["price_import"]).all()
     assert data["t_ambient"].between(-15, 45).all()
-    assert (data[["demand_el", "demand_heat", "demand_cold"]] >= 0).all().all()
+    demands = [c for c in data.columns if c.startswith("demand_")]
+    assert {"demand_heat"} < set(demands)
+    assert (data[demands] >= 0).all().all()
     # Winter (January) needs more heat than summer (July)
     assert data["demand_heat"][:744].mean() > data["demand_heat"][4344:5088].mean()
     again = synthetic_timeseries(template, periods=8760)  # type: ignore[arg-type]

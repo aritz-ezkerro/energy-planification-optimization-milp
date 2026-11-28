@@ -79,6 +79,13 @@ Avance:
 
 **DoD:** un barrido de 5 precios de CO₂ sobre el demo de distrito se lanza y compara desde la UI. **MVP completo.** Cumplido: se crea en Escenario › Barridos, se lanza en Ejecutar (5 ejecuciones en cola, de unos 6-7 min cada una) y se compara en Comparar. Con 0, 50, 100, 150 y 200 EUR/t, las emisiones bajan de 2318 a 1280 tCO₂/a, el coste sin CO₂ sube de 1,137 a 1,208 M EUR/a, el coste de abatimiento medio frente a 0 EUR/t va de 23 a 69 EUR/t, y todos los gaps quedan por debajo del 0,03 %.
 
+## Reestructuración de la UI  ✅ completada 2026-11-28 (ADR 0007)
+
+- Pasos encadenados con bloqueo: Proyecto → Entradas → Escenario → Ejecutar → Resultados / Comparar (`api.step_states`). Estado `pendiente | incompleto | completo` con lo que falta, aviso de qué fichero cambió y navegación con los pasos bloqueados deshabilitados.
+- **Entradas** fusiona Series y Catálogo, sin perder funcionalidad.
+- **Escenario**: General, Diagrama, Variantes, Barridos y YAML. Buses, Componentes y Topología se sustituyen por un editor de diagrama de 3 columnas (`scenarios/diagram.py` + `app/components/flow_editor`) que genera el mismo YAML.
+- Valores por defecto centralizados en `defaults.py` y botón «Restaurar valores por defecto» por paso. Escenario por defecto `community` (FV individual y comunal, batería, bomba de calor y caldera), que se resuelve sin tocar nada (`tests/integration/test_default_flow.py`).
+
 ## Fase 6+ — Post-MVP (orden por decidir)
 
 - Días tipo con `tsam` y almacenamiento estacional entre periodos.

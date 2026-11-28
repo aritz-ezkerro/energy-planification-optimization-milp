@@ -1,0 +1,105 @@
+"""View of the energy-flow diagram for the editor component (Escenario > Diagrama). Pure function.
+
+Same visual language as ``topology_dot``: buses filled with the colour of their carrier,
+connections coloured by the bus they touch.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from milp_energy import defaults
+from milp_energy.scenarios.diagram import COLUMN_LABELS, COLUMNS, Diagram, DiagramReport, column_of
+from milp_energy.viz.figures import CATEGORICAL, CATEGORICAL_DARK
+from milp_energy.viz.topology import CARRIER_ORDER
+
+_MUTED = "#898781"
+
+#: Spanish label of each component type (UI text).
+TYPE_LABELS = {
+    "grid_import": "Importación de red",
+    "grid_export": "Exportación a red",
+    "commodity": "Suministro de combustible",
+    "renewable": "Renovable",
+    "heat_pump": "Bomba de calor",
+    "boiler": "Caldera",
+    "electric_heater": "Resistencia eléctrica",
+    "chiller": "Enfriadora",
+    "chp": "Cogeneración (CHP)",
+    "storage": "Almacenamiento",
+    "demand": "Demanda",
+    "bus": "Bus",
+}
+CARRIER_LABELS = {
+    "electricity": "electricidad",
+    "heat_lt": "calor",
+    "cold": "frío",
+    "natural_gas": "gas natural",
+}
+
+
+def _preset_kind(spec: dict[str, Any]) -> str:
+    return "bus" if "bus" in spec else str(spec["component"]["type"])
+
+
+def diagram_view(
+    diagram: Diagram,
+    report: DiagramReport | None = None,
+    *,
+    selected: str | None = None,
+    dark: bool = False,
+) -> dict[str, Any]:
+    """JSON-serialisable ``view`` for ``app/components/flow_editor.py``."""
+    palette = CATEGORICAL_DARK if dark else CATEGORICAL
+    carrier_color = {c: palette[i] for i, c in enumerate(CARRIER_ORDER)}
+    buses = diagram.buses()
+    bus_color = {b: carrier_color.get(c, _MUTED) for b, c in buses.items()}
+    problems = report.blocks if report is not None else {}
+    blocks: list[dict[str, Any]] = []
+    for column in COLUMNS:
+        for b in diagram.column(column):
+            if b.is_bus:
+                carrier = str(b.data.get("carrier", ""))
+                subtitle = CARRIER_LABELS.get(carrier, carrier)
+            else:
+                subtitle = TYPE_LABELS.get(b.kind, b.kind)
+                if b.data.get("technology"):
+                    subtitle += f" · {b.data['technology']}"
+            blocks.append(
+                {
+                    "id": b.id,
+                    "column": column,
+                    "label": b.id,
+                    "subtitle": subtitle,
+                    "color": bus_color.get(b.id) if b.is_bus else None,
+                    "ok": not problems.get(b.id),
+                    "problems": list(problems.get(b.id, [])),
+                    "kind": b.kind,
+                }
+            )
+    edges = [
+        {
+            "source": e.source,
+            "target": e.target,
+            "bidirectional": e.bidirectional,
+            "color": bus_color.get(e.source if e.source in buses else e.target, _MUTED),
+        }
+        for e in diagram.edges()
+    ]
+    library = [
+        {
+            "preset": key,
+            "label": str(spec["label"]),
+            "group": str(spec["group"]),
+            "column": column_of(_preset_kind(spec)),
+        }
+        for key, spec in defaults.BLOCK_PRESETS.items()
+    ]
+    return {
+        "columns": [{"id": c, "label": COLUMN_LABELS[c]} for c in COLUMNS],
+        "blocks": blocks,
+        "edges": edges,
+        "library": library,
+        "selected": selected if selected is not None and diagram.has(selected) else None,
+        "dark": dark,
+    }
