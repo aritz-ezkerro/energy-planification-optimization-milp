@@ -1,6 +1,6 @@
 # ADR 0007 — Pasos encadenados en la UI y diagrama de flujo como editor del escenario
 
-- Estado: aceptada · 2026-11-28
+- Estado: aceptada · 2026-11-28 · parcialmente sustituida por ADR 0008 (orden de pasos, Entradas y origen de las demandas)
 
 ## Contexto
 

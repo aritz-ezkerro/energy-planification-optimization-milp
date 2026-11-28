@@ -270,7 +270,7 @@ Además, una identidad de control para el método de la energía y **benchmarks*
 
 ## 5. Resultado metodológico
 
-La cadena completa está operativa, de los datos a los indicadores verificados: escenario → validación → preprocesado → MILP → resolución con reintento → verificación V-* → KPIs y resultados persistidos con manifiesto reproducible. Los doce casos analíticos se reproducen con precisión de 1e-9. El demo de edificio (8760 h) alcanza el óptimo con gap 0. El demo de distrito (8760 h, 8760 binarias de operación) también cumple el criterio: con el arranque MIP alcanza un gap del 0,006 % en menos de 10 min (sin él, se quedaba en el 1,76 % al agotar el tiempo). Si una ejecución para antes del gap objetivo, se marca como `succeeded_suboptimal`. Las propiedades PR-1 a PR-4 se cumplen en todos los ejemplos generados.
+La cadena completa está operativa, de los datos a los indicadores verificados: escenario → validación → preprocesado → MILP → resolución con reintento → verificación V-* → KPIs y resultados persistidos con manifiesto reproducible. Los quince casos analíticos se reproducen con precisión de 1e-9. El demo de edificio (8760 h) alcanza el óptimo con gap 0. El demo de distrito (8760 h, 8760 binarias de operación) también cumple el criterio: con el arranque MIP alcanza un gap del 0,006 % en menos de 10 min (sin él, se quedaba en el 1,76 % al agotar el tiempo). Si una ejecución para antes del gap objetivo, se marca como `succeeded_suboptimal`. Las propiedades PR-1 a PR-4 se cumplen en todos los ejemplos generados.
 
 Un barrido de cinco precios de CO₂ (0 a 200 EUR/t) sobre el demo de distrito da resultados coherentes con la teoría:
 - las emisiones bajan de forma monótona, de 2318 a 1280 tCO₂/a;

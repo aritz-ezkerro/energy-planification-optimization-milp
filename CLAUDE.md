@@ -2,7 +2,7 @@
 
 Aplicación local en Python para optimizar la descarbonización de sistemas energéticos (edificio y distrito) mediante MILP, usando `oemof.solph` como motor de formulación y HiGHS como solver por defecto.
 
-**Estado actual (v0.2):** asistente guiado de ADR 0008 (Inicio → Mis proyectos → Proyecto → Escenarios → Consumos → Diseño → Restricciones → Variabilidad → Ejecutar → Resultados → Comparar escenarios; `workspace.py`; P-ANN-PRJ, C-BUDGET, C-SS, C-CO2-RED). Antes: Fases 0 a 5 completadas (dominio, unidades, catálogo y series; compilador y resolución con arranque MIP; comprobaciones V-*; KPIs, persistencia, ejecuciones en segundo plano, CLI y demos; UI Streamlit de pasos encadenados (ADR 0007): Proyecto → Entradas (series + catálogo) → Escenario (con editor de diagrama) → Ejecutar → Resultados con Sankey y Comparar, con valores por defecto en `defaults.py`; variantes y barridos por ruta con coste de abatimiento; propiedades PR-1 a PR-4): **MVP completo**. Siguiente: Fase 6+ (post-MVP, orden por decidir). Consulta `ROADMAP.md`.
+**Estado actual (v0.2, en `main`):** MVP completo (Fases 0 a 5) más el rediseño guiado de ADR 0008: Inicio → Mis proyectos → Proyecto → Escenarios → Consumos → Diseño → Restricciones → Variabilidad → Ejecutar → Resultados → Comparar escenarios (`workspace.py`, vistas en `app/views/`), con P-ANN-PRJ, C-BUDGET, C-SS y C-CO2-RED (RC-13 a RC-15). Siguiente: los pendientes del rediseño y la Fase 6+ (post-MVP, orden por decidir). Consulta `ROADMAP.md`.
 
 <!-- BEGIN RESUMEN: CONTEXTO METODOLÓGICO -->
 
@@ -48,7 +48,7 @@ Consultar `docs/resumen.md` para conocer la metodología completa y actualizada.
 | `compiler/`, restricciones, función objetivo | `docs/MATH_FORMULATION.md` |
 | Esquema YAML, series, catálogo, unidades, resultados | `docs/DATA_SCHEMA.md` |
 | Tests, casos de referencia, tolerancias | `docs/VALIDATION_PLAN.md` |
-| Por qué se eligió X | `docs/adr/` |
+| Por qué se eligió X | `docs/adr/` (flujo de la UI y ficheros del proyecto: ADR 0008) |
 | Qué hacer a continuación | `ROADMAP.md` |
 
 Si un cambio contradice uno de estos documentos, **actualiza el documento en el mismo cambio** o, si es una decisión nueva, crea un ADR (`docs/adr/NNNN-titulo.md`).

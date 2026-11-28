@@ -79,7 +79,7 @@ Avance:
 
 **DoD:** un barrido de 5 precios de CO₂ sobre el demo de distrito se lanza y compara desde la UI. **MVP completo.** Cumplido: se crea en Escenario › Barridos, se lanza en Ejecutar (5 ejecuciones en cola, de unos 6-7 min cada una) y se compara en Comparar. Con 0, 50, 100, 150 y 200 EUR/t, las emisiones bajan de 2318 a 1280 tCO₂/a, el coste sin CO₂ sube de 1,137 a 1,208 M EUR/a, el coste de abatimiento medio frente a 0 EUR/t va de 23 a 69 EUR/t, y todos los gaps quedan por debajo del 0,03 %.
 
-## Reestructuración de la UI  ✅ completada 2026-11-28 (ADR 0007)
+## Reestructuración de la UI  ✅ completada 2026-11-28 (ADR 0007; el orden de pasos y Entradas los sustituye ADR 0008)
 
 - Pasos encadenados con bloqueo: Proyecto → Entradas → Escenario → Ejecutar → Resultados / Comparar (`api.step_states`). Estado `pendiente | incompleto | completo` con lo que falta, aviso de qué fichero cambió y navegación con los pasos bloqueados deshabilitados.
 - **Entradas** fusiona Series y Catálogo, sin perder funcionalidad.
@@ -95,7 +95,14 @@ Avance:
 - Formulación: P-ANN-PRJ (duración del proyecto), C-BUDGET, C-SS y C-CO2-RED, con V-BUDGET, V-SS, K-INV y RC-13 a RC-15.
 - Variabilidad de un parámetro × porcentaje, resultados por separado y comparación con el resultado base.
 
-Pendiente de este bloque: editar el horizonte desde la UI (fijo en 8760 h), restricciones de límite de costes de operación y prueba manual del arrastre en distintos navegadores (el JS no lo prueba `AppTest`).
+En `main`: commit `ebb2bcf` (382 tests en verde; benchmarks de 8760 h no ejecutados tras el cambio).
+
+Pendiente de este bloque (próximos pasos sugeridos):
+- Ejecutar `uv run pytest -m benchmark`: P-ANN-PRJ cambia el coste anualizado si el proyecto tiene duración.
+- Editar el horizonte desde la UI (hoy fijo en 8760 h: exigiría recortar o regenerar series).
+- Restricción de límite de costes de operación y, si se quiere, autoconsumo mínimo (no lineal con la definición de K-SC).
+- Probar a mano el arrastre y el menú contextual del diagrama en otros navegadores (`AppTest` no ejecuta el JS).
+- Los demos de `projects/` siguen en esquema 1: se migran al abrirlos desde la UI.
 
 ## Fase 6+ — Post-MVP (orden por decidir)
 
