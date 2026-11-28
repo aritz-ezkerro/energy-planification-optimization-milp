@@ -86,6 +86,17 @@ Avance:
 - **Escenario**: General, Diagrama, Variantes, Barridos y YAML. Buses, Componentes y Topología se sustituyen por un editor de diagrama de 3 columnas (`scenarios/diagram.py` + `app/components/flow_editor`) que genera el mismo YAML.
 - Valores por defecto centralizados en `defaults.py` y botón «Restaurar valores por defecto» por paso. Escenario por defecto `community` (FV individual y comunal, batería, bomba de calor y caldera), que se resuelve sin tocar nada (`tests/integration/test_default_flow.py`).
 
+## Rediseño del flujo de trabajo (v0.2)  ✅ completado 2026-11-28 (ADR 0008)
+
+- Asistente: Inicio → Mis proyectos → Proyecto → Escenarios → Consumos → Diseño → Restricciones → Variabilidad → Ejecutar → Resultados → Comparar escenarios, con bloqueo por pasos, «Anterior»/«Siguiente», estado de guardado y recuperación tras recargar (`?proyecto=`).
+- `project.yaml` esquema 2 (duración, escenario actual, escenarios) y `workspace.py` (crear, copiar de referencia, duplicar, eliminar, migrar).
+- Consumos por entidades × unidades iguales con perfiles normalizados → demandas horarias generadas; importación de las demandas de escenarios anteriores.
+- Agrupación y disolución de vectores en el diagrama (sin pérdida de datos).
+- Formulación: P-ANN-PRJ (duración del proyecto), C-BUDGET, C-SS y C-CO2-RED, con V-BUDGET, V-SS, K-INV y RC-13 a RC-15.
+- Variabilidad de un parámetro × porcentaje, resultados por separado y comparación con el resultado base.
+
+Pendiente de este bloque: editar el horizonte desde la UI (fijo en 8760 h), restricciones de límite de costes de operación y prueba manual del arrastre en distintos navegadores (el JS no lo prueba `AppTest`).
+
 ## Fase 6+ — Post-MVP (orden por decidir)
 
 - Días tipo con `tsam` y almacenamiento estacional entre periodos.

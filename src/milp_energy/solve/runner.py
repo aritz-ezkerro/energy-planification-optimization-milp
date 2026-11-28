@@ -156,6 +156,9 @@ def solve_compiled(
         annual_weight=compiled.annual_weight,
         slack_enabled=compiled.slack_enabled,
         co2_cap=compiled.co2_cap,
+        max_investment=compiled.max_investment,
+        min_self_sufficiency=compiled.min_self_sufficiency,
+        electricity_buses=list(compiled.electricity_buses),
         co2_price=compiled.co2_price,
         messages=messages,
         fixed_om_existing=dict(compiled.fixed_om_existing),
@@ -404,6 +407,8 @@ def _extract_investments(compiled: CompiledModel, raw: RawResults) -> None:
                 "offset": spec.offset,
                 "nonconvex": spec.nonconvex,
                 "installed": installed,
+                "overnight": spec.overnight,
+                "overnight_fixed": spec.overnight_fixed,
             }
         )
     columns = [
@@ -421,6 +426,8 @@ def _extract_investments(compiled: CompiledModel, raw: RawResults) -> None:
         "offset",
         "nonconvex",
         "installed",
+        "overnight",
+        "overnight_fixed",
     ]
     raw.investments = pd.DataFrame(rows, columns=columns).set_index("investment_id")
 

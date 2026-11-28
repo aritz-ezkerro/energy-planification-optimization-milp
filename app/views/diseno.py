@@ -1,22 +1,34 @@
-"""Escenario (UC-3, UC-4): datos generales, diagrama de flujo, variantes, barridos y YAML.
+"""Diseño del sistema: cómo se abastecen los consumos (tecnologías, redes, vectores).
 
 The diagram is the source of truth of buses, components and topology: every edit goes through
 ``milp_energy.scenarios.diagram`` and ``api.save_diagram``, which derives the scenario YAML
-(schema v1) and keeps the column order and unfinished blocks in ``scenarios/diagrams/``.
+(schema v1) and keeps the column order, unfinished blocks and vector groups in
+``scenarios/diagrams/``. The demand blocks come from the Consumos step and are locked here.
+Buses of the same vector can be merged into a group (drag one onto the other) and dissolved
+(right click), so several consumptions share one supply system (ADR 0008).
 """
 
 from __future__ import annotations
 
-import copy
 from pathlib import Path
 from typing import Any
 
-import derived_ui
 import streamlit as st
 import yaml
 from components.flow_editor import flow_editor
 from forms import digest, parse, put, show, show_save_message
-from ui_state import SCENARIO_KEY, is_dark, require_project, require_step, step_banner, steps
+from sections import catalog as catalog_section
+from sections import series as series_section
+from ui_state import (
+    is_dark,
+    nav_footer,
+    page_header,
+    require_project,
+    require_scenario,
+    require_step,
+    step_banner,
+    steps,
+)
 
 from milp_energy import api, viz
 from milp_energy.viz import CARRIER_LABELS, TYPE_LABELS
@@ -73,28 +85,21 @@ def persist(path: Path, diagram: api.Diagram, what: str) -> None:
 
 
 project = require_project()
-require_step("escenario")
+require_step("diseno")
+path, entry = require_scenario(project)
 dark = is_dark()
-st.title("Escenario")
-
-scenarios = api.list_scenarios(project)
-if not scenarios:
-    st.info("El proyecto no tiene escenarios. Crea el escenario por defecto para empezar.")
-    if st.button("Crear escenario por defecto", type="primary", icon=":material/bolt:"):
-        api.add_template_scenario(project, "community", defaults.SCENARIO_NAME)
-        st.rerun()
-    st.stop()
-options = [str(p) for p in scenarios]
-if st.session_state.get(SCENARIO_KEY) not in options:
-    st.session_state[SCENARIO_KEY] = options[0]
-path = Path(
-    st.selectbox("Escenario", options, format_func=lambda p: Path(p).name, key=SCENARIO_KEY)
+page_header("diseno", "Diseño del sistema energético", scenario=entry)
+step_banner(steps()["diseno"])
+st.markdown(
+    "Añade las tecnologías y redes que abastecen los consumos y conéctalas a los buses de cada "
+    "vector. Cada consumo empieza con su propio bus; **arrastra un bus sobre otro del mismo "
+    "vector** para que compartan un sistema de suministro (agrupación) y usa el **clic "
+    "derecho** sobre una agrupación para disolverla."
 )
-step_banner(steps()["escenario"])
 
 message = st.session_state.pop(MESSAGE_KEY, None)
 if message:
-    show_save_message(message, "escenario")
+    show_save_message(message, "diseño")
 
 try:
     raw = api.load_scenario_raw(path)
@@ -104,124 +109,11 @@ except (api.MilpEnergyError, yaml.YAMLError) as exc:
 technologies = api.catalog_for_scenario(path) if raw else {}
 series_columns = sorted(api.scenario_series_columns(path) or [])
 
-tab_general, tab_diagram, tab_variants, tab_sweeps, tab_yaml = st.tabs(
-    ["General", "Diagrama", "Variantes", "Barridos", "YAML"], key="scenario_tab", on_change="rerun"
+tab_diagram, tab_series, tab_catalog, tab_yaml = st.tabs(
+    ["Diagrama", "Series de suministro", "Catálogo de tecnologías", "YAML (avanzado)"],
+    key="design_tab",
+    on_change="rerun",
 )
-
-
-# --- General (UC-4: economics, CO2 target, solver) --------------------------------------------
-def general_tab() -> None:
-    sections = {k: raw.get(k) for k in ("name", "description", "scale", "time", "economics")}
-    sections |= {k: raw.get(k) for k in ("constraints", "solver", "timeseries")}
-    key = f"general:{path.name}:{digest(sections)}"
-    time_cfg = raw.get("time", {}) or {}
-    economics = raw.get("economics", {}) or {}
-    constraints = raw.get("constraints", {}) or {}
-    solver = raw.get("solver", {}) or {}
-    slack = solver.get("slack", {}) or {}
-    series_files = [
-        None,
-        *[p.relative_to(project).as_posix() for p in api.list_timeseries(project)],
-    ]
-    current_series = raw.get("timeseries")
-    if current_series not in series_files:
-        series_files.append(current_series)
-    with st.form(key):
-        c1, c2 = st.columns(2)
-        name = c1.text_input("Nombre", show(raw.get("name")))
-        scale = c2.selectbox(
-            "Escala",
-            ["district", "building"],
-            index=0 if raw.get("scale", defaults.PROJECT_SCALE) == "district" else 1,
-            format_func={"district": "Distrito", "building": "Edificio"}.__getitem__,
-        )
-        description = st.text_area("Descripción", show(raw.get("description")), height=68)
-        c3, c4 = st.columns(2)
-        periods = c3.number_input(
-            "Pasos horarios",
-            min_value=24,
-            value=int(time_cfg.get("periods", defaults.TIME["periods"])),
-            step=24,
-        )
-        timeseries = c4.selectbox(
-            "Series temporales (de Entradas)",
-            series_files,
-            index=series_files.index(current_series),
-            format_func=lambda v: v or "(ninguna)",
-        )
-        st.markdown("**Economía y objetivo de descarbonización**")
-        e1, e2, e3 = st.columns(3)
-        discount = e1.number_input(
-            "Tasa de descuento",
-            min_value=0.0,
-            max_value=1.0,
-            value=float(economics.get("discount_rate", defaults.ECONOMICS["discount_rate"])),
-            step=0.005,
-            format="%.3f",
-        )
-        co2_price = e2.text_input(
-            "Precio del CO₂", show(economics.get("co2_price", defaults.ECONOMICS["co2_price"]))
-        )
-        co2_cap = e3.text_input(
-            "Tope anual de CO₂ (vacío = sin tope)",
-            show(constraints.get("co2_cap")),
-            help="Con unidad, p. ej. «1500 t». Se prorratea si el horizonte es menor de un año.",
-        )
-        new_solver = solver_widgets(solver, slack)
-        if st.form_submit_button("Guardar datos generales", type="primary", icon=":material/save:"):
-            new = copy.deepcopy(raw)
-            put(new, "name", parse(name))
-            new["scale"] = scale
-            put(new, "description", description.strip())
-            new["time"] = {**time_cfg, "periods": int(periods)}
-            put(new, "timeseries", timeseries)
-            new["economics"] = {**economics, "discount_rate": discount}
-            put(new["economics"], "co2_price", parse(co2_price))
-            new["constraints"] = {**constraints, "co2_cap": parse(co2_cap)}
-            new["solver"] = new_solver
-            save(path, new, "datos generales")
-
-
-def solver_widgets(solver: dict[str, Any], slack: dict[str, Any]) -> dict[str, Any]:
-    """Solver options of the General form; returns the new ``solver`` mapping."""
-    form_defaults = defaults.SOLVER_FORM
-    st.markdown("**Solver**")
-    s1, s2, s3 = st.columns(3)
-    solver_name = s1.selectbox(
-        "Solver",
-        ["highs", "gurobi"],
-        index=0 if solver.get("name", defaults.SOLVER["name"]) == "highs" else 1,
-    )
-    mip_gap = s2.number_input(
-        "Gap MIP",
-        min_value=0.0,
-        max_value=1.0,
-        value=float(solver.get("mip_gap", defaults.SOLVER["mip_gap"])),
-        step=0.005,
-        format="%.3f",
-    )
-    time_limit = s3.text_input(
-        "Límite de tiempo", show(solver.get("time_limit", defaults.SOLVER["time_limit"]))
-    )
-    s4, s5, s6 = st.columns(3)
-    warm_start = s4.checkbox(
-        "Arranque MIP (S-WARM)",
-        value=bool(solver.get("warm_start", form_defaults["warm_start"])),
-    )
-    slack_enabled = s5.checkbox(
-        "Holgura desde el inicio (diagnóstico)",
-        value=bool(slack.get("enabled", form_defaults["slack_enabled"])),
-    )
-    auto_retry = s6.checkbox(
-        "Reintentar con holgura si es infactible",
-        value=bool(slack.get("auto_retry", form_defaults["auto_retry"])),
-    )
-    new_slack = {**slack, "enabled": slack_enabled, "auto_retry": auto_retry}
-    new_solver = {**solver, "name": solver_name, "mip_gap": mip_gap}
-    put(new_solver, "time_limit", parse(time_limit))
-    new_solver["warm_start"] = warm_start
-    new_solver["slack"] = new_slack
-    return new_solver
 
 
 # --- block forms (component fields; connections are edited in the diagram) --------------------
@@ -432,7 +324,14 @@ def block_form(diagram: api.Diagram, block_id: str) -> None:
                 new = build_component(kind, values)
                 if new is not None:
                     apply(diagram, api.dg.update_block, f"bloque {new['id']}", block_id, new)
-    if st.button("Eliminar bloque", icon=":material/delete:", key=key + "delete"):
+    if block_id in diagram.managed:
+        st.caption("Este consumo se edita o elimina en el paso «Consumos».")
+    elif api.dg.is_group(diagram, block_id):
+        st.caption("Agrupa: " + ", ".join(api.dg.group_members(diagram, block_id)))
+        if st.button("Disolver agrupación", icon=":material/call_split:", key=key + "split"):
+            st.session_state.pop(SELECTED_KEY, None)
+            apply(diagram, api.dg.split_group, f"disolver {block_id}", block_id)
+    elif st.button("Eliminar bloque", icon=":material/delete:", key=key + "delete"):
         st.session_state.pop(SELECTED_KEY, None)
         apply(diagram, api.dg.delete_block, f"eliminar {block_id}", block_id)
 
@@ -461,8 +360,22 @@ def handle_action(diagram: api.Diagram, action: dict[str, Any]) -> None:
     elif op == "connect":
         apply(diagram, api.dg.connect, "conectar", action["source"], action["target"])
     elif op == "delete_block":
+        if action["id"] in diagram.managed:
+            st.info("Los consumos se eliminan en el paso «Consumos».")
+            return
         st.session_state.pop(SELECTED_KEY, None)
         apply(diagram, api.dg.delete_block, f"eliminar {action['id']}", action["id"])
+    elif op == "merge":
+        try:
+            new, group = api.dg.merge_buses(diagram, action["source"], action["target"])
+        except api.DiagramError as exc:
+            st.error(f"No se pueden fusionar: {exc}")
+            return
+        st.session_state[SELECTED_KEY] = group
+        persist(path, new, f"agrupación {group}")
+    elif op == "split":
+        st.session_state.pop(SELECTED_KEY, None)
+        apply(diagram, api.dg.split_group, f"disolver {action['id']}", action["id"])
     elif op == "delete_edge":
         apply(diagram, api.dg.disconnect, "desconectar", action["source"], action["target"])
 
@@ -487,6 +400,38 @@ def manual_controls(diagram: api.Diagram) -> None:
         target = c2.selectbox("hasta", ids, key=f"diagram:dst:{path.name}")
         if c3.button("Conectar", icon=":material/link:", key=f"diagram:connect:{path.name}"):
             apply(diagram, api.dg.connect, "conectar", source, target)
+        group_controls(diagram)
+
+
+def group_controls(diagram: api.Diagram) -> None:
+    """Merge and dissolve vector groups without dragging."""
+    buses = [b.id for b in diagram.column("bus")]
+    if len(buses) < 2:
+        return
+    g1, g2, g3 = st.columns([2, 2, 1], vertical_alignment="bottom")
+    source = g1.selectbox("Fusionar el bus", buses, key=f"diagram:merge:src:{path.name}")
+    target = g2.selectbox("con el bus", buses, index=1, key=f"diagram:merge:dst:{path.name}")
+    if g3.button("Fusionar", icon=":material/merge:", key=f"diagram:merge:{path.name}"):
+        handle_action(
+            diagram,
+            {"op": "merge", "source": source, "target": target, "nonce": f"m:{source}:{target}"},
+        )
+    carriers = sorted({c for b, c in diagram.buses().items()})
+    h1, h2 = st.columns([4, 1], vertical_alignment="bottom")
+    carrier = h1.selectbox(
+        "Fusionar todos los buses de un vector",
+        carriers,
+        format_func=lambda c: CARRIER_LABELS.get(c, c),
+        key=f"diagram:merge:carrier:{path.name}",
+    )
+    if h2.button("Fusionar todos", icon=":material/merge_type:", key=f"diagram:mc:{path.name}"):
+        apply(diagram, api.dg.merge_by_carrier, f"agrupar {carrier}", carrier)
+    groups = [g for g in buses if api.dg.is_group(diagram, g)]
+    if groups:
+        s1, s2 = st.columns([4, 1], vertical_alignment="bottom")
+        group = s1.selectbox("Disolver la agrupación", groups, key=f"diagram:split:{path.name}")
+        if s2.button("Disolver", icon=":material/call_split:", key=f"diagram:split:b:{path.name}"):
+            handle_action(diagram, {"op": "split", "id": group, "nonce": f"s:{group}"})
 
 
 def diagram_tab() -> None:
@@ -497,10 +442,18 @@ def diagram_tab() -> None:
         st.session_state.pop(SELECTED_KEY, None)
     selected = st.session_state.get(SELECTED_KEY)
     st.caption(
-        "Arrastra bloques de la paleta a su columna, conéctalos desde el círculo de su borde y "
-        "pulsa Supr para borrar. Cada bloque debe estar configurado y conectado."
+        "Arrastra tecnologías de la paleta a su columna, conéctalas desde el círculo de su "
+        "borde y pulsa Supr para borrar. Los consumos vienen del paso «Consumos»."
     )
-    view = viz.diagram_view(diagram, report, selected=selected, dark=dark)
+    groups = [b.id for b in diagram.column("bus") if api.dg.is_group(diagram, b.id)]
+    if groups:
+        st.caption(
+            "Agrupaciones de vectores: "
+            + " · ".join(f"**{g}** ({', '.join(api.dg.group_members(diagram, g))})" for g in groups)
+        )
+    view = viz.diagram_view(
+        diagram, report, selected=selected, dark=dark, exclude_kinds=frozenset({"demand"})
+    )
     action = flow_editor(view, key=f"flow:{path.name}")
     if action is not None:
         handle_action(diagram, action)
@@ -539,26 +492,17 @@ def yaml_tab() -> None:
                     save(path, parsed, "YAML")
 
 
-with tab_general:
-    general_tab()
 with tab_diagram:
     diagram_tab()
-with tab_variants:
-    derived_ui.variants_tab(project, path, raw)
-with tab_sweeps:
-    derived_ui.sweeps_tab(project, path, raw)
+with tab_series:
+    st.caption(
+        "Precios, factores de emisión, factores de capacidad y temperatura que usan las "
+        "tecnologías (`ts:columna`). Las demandas se generan en «Consumos»."
+    )
+    series_section.render(project)
+with tab_catalog:
+    catalog_section.render(project)
 with tab_yaml:
     yaml_tab()
 
-st.divider()
-with st.expander("Restaurar valores por defecto", icon=":material/restart_alt:"):
-    st.caption(
-        f"Sustituye {path.name} por el escenario por defecto (comunidad con FV, batería, bomba "
-        "de calor y caldera) y descarta la disposición del diagrama."
-    )
-    with st.form("scenario:restore", border=False):
-        confirm = st.checkbox("Confirmo que quiero sobrescribir el escenario")
-        if st.form_submit_button("Restaurar escenario", icon=":material/restart_alt:") and confirm:
-            api.restore_default_scenario(path)
-            st.session_state.pop(SELECTED_KEY, None)
-            st.rerun()
+nav_footer("diseno")

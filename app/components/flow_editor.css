@@ -15,6 +15,7 @@
   --fe-bad-soft: rgba(217, 72, 15, 0.08);
   --fe-ok-soft: rgba(42, 120, 214, 0.08);
 
+  position: relative;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -432,4 +433,38 @@
   stroke: var(--fe-select);
   stroke-width: 1.5;
   stroke-dasharray: 5 4;
+}
+
+.fe-block.fe-group-bus {
+  outline: 2px dashed var(--fe-ink);
+  outline-offset: 2px;
+}
+
+.fe-menu {
+  position: absolute;
+  z-index: 1001;
+  min-width: 180px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--fe-border);
+  background: var(--fe-block-bg);
+  color: var(--fe-ink);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+.fe-menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fe-menu-item:hover {
+  background: rgba(127, 127, 127, 0.15);
 }

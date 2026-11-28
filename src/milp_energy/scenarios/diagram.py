@@ -6,9 +6,14 @@ bus of the YAML. A connection is a bus field of a component (``bus``, ``input``,
 ``output_el``, ``output_heat``), so connections need no storage of their own.
 
 What the YAML cannot hold is kept in a layout file (``scenarios/diagrams/<name>.yaml``): the
-order of the blocks inside each column and the *draft* blocks, i.e. components that are not
-connected yet or do not pass the schema. Drafts never reach the YAML, so the scenario file
-always passes the schema.
+order of the blocks inside each column, the *draft* blocks, i.e. components that are not
+connected yet or do not pass the schema, and the *vector groups*. Drafts never reach the YAML,
+so the scenario file always passes the schema.
+
+A vector group is a bus that replaces several buses of the same carrier (``merge_buses``), so
+that their consumers share one supply system. It is still one balance node of the single-node
+model (C-BAL), not a network. The group remembers its member buses and the connections it
+redirected, so ``split_group`` restores them exactly (ADR 0008).
 
 Pure functions on plain dicts: no Streamlit, no solph (docs/ARCHITECTURE.md §2).
 """
@@ -131,6 +136,11 @@ class Diagram:
     blocks: list[Block] = field(default_factory=list)
     #: Order inside each column (ids); blocks missing here go last.
     order: dict[str, list[str]] = field(default_factory=dict)
+    #: Vector groups: group bus id -> {"members": [bus dicts], "links": {component id:
+    #: {port: member bus id}}}. See :func:`merge_buses`.
+    groups: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Demand blocks generated from the consumptions (``scenarios.consumptions.sync_diagram``).
+    managed: list[str] = field(default_factory=list)
 
     def block(self, block_id: str) -> Block:
         for b in self.blocks:
@@ -193,7 +203,14 @@ def from_scenario(raw: dict[str, Any], layout: dict[str, Any] | None = None) -> 
         for col, ids in (layout.get("order") or {}).items()
         if isinstance(ids, list)
     }
-    return Diagram(blocks=blocks, order=order)
+    buses = {b.id for b in blocks if b.is_bus}
+    groups = {
+        str(gid): copy.deepcopy(g)
+        for gid, g in (layout.get("groups") or {}).items()
+        if isinstance(g, dict) and str(gid) in buses
+    }
+    managed = [str(i) for i in layout.get("consumptions") or []]
+    return Diagram(blocks=blocks, order=order, groups=groups, managed=managed)
 
 
 def is_draft(block: Block, buses: dict[str, str]) -> bool:
@@ -217,6 +234,11 @@ def to_scenario(raw: dict[str, Any], diagram: Diagram) -> tuple[dict[str, Any], 
     layout: dict[str, Any] = {"order": {c: [b.id for b in diagram.column(c)] for c in COLUMNS}}
     if drafts:
         layout["drafts"] = drafts
+    groups = {gid: g for gid, g in diagram.groups.items() if diagram.has(gid)}
+    if groups:
+        layout["groups"] = copy.deepcopy(groups)
+    if diagram.managed:
+        layout["consumptions"] = list(diagram.managed)
     return new, layout
 
 
@@ -263,7 +285,12 @@ def move_block(diagram: Diagram, block_id: str, index: int) -> Diagram:
 
 
 def delete_block(diagram: Diagram, block_id: str) -> Diagram:
-    """Remove a block; deleting a bus disconnects the components that used it."""
+    """Remove a block; deleting a bus disconnects the components that used it.
+
+    Deleting a vector group dissolves it instead (no member bus or connection is lost).
+    """
+    if block_id in diagram.groups:
+        return split_group(diagram, block_id)
     new = diagram.copy()
     block = new.block(block_id)
     new.blocks = [b for b in new.blocks if b.id != block_id]
@@ -363,10 +390,144 @@ def _rename_references(diagram: Diagram, old: str, new: str, *, bus: bool) -> No
         if old in ids:
             ids[ids.index(old)] = new
     if bus:
+        if old in diagram.groups:
+            diagram.groups[new] = diagram.groups.pop(old)
         for b in diagram.blocks:
             for port in PORTS.get(b.kind, ()):
                 if b.data.get(port) == old:
                     b.data[port] = new
+
+
+# --- vector groups -------------------------------------------------------------------------
+
+GROUP_PREFIX = "grupo"
+
+
+def is_group(diagram: Diagram, block_id: str) -> bool:
+    return block_id in diagram.groups
+
+
+def group_members(diagram: Diagram, group_id: str) -> list[str]:
+    """Ids of the buses merged into a group, in merge order."""
+    group = diagram.groups.get(group_id) or {}
+    return [str(m.get("id")) for m in group.get("members") or [] if isinstance(m, dict)]
+
+
+def _ports_on(diagram: Diagram, bus_id: str) -> dict[str, dict[str, str]]:
+    """component id -> {port: bus_id} for every connection to ``bus_id``."""
+    out: dict[str, dict[str, str]] = {}
+    for b in diagram.blocks:
+        for port in PORTS.get(b.kind, ()):
+            if b.data.get(port) == bus_id:
+                out.setdefault(b.id, {})[port] = bus_id
+    return out
+
+
+def merge_buses(diagram: Diagram, source: str, target: str) -> tuple[Diagram, str]:
+    """Merge bus ``source`` into bus ``target`` (same carrier); returns (diagram, group id).
+
+    Both may already be groups. The result is one group bus whose members are all the original
+    buses; every connection to them now points to the group, and the group records where each
+    one pointed before, so :func:`split_group` can undo the merge without losing anything.
+    """
+    if source == target:
+        raise DiagramError("drop the bus on a different bus to merge them")
+    new = diagram.copy()
+    a, b = new.block(source), new.block(target)
+    if not (a.is_bus and b.is_bus):
+        raise DiagramError(f"only buses can be merged ('{source}', '{target}')")
+    carrier = str(b.data.get("carrier"))
+    if str(a.data.get("carrier")) != carrier:
+        raise DiagramError(
+            f"'{source}' carries '{a.data.get('carrier')}' and '{target}' carries '{carrier}': "
+            "only buses of the same vector can be merged"
+        )
+    members: list[dict[str, Any]] = []
+    links: dict[str, dict[str, str]] = {}
+    for bus in (b, a):  # the target first: it anchors the group in the column order
+        _absorb(new, bus, members, links)
+    n = 1
+    while new.has(f"{GROUP_PREFIX}_{carrier}_{n}") or f"{GROUP_PREFIX}_{carrier}_{n}" in new.groups:
+        n += 1
+    group_id = f"{GROUP_PREFIX}_{carrier}_{n}"
+    position = [x.id for x in new.column("bus")].index(target)
+    new.blocks = [x for x in new.blocks if x.id not in (source, target)]
+    new.blocks.append(Block(group_id, BUS_KIND, {"id": group_id, "carrier": carrier}))
+    ids = [x for x in new.order.get("bus", []) if x not in (source, target)]
+    ids.insert(min(position, len(ids)), group_id)
+    new.order["bus"] = ids
+    for comp, ports in links.items():
+        if new.has(comp):
+            for port in ports:
+                new.block(comp).data[port] = group_id
+    new.groups[group_id] = {"members": members, "links": links}
+    return new, group_id
+
+
+def _absorb(
+    diagram: Diagram, bus: Block, members: list[dict[str, Any]], links: dict[str, dict[str, str]]
+) -> None:
+    """Add a bus (or the members of a group) and its connections to a new group."""
+    group = diagram.groups.pop(bus.id, None)
+    if group is None:
+        members.append(copy.deepcopy(bus.data))
+        for comp, ports in _ports_on(diagram, bus.id).items():
+            links.setdefault(comp, {}).update(ports)
+        return
+    members += [copy.deepcopy(m) for m in group.get("members") or []]
+    for comp, ports in (group.get("links") or {}).items():
+        links.setdefault(str(comp), {}).update(ports)
+    # connections made to the group after it was created go back to its first member
+    anchor = str((group.get("members") or [{}])[0].get("id", bus.id))
+    for comp, ports in _ports_on(diagram, bus.id).items():
+        for port in ports:
+            links.setdefault(comp, {}).setdefault(port, anchor)
+
+
+def split_group(diagram: Diagram, group_id: str) -> Diagram:
+    """Dissolve a vector group: restore its member buses and the connections it redirected.
+
+    A connection made to the group after merging goes to its first member bus.
+    """
+    group = diagram.groups.get(group_id)
+    if group is None:
+        raise DiagramError(f"'{group_id}' is not a group of buses")
+    new = diagram.copy()
+    group = new.groups.pop(group_id)
+    members = [m for m in group.get("members") or [] if isinstance(m, dict)]
+    member_ids = [str(m.get("id")) for m in members]
+    position = [x.id for x in new.column("bus")].index(group_id)
+    new.blocks = [x for x in new.blocks if x.id != group_id]
+    taken = {x.id for x in new.blocks}
+    restored = [m for m in members if str(m.get("id")) not in taken]
+    for m in restored:
+        new.blocks.append(Block(str(m["id"]), BUS_KIND, copy.deepcopy(m)))
+    ids = [x for x in new.order.get("bus", []) if x != group_id]
+    for k, m in enumerate(restored):
+        ids.insert(min(position + k, len(ids)), str(m["id"]))
+    new.order["bus"] = ids
+    links: dict[str, dict[str, str]] = group.get("links") or {}
+    anchor = member_ids[0] if member_ids else None
+    for b in new.blocks:
+        for port in PORTS.get(b.kind, ()):
+            if b.data.get(port) != group_id:
+                continue
+            original = (links.get(b.id) or {}).get(port, anchor)
+            if original is None:
+                del b.data[port]
+            else:
+                b.data[port] = original
+    return new
+
+
+def merge_by_carrier(diagram: Diagram, carrier: str) -> Diagram:
+    """Merge every bus of ``carrier`` into one group (no-op with fewer than two)."""
+    new = diagram
+    while True:
+        ids = [b.id for b in new.column("bus") if b.data.get("carrier") == carrier]
+        if len(ids) < 2:
+            return new
+        new, _ = merge_buses(new, ids[1], ids[0])
 
 
 # --- validation ----------------------------------------------------------------------------

@@ -17,6 +17,8 @@ PROJECT_TEMPLATE: Final = "community"
 PROJECT_SCALE: Final = "district"
 PROJECT_CATALOG: Final = "default"
 SCENARIO_NAME: Final = "base"
+#: Economic life of a new project in years (P-ANN-PRJ).
+PROJECT_LIFETIME: Final = 25.0
 
 # --- Paso 2: Entradas --------------------------------------------------------------------------
 

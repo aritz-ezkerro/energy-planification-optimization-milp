@@ -30,7 +30,11 @@ Cada restricción y término del objetivo tiene un ID. El código que lo impleme
 | $c^{var}_{f,t}$ | EUR/MWh | coste variable (combustible, compra de red; negativo en exportación) |
 | $n_f$ | a | vida útil |
 | $r$ | – | tasa de descuento |
-| $a_f = \dfrac{r(1+r)^{n_f}}{(1+r)^{n_f}-1}$ | 1/a | factor de anualidad (si $r=0$: $1/n_f$) |
+| $a_f = \dfrac{r(1+r)^{n_f}}{(1+r)^{n_f}-1}$ | 1/a | factor de anualidad (si $r=0$: $1/n_f$); con duración del proyecto $N$, se sustituye por $a^{prj}_f$ (P-ANN-PRJ) |
+| $N$ | a | duración (vida económica) del proyecto, común a todos sus escenarios; opcional |
+| $B$ | EUR | presupuesto de inversión inicial (opcional) |
+| $s^{min}$ | – | autosuficiencia eléctrica mínima (opcional) |
+| $\rho,\ E^{ref}$ | –, tCO2eq/a | reducción de emisiones exigida y emisiones anuales del escenario de referencia (opcional) |
 | $\eta_{k,o,t}$ | – | eficiencia del conversor $k$ hacia la salida $o$ (COP en la bomba de calor) |
 | $\eta^{c}_s,\ \eta^{d}_s,\ \lambda_s$ | –, –, 1/h | eficiencias de carga y descarga, pérdida por autodescarga |
 | $\gamma^{c}_s,\ \gamma^{d}_s$ | 1/h | ratio potencia/energía (C-rate) de carga y descarga |
@@ -98,6 +102,9 @@ El coste total anualizado que se informa es $Z$ − O-SLACK + O-FOM-EX.
 | **C-STO-3** | $E_{s,T-1} = E_{s,-1}$ (ciclo anual cerrado, nivel inicial libre) | `GenericStorage(balanced=True, initial_storage_level=None)` |
 | **C-STO-4** | $\overline{P}^{c}_s = \gamma^{c}_s\,\overline{E}_s,\ \overline{P}^{d}_s = \gamma^{d}_s\,\overline{E}_s$ (capacidades totales, existente incluida) | `invest_relation_input/output_capacity`; sin inversión, `nominal_capacity` fija $=\gamma\,\overline{E}^{ex}_s$ |
 | **C-CO2** | $\sum_{t}\sum_{f\in F^{em}} e_{f,t}\, P_{f,t}\,\Delta t \le w\,\overline{E}^{CO_2}$ | propia (`compiler/build.py::_add_co2_cap`), sobre `model.flow` con factores horarios |
+| **C-CO2-RED** | el tope de C-CO2 es $\min\big(\overline{E}^{CO_2},\ (1-\rho)\,E^{ref}\big)$ cuando se pide una reducción $\rho$ respecto al escenario de referencia; $E^{ref}$ se toma de una ejecución válida de ese escenario y se guarda en el escenario (`constraints.co2_reference`), así el modelo sigue siendo reproducible | `Constraints.effective_co2_cap()` + `_add_co2_cap` |
+| **C-BUDGET** | $\sum_{f} c^{capex}_f\,\hat P_f + \sum_s c^{capex,E}_s\,\hat E_s + \sum_{s} c^{capex,P}_s\,\hat P^{d}_s + \sum_{f\in F^{nc}} c^{fix}_f\, y_f \le B$: inversión inicial (sin anualizar ni prorratear) en capacidad nueva | propia (`compiler/build.py::_add_budget`), sobre las variables `invest` (en `InvestNonConvexFlowBlock`, `invest` − existente) y `invest_status` |
+| **C-SS** | $\sum_t\sum_{f\in F^{imp}_{el}} P_{f,t}\Delta t \le (1-s^{min})\sum_t\sum_{f\in F^{dem}_{el}\cup F^{in}_{el}} P_{f,t}\Delta t$: la importación de red de los buses eléctricos no supera la fracción $1-s^{min}$ del consumo eléctrico (demandas + entradas de conversores), es decir, K-SS ≥ $s^{min}$ | propia (`compiler/build.py::_add_self_sufficiency`) |
 | **C-GRID** | $P_{imp,t} \le \overline{P}^{grid}_{imp},\ P_{exp,t} \le \overline{P}^{grid}_{exp}$ | `Flow(nominal_capacity)` |
 
 ### Combinaciones y big-M
@@ -128,6 +135,7 @@ Si la relajación es infactible o no acotada, el MILP también lo es y no se res
 |---|---|
 | **P-COP** | $COP_t = \eta^{Carnot}_{q}\cdot \dfrac{T^{sink}+273.15}{T^{sink}-T^{src}_t}$, acotado a $[1, COP^{max}]$. $T^{src}_t$ es la temperatura exterior (°C); $\eta^{Carnot}_q$ y $T^{sink}$ vienen del catálogo y el escenario. Si el usuario da una serie `cop` explícita, se usa esa. |
 | **P-ANN** | factor de anualidad $a_f$ (§2). |
+| **P-ANN-PRJ** | Con duración del proyecto $N$ (`economics.project_lifetime`, heredada de `project.yaml`): la unidad se compra en $t=0$ y se repone en $n_f, 2n_f, \dots$ mientras $k\,n_f < N$ ($K+1 = \lceil N/n_f\rceil$ compras); la parte no usada de la última unidad en $N$ se descuenta como valor residual lineal. $PV_f = \sum_{k=0}^{K}(1+r)^{-k n_f} - \dfrac{(K+1)n_f-N}{n_f}(1+r)^{-N}$ y $a^{prj}_f = PV_f\cdot a(r, N)$. Sustituye a $a_f$ en O-CAPEX y O-CAPEX-STO (también en el `offset` de coste fijo). Propiedades: $N = n_f$, $N = k\,n_f$ o $r = 0$ dan exactamente $a_f$; con $N < n_f$ el coste anual es mayor que $a_f$ (el capital neto del valor residual se recupera en menos años), y con $N$ no múltiplo de $n_f$ la última reposición se paga entera y solo se recupera su parte no usada (RC-13). El horizonte simulado sigue siendo un año ($w$ no cambia). |
 | **P-LEAP** | las series de 8784 h se recortan eliminando el 29 de febrero (con aviso). |
 
 ## 7. Postproceso (KPIs)
@@ -142,6 +150,7 @@ Si la relajación es infactible o no acotada, el MILP también lo es y no se res
 | K-SS | Autosuficiencia | 1 − importación de red / demanda eléctrica total (incluida la de conversores) |
 | K-CURT | Curtailment | $\sum(\overline{P}_f\pi_{f,t} - P_{f,t})\Delta t$ para las renovables curtailables |
 | K-FLH | Horas equivalentes | $\sum_t P_{f,t}\Delta t / (\overline{P}_f\, w)$ (h/a) para renovables, salidas de conversores y descarga de almacenamiento |
+| K-INV | Inversión inicial | $\sum c^{capex}\hat P + c^{fix} y$ en EUR (los términos de C-BUDGET), sin anualizar |
 | K-SLACK | Energía de holgura | $\sum \sigma\Delta t$ por bus. Si > 0, la ejecución es "no física" |
 | K-ABAT | Coste de abatimiento frente a una ejecución de referencia | $(C_s - C_{ref}) / (E_{ref} - E_s)$ en EUR/tCO2eq, con $C$ = K-COST anualizado sin el término O-CO2 y $E$ = K-CO2 anualizado. Indefinido si $|E_{ref} - E_s| \le 10^{-6}$ t. Se calcula al comparar (`api.abatement_costs`), no en cada ejecución |
 

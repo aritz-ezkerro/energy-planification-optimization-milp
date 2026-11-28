@@ -35,9 +35,14 @@ time:
 economics:
   discount_rate: 0.05
   co2_price: "80 EUR/t"
+  # project_lifetime: "25 a"    # P-ANN-PRJ; si falta, se hereda de project.yaml (lifetime)
 
 constraints:
   co2_cap: "1500 t"             # tCO2eq/año; null = sin tope (C-CO2)
+  co2_reduction: 0.4            # opcional: reducción frente al escenario actual (C-CO2-RED)
+  co2_reference: "2300 t"       #   emisiones anuales del escenario actual (obligatorio con co2_reduction)
+  max_investment: "2e6 EUR"     # opcional: presupuesto de inversión inicial (C-BUDGET)
+  min_self_sufficiency: 0.3     # opcional: autosuficiencia eléctrica mínima (C-SS)
 
 solver:
   name: highs                   # highs | gurobi
@@ -160,6 +165,47 @@ components:
 
 **`operation`:** `nonconvex` (bool), `min_load` (fracción), `startup_cost` (EUR/arranque), `max_startups` (por año; en horizontes más cortos se prorratea como ⌈w·N⌉, MATH_FORMULATION W-PRORATE).
 
+### 2.0 Proyecto (`project.yaml`, esquema 2, ADR 0008)
+
+```yaml
+schema_version: 2
+name: Barrio Norte              # nombre libre (la carpeta es su versión sin espacios)
+description: ''
+lifetime: 25.0 a                # duración del proyecto N (P-ANN-PRJ), común a todos los escenarios
+scale: district
+catalog: default
+reference_scenario: actual      # el «Escenario actual»: referencia de comparación (obligatorio)
+scenarios:                      # orden, título y descripción de cada escenarios/<id>.yaml
+  actual: {title: Escenario actual, description: Estado de partida}
+  futuro_2030: {title: Escenario futuro 2030, description: ''}
+```
+
+- Un `project.yaml` anterior (sin `schema_version`) se adapta al abrirlo (`api.migrate_project`): se registran sus escenarios y el primero pasa a ser el actual. Sin `lifetime`, el paso Proyecto queda incompleto.
+- Al cargar un escenario, `io` copia `lifetime` en `economics.project_lifetime` si el escenario no lo fija (`inherit_project_settings`); así lo usan también la CLI y las ejecuciones en segundo plano, y queda en `scenario.resolved.yaml`.
+
+### 2.0.1 Consumos (`scenarios/consumptions/<id>.yaml`)
+
+```yaml
+schema_version: 1
+entities:
+  - id: residencial_a           # identificador (se genera a partir del nombre)
+    name: Residencial tipo A
+    units: 25                   # nº de unidades iguales que representa
+    consumptions:
+      - id: calefaccion
+        name: Calefacción
+        group: consumo_residencial   # agrupación libre
+        carrier: heat_lt
+        annual: 9.0 MWh              # por unidad y año (kWh, MWh o GWh)
+        profile: calefaccion         # perfil de timeseries/profiles.parquet
+        # block: demanda_calor       # solo en consumos importados: id de su demanda
+```
+
+- **Perfiles** (`timeseries/profiles.parquet` + `.meta.yaml`, adimensionales): 8760 valores ≥ 0 que suman 1 (tolerancia 1e-6). La biblioteca por defecto es sintética (residencial, servicios, terciario, calefacción, refrigeración, ACS y plano). Se importan desde CSV o Excel (8784 valores: se quita el 29 de febrero), normalizándolos si se pide.
+- **Demanda horaria:** $D_t = A\cdot N\cdot p_t/\Delta t$ (MW), con $\sum_t D_t\Delta t = A N$. Cada consumo genera una demanda `dem_<entidad>_<consumo>` (o su `block`) en `components` con `profile: ts:<id>`, y su columna en la serie del escenario (fuente «Consumos: …»).
+- Cada consumo nuevo llega al diagrama con su propio bus (`bus_<entidad>_<consumo>`); el diagrama conserva el bus de los consumos que ya existían (aunque sea un grupo). Los ids generados se guardan en el diagrama (`consumptions:`) para saber qué borrar.
+- Un escenario anterior a ADR 0008 importa sus demandas al abrir el paso Consumos: una entidad «Consumos del escenario» con un consumo por demanda (anual = $\sum D_t\Delta t$, perfil = $D_t\Delta t/$anual), mismas ids y mismos valores horarios.
+
 ### 2.1 Diagrama del escenario (`scenarios/diagrams/<nombre>.yaml`)
 
 El editor del paso Escenario > Diagrama deriva `buses` y `components` del YAML anterior (un bloque es un bus o un componente, y una conexión es un campo de bus). El esquema no cambia. Lo que el YAML no puede guardar va en un fichero aparte, que la UI escribe junto al escenario:
@@ -171,7 +217,18 @@ order:                          # orden de los bloques dentro de cada columna (i
   load: [demanda_elec_res, demanda_calor, venta_red]
 drafts:                         # bloques sin conectar o que no pasan el esquema: NO están en el YAML
   - {id: venta_red, type: grid_export, price: ts:price_export, max_power: 1 MW}
+groups:                         # agrupaciones de vectores (ADR 0008)
+  grupo_heat_lt_1:              # bus del grupo, el que aparece en el YAML
+    members:                    # buses originales, tal como eran
+      - {id: bus_residencial_a_calefaccion, carrier: heat_lt}
+      - {id: bus_servicios_calor, carrier: heat_lt}
+    links:                      # a qué bus apuntaba cada conexión antes de fusionar
+      dem_residencial_a_calefaccion: {bus: bus_residencial_a_calefaccion}
+      dem_servicios_calor: {bus: bus_servicios_calor}
+consumptions: [dem_residencial_a_calefaccion, dem_servicios_calor]   # demandas generadas
 ```
+
+**Agrupar y disolver vectores.** Fusionar dos buses del mismo vector crea un bus de grupo que los sustituye en el YAML: todos sus consumos y tecnologías comparten un único balance (sigue siendo un solo nodo del modelo, C-BAL; no es una red multinodo). Disolver el grupo restaura los buses miembros y cada conexión a su bus original; una conexión creada después de fusionar vuelve al primer miembro. Eliminar un grupo lo disuelve.
 
 Reglas:
 - **Columnas:**
@@ -225,6 +282,18 @@ Reglas (`scenarios/overrides.py`):
 - Un barrido tiene `parameter`, `values` (al menos uno), `description` opcional y `overrides` comunes opcionales, que se aplican antes del parámetro. El punto `i` (base 0) se llama `<name>_<i+1>`, y sus ejecuciones llevan como variante `<name>: <parameter>=<valor>`.
 - Los errores de ruta se acumulan y se devuelven juntos. Después, el escenario resuelto pasa por la validación normal (esquema estricto, referencias, series...); en un barrido, cada error lleva delante el punto en el que ocurre.
 - Desde la UI, las variantes se guardan en `scenarios/variants/<name>.yaml` y los barridos en `scenarios/sweeps/<name>.yaml`. En la CLI: `milp-energy validate <fichero>` valida una variante o todos los puntos de un barrido; `milp-energy run <barrido> --point <i>` resuelve un punto, y `milp-energy sweep <barrido>` los resuelve todos.
+
+### 3.1 Variabilidad (`scenarios/variability/<id>.yaml`, ADR 0008)
+
+```yaml
+cases:
+  - {parameter: "components[red_elec].price", percent: -50}
+  - {parameter: "consumption:residencial_a/calefaccion", percent: 20}
+```
+
+- Cada caso cambia **un único** parámetro multiplicándolo por $1 + \%/100$ (> −100 %, ≠ 0). Parámetros: precios, factores de emisión, potencias máximas y capacidades de los componentes, CAPEX del catálogo (como `overrides`), precio y tope de CO₂, tasa de descuento, presupuesto, y consumos (`consumption:<entidad>/<consumo>` o `entity:<entidad>`).
+- Nombre automático: `variabilidad_<parámetro>_<±porcentaje>`, p. ej. `variabilidad_precio_red_electrica_-50`.
+- Al ejecutar, cada caso se reconstruye desde el escenario actual de su origen en `scenarios/variability/<id>/<caso>.yaml` (escenario completo). Si el parámetro es una serie (`ts:`), se escribe una copia escalada (`<columna>__var`) en `timeseries/variability/<id>/<caso>.parquet`. La ejecución lleva como variante el nombre del caso y queda asociada al escenario de origen por la carpeta.
 
 ## 4. Series temporales
 

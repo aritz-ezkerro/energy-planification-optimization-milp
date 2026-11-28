@@ -42,12 +42,18 @@ def scenario(
     co2_cap: float | None = None,
     slack: dict[str, Any] | None = None,
     timeseries: bool = False,
+    project_lifetime: float | None = None,
+    constraints: dict[str, Any] | None = None,
 ) -> Scenario:
     raw: dict[str, Any] = {
         "name": "reference_case",
         "time": {"periods": periods},
-        "economics": {"discount_rate": discount_rate, "co2_price": co2_price},
-        "constraints": {"co2_cap": co2_cap},
+        "economics": {
+            "discount_rate": discount_rate,
+            "co2_price": co2_price,
+            "project_lifetime": project_lifetime,
+        },
+        "constraints": {"co2_cap": co2_cap, **(constraints or {})},
         "solver": {"mip_gap": 0.0, "slack": slack or {}},
         "timeseries": "reference.parquet" if timeseries else None,
         "buses": [{"id": b, "carrier": c} for b, c in buses],

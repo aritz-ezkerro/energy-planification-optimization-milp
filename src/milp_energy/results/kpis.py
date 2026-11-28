@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from milp_energy.domain import Carrier, Scenario
-from milp_energy.results.checks import emissions, flow_capacities
+from milp_energy.results.checks import emissions, flow_capacities, investment_spend
 from milp_energy.solve import RawResults
 
 SLACK_KINDS = ("slack_shortage", "slack_excess")
@@ -284,6 +284,8 @@ def compute_kpis(
         "K-FLH": full_load_hours(raw),
         "K-SLACK": {"total_MWh": sum(slack.values()), "by_bus_MWh": slack},
         "demand_by_bus_MWh": demand,
+        #: K-INV: overnight investment in new capacity (EUR, not annualised; C-BUDGET terms).
+        "K-INV": investment_spend(raw),
         "objective_EUR": raw.objective,
     }
     ready: dict[str, Any] = _json_ready(kpis)

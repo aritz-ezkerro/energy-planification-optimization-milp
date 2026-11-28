@@ -1,6 +1,6 @@
 [project]
 name = "milp-energy"
-version = "0.0.1"
+version = "0.2.0"
 description = "Optimización MILP local de la descarbonización de sistemas energéticos (edificio y distrito) sobre oemof.solph"
 readme = "CLAUDE.md"
 requires-python = ">=3.12,<3.13"
@@ -59,6 +59,8 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "PTH", "C4", "PL"]
+# Typographic signs of the Spanish UI texts (×, −, ›) are intentional.
+allowed-confusables = ["×", "−", "›"]
 ignore = [
     "PLR0913",  # muchos argumentos: habitual en builders de componentes
     "PLR2004",  # números mágicos: los tests de referencia usan valores literales

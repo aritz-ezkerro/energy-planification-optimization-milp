@@ -8,7 +8,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from milp_energy.domain.components import Component, Identifier
 from milp_energy.domain.quantities import (
@@ -17,7 +17,9 @@ from milp_energy.domain.quantities import (
     Emissions,
     Fraction,
     Hours,
+    Money,
     Seconds,
+    Years,
 )
 
 SCHEMA_VERSION: Literal[1] = 1
@@ -58,11 +60,42 @@ class TimeConfig(_Strict):
 class Economics(_Strict):
     discount_rate: Fraction = 0.05
     co2_price: CostPerTonne = 0.0
+    #: Economic life of the project N in years (P-ANN-PRJ). ``None`` keeps the plain annuity over
+    #: each technology's lifetime (P-ANN). Shared by all scenarios of a project: when missing,
+    #: ``milp_energy.io`` copies it from ``project.yaml`` (``lifetime``). Not the simulated
+    #: horizon, which stays one year (``time.periods``).
+    project_lifetime: Years | None = None
 
 
 class Constraints(_Strict):
     #: Annual CO2eq cap in t (C-CO2); ``None`` disables it.
     co2_cap: Emissions | None = None
+    #: Required reduction of the annual emissions relative to ``co2_reference`` (C-CO2-RED).
+    co2_reduction: Fraction | None = None
+    #: Annual emissions of the reference scenario (t/a), taken from one of its valid runs.
+    co2_reference: Emissions | None = None
+    #: Overnight budget for new capacity, EUR (C-BUDGET). Not prorated.
+    max_investment: Money | None = None
+    #: Minimum electricity self-sufficiency 1 - import / consumption (C-SS), same as K-SS.
+    min_self_sufficiency: Fraction | None = None
+
+    @model_validator(mode="after")
+    def _check_reduction(self) -> Constraints:
+        if self.co2_reduction is not None and self.co2_reference is None:
+            raise ValueError(
+                "'co2_reduction' needs 'co2_reference' (annual emissions of the reference "
+                "scenario, from one of its valid runs)"
+            )
+        return self
+
+    def effective_co2_cap(self) -> float | None:
+        """Annual cap of C-CO2: the tighter of ``co2_cap`` and (1 - reduction)·reference."""
+        caps = []
+        if self.co2_cap is not None:
+            caps.append(self.co2_cap)
+        if self.co2_reduction is not None and self.co2_reference is not None:
+            caps.append((1.0 - self.co2_reduction) * self.co2_reference)
+        return min(caps) if caps else None
 
 
 class SlackConfig(_Strict):

@@ -9,7 +9,14 @@ from __future__ import annotations
 from typing import Any
 
 from milp_energy import defaults
-from milp_energy.scenarios.diagram import COLUMN_LABELS, COLUMNS, Diagram, DiagramReport, column_of
+from milp_energy.scenarios.diagram import (
+    COLUMN_LABELS,
+    COLUMNS,
+    Diagram,
+    DiagramReport,
+    column_of,
+    group_members,
+)
 from milp_energy.viz.figures import CATEGORICAL, CATEGORICAL_DARK
 from milp_energy.viz.topology import CARRIER_ORDER
 
@@ -48,8 +55,14 @@ def diagram_view(
     *,
     selected: str | None = None,
     dark: bool = False,
+    exclude_kinds: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """JSON-serialisable ``view`` for ``app/components/flow_editor.py``."""
+    """JSON-serialisable ``view`` for ``app/components/flow_editor.py``.
+
+    Vector groups are flagged (``group``, ``members``); demands generated from the consumptions
+    (``diagram.managed``) show their name and are ``locked`` (edited in Consumos). Palette
+    presets of ``exclude_kinds`` are left out.
+    """
     palette = CATEGORICAL_DARK if dark else CATEGORICAL
     carrier_color = {c: palette[i] for i, c in enumerate(CARRIER_ORDER)}
     buses = diagram.buses()
@@ -58,10 +71,18 @@ def diagram_view(
     blocks: list[dict[str, Any]] = []
     for column in COLUMNS:
         for b in diagram.column(column):
+            members = group_members(diagram, b.id) if b.is_bus else []
+            label = b.id
             if b.is_bus:
                 carrier = str(b.data.get("carrier", ""))
                 subtitle = CARRIER_LABELS.get(carrier, carrier)
+                if members:
+                    label = f"Grupo {subtitle} ({len(members)})"
+                    subtitle += " · " + ", ".join(members)
             else:
+                carrier = ""
+                if b.id in diagram.managed and b.data.get("description"):
+                    label = str(b.data["description"])
                 subtitle = TYPE_LABELS.get(b.kind, b.kind)
                 if b.data.get("technology"):
                     subtitle += f" · {b.data['technology']}"
@@ -69,12 +90,16 @@ def diagram_view(
                 {
                     "id": b.id,
                     "column": column,
-                    "label": b.id,
+                    "label": label,
                     "subtitle": subtitle,
                     "color": bus_color.get(b.id) if b.is_bus else None,
                     "ok": not problems.get(b.id),
                     "problems": list(problems.get(b.id, [])),
                     "kind": b.kind,
+                    "carrier": carrier,
+                    "group": bool(members),
+                    "members": members,
+                    "locked": b.id in diagram.managed,
                 }
             )
     edges = [
@@ -94,6 +119,7 @@ def diagram_view(
             "column": column_of(_preset_kind(spec)),
         }
         for key, spec in defaults.BLOCK_PRESETS.items()
+        if _preset_kind(spec) not in exclude_kinds
     ]
     return {
         "columns": [{"id": c, "label": COLUMN_LABELS[c]} for c in COLUMNS],

@@ -17,7 +17,9 @@ from milp_energy.solve import RawResults
 
 REL_TOL = 1e-6
 #: Checks whose failure means a compiler bug: the run is marked ``failed`` (VALIDATION_PLAN §2).
-FATAL_CHECKS = frozenset({"V-BAL", "V-STO", "V-CYC", "V-CAP", "V-CONV", "V-FIX", "V-OBJ", "V-CO2"})
+FATAL_CHECKS = frozenset(
+    {"V-BAL", "V-STO", "V-CYC", "V-CAP", "V-CONV", "V-FIX", "V-OBJ", "V-CO2", "V-BUDGET", "V-SS"}
+)
 
 
 @dataclass(frozen=True)
@@ -197,6 +199,44 @@ def check_co2(raw: RawResults) -> CheckResult:
     return CheckResult("V-CO2", excess <= tol, excess, tol, f"emissions {total:.6g} t")
 
 
+def investment_spend(raw: RawResults) -> float:
+    """Overnight spend on new capacity (EUR): sum new * capex + fixed cost if built."""
+    inv = raw.investments
+    if inv.empty or "overnight" not in inv.columns:
+        return 0.0
+    built = inv["installed"].fillna(False).astype(bool)
+    spend = (inv["new"] * inv["overnight"]).sum() + inv["overnight_fixed"][built].sum()
+    return float(spend)
+
+
+def check_budget(raw: RawResults) -> CheckResult:
+    """V-BUDGET: recomputed overnight investment <= max_investment (C-BUDGET)."""
+    if raw.max_investment is None:
+        return CheckResult("V-BUDGET", True, 0.0, 0.0, "no budget")
+    spend = investment_spend(raw)
+    tol = REL_TOL * max(1.0, raw.max_investment)
+    excess = max(0.0, spend - raw.max_investment)
+    return CheckResult("V-BUDGET", excess <= tol, excess, tol, f"investment {spend:.6g} EUR")
+
+
+def check_self_sufficiency(raw: RawResults) -> CheckResult:
+    """V-SS: grid import <= (1 - s) * (demand + converter input) on electricity buses (C-SS)."""
+    if raw.min_self_sufficiency is None:
+        return CheckResult("V-SS", True, 0.0, 0.0, "no target")
+    table = raw.flow_table
+    on_el = table["bus_id"].isin(raw.electricity_buses)
+
+    def energy(kinds: tuple[str, ...]) -> float:
+        cols = list(table.index[on_el & table["kind"].isin(kinds)])
+        return float(raw.flows[cols].to_numpy().sum() * raw.dt_h) if cols else 0.0
+
+    imported = energy(("grid_import",))
+    allowed = (1.0 - raw.min_self_sufficiency) * energy(("demand", "converter_input"))
+    tol = REL_TOL * max(1.0, allowed)
+    excess = max(0.0, imported - allowed)
+    return CheckResult("V-SS", excess <= tol, excess, tol, f"import {imported:.6g} MWh")
+
+
 def run_checks(raw: RawResults) -> list[CheckResult]:
     if not raw.has_solution:
         raise ValueError("no solution to check")
@@ -208,6 +248,8 @@ def run_checks(raw: RawResults) -> list[CheckResult]:
         check_fixed_profiles(raw),
         check_objective(raw),
         check_co2(raw),
+        check_budget(raw),
+        check_self_sufficiency(raw),
         check_slack(raw),
     ]
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,9 @@ import numpy as np
 import pandas as pd
 import pytest
 import yaml
+from streamlit.testing.v1 import AppTest
 
+from milp_energy import api
 from milp_energy.domain import ColumnMeta, Scenario, TimeSeriesMeta, TimeSeriesTable
 from milp_energy.io import save_timeseries
 
@@ -186,3 +189,27 @@ def write_project(root: Path, raw: dict[str, Any], table: TimeSeriesTable | None
 @pytest.fixture
 def project_scenario(tmp_path: Path, district_raw: dict[str, Any], table: TimeSeriesTable) -> Path:
     return write_project(tmp_path, district_raw, table)
+
+
+APP_DIR = Path(__file__).resolve().parents[1] / "app"
+
+
+def ui_page(name: str, project: Path | None = None, **state: Any) -> Any:
+    """Run one page of the guided UI (ADR 0008) through the app entry point with AppTest.
+
+    The project is adopted first (schema 2, a project lifetime) so its steps can unlock.
+    """
+    if str(APP_DIR) not in sys.path:
+        sys.path.insert(0, str(APP_DIR))
+    at = AppTest.from_file(str(APP_DIR / "streamlit_app.py"), default_timeout=90)
+    if project is not None:
+        settings = api.migrate_project(project)
+        if settings.lifetime is None:
+            api.update_settings(
+                project, name=settings.name, description=settings.description, lifetime_years=25
+            )
+        at.session_state["project"] = str(project)
+    for key, value in state.items():
+        at.session_state[key] = value
+    at.switch_page(f"views/{name.removesuffix('.py')}.py")
+    return at.run()

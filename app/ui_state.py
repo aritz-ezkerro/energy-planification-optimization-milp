@@ -1,6 +1,7 @@
-"""Shared UI state: selected project, job manager and cached run data.
+"""Shared UI state of the guided workflow (ADR 0008): selected project and scenario, step
+navigation, save status, job manager and cached run data.
 
-``st.session_state`` only holds ids (project path, run id), never model data
+``st.session_state`` only holds ids (project path, scenario id, run id), never model data
 (docs/ARCHITECTURE.md §5). Everything else is read through ``milp_energy.api``.
 """
 
@@ -15,15 +16,18 @@ import streamlit as st
 from milp_energy import api
 
 PROJECTS_DIR = Path(__file__).resolve().parents[1] / "projects"
+LOGO = Path(__file__).resolve().parent / "assets" / "logo.svg"
 PROJECT_KEY = "project"
 RUN_KEY = "run_id"
 SCENARIO_KEY = "scenario"
+PROJECT_QUERY = "proyecto"
+SCENARIO_QUERY = "escenario"
 STATUS_ICONS = {
     api.COMPLETE: ":material/check_circle:",
+    api.OPTIONAL: ":material/check_circle_outline:",
     api.INCOMPLETE: ":material/error:",
     api.PENDING: ":material/radio_button_unchecked:",
 }
-
 STATUS_LABELS = {
     "queued": "En cola",
     "running": "En ejecución",
@@ -35,58 +39,126 @@ STATUS_LABELS = {
     "cancelled": "Cancelada",
     "timeout": "Tiempo agotado",
 }
+#: Page file of every step, in the order of the workflow.
+PAGE_FILES = {
+    "inicio": "views/inicio.py",
+    "proyectos": "views/proyectos.py",
+    "proyecto": "views/proyecto.py",
+    "escenarios": "views/escenarios.py",
+    "consumos": "views/consumos.py",
+    "diseno": "views/diseno.py",
+    "restricciones": "views/restricciones.py",
+    "variabilidad": "views/variabilidad.py",
+    "ejecutar": "views/ejecutar.py",
+    "resultados": "views/resultados.py",
+    "comparar": "views/comparar.py",
+}
+FLOW = list(PAGE_FILES)
 
 
-def project_selector() -> None:
-    """Sidebar: choose a project folder (the session keeps only its path)."""
-    st.sidebar.header("Proyecto")
-    found = api.discover_projects(PROJECTS_DIR)
-    options = [str(p) for p in found]
-    current = st.session_state.get(PROJECT_KEY)
-    if current and current not in options:
-        options.append(current)
-    if not options:
-        st.sidebar.info(f"No hay proyectos en {PROJECTS_DIR}. Crea uno con `milp-energy init`.")
-        return
-    index = options.index(current) if current in options else 0
-    choice = st.sidebar.selectbox(
-        "Carpeta del proyecto", options, index=index, format_func=lambda p: Path(p).name
-    )
-    if choice != current:
-        st.session_state[PROJECT_KEY] = choice
-        st.session_state.pop(RUN_KEY, None)
-        st.session_state.pop(SCENARIO_KEY, None)
-    st.sidebar.caption(choice)
+# --- project and scenario ------------------------------------------------------------------------
+
+
+def open_project(root: Path) -> None:
+    """Make ``root`` the current project (migrated to schema 2) and go to its settings."""
+    api.migrate_project(root)
+    st.session_state[PROJECT_KEY] = str(root)
+    st.session_state.pop(RUN_KEY, None)
+    st.session_state.pop(SCENARIO_KEY, None)
+
+
+def close_project() -> None:
+    for key in (PROJECT_KEY, RUN_KEY, SCENARIO_KEY):
+        st.session_state.pop(key, None)
 
 
 def current_project() -> Path | None:
+    """The open project; after a page reload it is recovered from the URL (``?proyecto=``)."""
     value = st.session_state.get(PROJECT_KEY)
-    return Path(value) if value else None
+    if not value:
+        name = st.query_params.get(PROJECT_QUERY)
+        folder = PROJECTS_DIR / str(name) if name else None
+        if (
+            folder is not None
+            and folder.parent == PROJECTS_DIR
+            and (folder / "project.yaml").is_file()
+        ):
+            st.session_state[PROJECT_KEY] = value = str(folder)
+            st.session_state.setdefault(SCENARIO_KEY, st.query_params.get(SCENARIO_QUERY))
+    if value and (Path(value) / "project.yaml").is_file():
+        return Path(value)
+    return None
+
+
+def sync_url() -> None:
+    """Keep the open project and scenario in the URL so that a reload keeps working on them."""
+    project = current_project()
+    if project is None:
+        for key in (PROJECT_QUERY, SCENARIO_QUERY):
+            st.query_params.pop(key, None)
+        return
+    st.query_params[PROJECT_QUERY] = project.name
+    scenario = current_scenario_id(project)
+    if scenario:
+        st.query_params[SCENARIO_QUERY] = scenario
 
 
 def require_project() -> Path:
     project = current_project()
     if project is None:
-        st.info("Selecciona un proyecto en la barra lateral.")
+        st.info("Abre o crea un proyecto para continuar.", icon=":material/folder_open:")
+        if st.button("Ir a «Mis proyectos»", icon=":material/folder:"):
+            st.switch_page(PAGE_FILES["proyectos"])
         st.stop()
     assert project is not None
     return project
 
 
-def current_scenario(project: Path) -> Path | None:
-    """Scenario chosen in the Escenario page (session keeps its path); else the first one."""
-    scenarios = api.list_scenarios(project)
+def scenario_entries(project: Path) -> list[api.ScenarioEntry]:
+    try:
+        return api.list_scenario_entries(project)
+    except api.MilpEnergyError:
+        return []
+
+
+def current_scenario_id(project: Path) -> str | None:
+    """Scenario chosen in «Escenarios» (session keeps its id); else the reference one."""
+    entries = scenario_entries(project)
+    ids = [e.id for e in entries]
     value = st.session_state.get(SCENARIO_KEY)
-    if value and Path(value) in scenarios:
-        return Path(value)
-    return scenarios[0] if scenarios else None
+    if value in ids:
+        return str(value)
+    reference = next((e.id for e in entries if e.is_reference), None)
+    return reference or (ids[0] if ids else None)
+
+
+def current_scenario(project: Path) -> Path | None:
+    sid = current_scenario_id(project)
+    return api.scenario_file(project, sid) if sid else None
+
+
+def current_entry(project: Path) -> api.ScenarioEntry | None:
+    sid = current_scenario_id(project)
+    return next((e for e in scenario_entries(project) if e.id == sid), None)
+
+
+def require_scenario(project: Path) -> tuple[Path, api.ScenarioEntry]:
+    entry = current_entry(project)
+    if entry is None:
+        st.info("Crea o elige un escenario en «Escenarios».", icon=":material/layers:")
+        st.stop()
+    assert entry is not None
+    return entry.path, entry
+
+
+# --- steps ---------------------------------------------------------------------------------------
 
 
 def _mtime(path: Path) -> float:
     return path.stat().st_mtime if path.exists() else 0.0
 
 
-@st.cache_data(show_spinner=False, max_entries=32)
+@st.cache_data(show_spinner=False, max_entries=64)
 def _cached_steps(
     project: str | None, scenario: str | None, stamp: tuple[float, ...]
 ) -> dict[str, api.StepState]:
@@ -100,9 +172,8 @@ def steps() -> dict[str, api.StepState]:
     stamp: tuple[float, ...] = ()
     if project is not None:
         files = [project / "project.yaml", project / "runs.sqlite", project / "catalog.yaml"]
-        files += api.list_timeseries(project)
-        if scenario is not None:
-            files += [scenario, api.diagram_layout_path(scenario)]
+        files += sorted((project / "scenarios").rglob("*.yaml"))
+        files += sorted((project / "timeseries").glob("*.parquet"))
         stamp = (*(_mtime(p) for p in files), len(files))
     return _cached_steps(
         str(project) if project else None, str(scenario) if scenario else None, stamp
@@ -111,12 +182,15 @@ def steps() -> dict[str, api.StepState]:
 
 def require_step(key: str) -> api.StepState:
     """Stop the page when the step is locked, saying which step to complete first."""
-    state = steps()[key]
+    states = steps()
+    state = states[key]
     if not state.unlocked:
-        blocker = next(s for s in steps().values() if s.label == state.blocked_by)
+        blocker = next((s for s in states.values() if s.label == state.blocked_by), None)
         st.warning(f"Completa «{state.blocked_by}» para continuar.", icon=":material/lock:")
-        for item in blocker.missing:
+        for item in blocker.missing if blocker else []:
             st.markdown(f"- {item}")
+        if blocker is not None and st.button(f"Ir a «{blocker.label}»", icon=":material/undo:"):
+            st.switch_page(PAGE_FILES[blocker.key])
         st.stop()
     return state
 
@@ -125,6 +199,9 @@ def step_banner(state: api.StepState) -> None:
     """Status of a step at the top of its page: what is missing and what changed."""
     if state.status == api.COMPLETE:
         st.success("Paso completo.", icon=":material/check_circle:")
+        return
+    if state.status == api.OPTIONAL:
+        st.info("Paso opcional: puedes continuar sin añadir nada.", icon=":material/info:")
         return
     if state.changed:
         st.warning(
@@ -138,30 +215,152 @@ def step_banner(state: api.StepState) -> None:
             st.markdown(f"- {item}")
 
 
-def step_navigation(pages: dict[str, Any]) -> None:
-    """Sidebar links of the steps: locked steps are disabled with a tooltip."""
-    st.sidebar.header("Pasos")
-    for key, state in steps().items():
-        page = pages[key]
-        if state.unlocked:
-            icon = STATUS_ICONS[state.status]
-            help_text = "; ".join(state.missing[:3]) or None
-        else:
-            icon = ":material/lock:"
-            help_text = f"Completa {state.blocked_by} para continuar"
-        st.sidebar.page_link(
-            page, label=state.label, icon=icon, disabled=not state.unlocked, help=help_text
-        )
-        if state.unlocked and state.changed and state.status != api.COMPLETE:
-            st.sidebar.caption(f":orange[{state.label}: ha cambiado {', '.join(state.changed)}]")
+def page_header(key: str, title: str, *, scenario: api.ScenarioEntry | None = None) -> None:
+    """Title of a step page with the breadcrumb project › scenario."""
+    project = current_project()
+    crumbs = []
+    if project is not None:
+        try:
+            crumbs.append(f":material/folder: {api.read_settings(project).name}")
+        except api.MilpEnergyError:
+            crumbs.append(project.name)
+    if scenario is not None:
+        badge = " · :blue-badge[actual]" if scenario.is_reference else ""
+        crumbs.append(f":material/layers: {scenario.title}{badge}")
+    if crumbs:
+        st.caption("  ›  ".join(crumbs))
+    st.title(title)
+
+
+def nav_footer(key: str, *, next_label: str | None = None) -> None:
+    """«Anterior» and «Siguiente» buttons; «Siguiente» needs this step to be done."""
+    index = FLOW.index(key)
+    previous = FLOW[index - 1] if index > 0 else None
+    following = FLOW[index + 1] if index + 1 < len(FLOW) else None
+    states = steps()
+    st.divider()
+    left, middle, right = st.columns([1, 2, 1])
+    if (
+        previous is not None
+        and previous != "inicio"
+        and left.button("Anterior", icon=":material/arrow_back:", key=f"nav-prev-{key}")
+    ):
+        st.switch_page(PAGE_FILES[previous])
+    if following is None:
+        return
+    state = states.get(key)
+    blocked = state is not None and not state.done
+    target = states.get(following)
+    locked = target is not None and not target.unlocked
+    label = next_label or f"Siguiente: {target.label if target else following.capitalize()}"
+    if blocked and state is not None and state.missing:
+        middle.caption("Para continuar: " + "; ".join(state.missing[:2]))
+    if right.button(
+        label,
+        type="primary",
+        icon=":material/arrow_forward:",
+        disabled=blocked or locked,
+        key=f"nav-next-{key}",
+        width="stretch",
+    ):
+        st.switch_page(PAGE_FILES[following])
+
+
+# --- sidebar -------------------------------------------------------------------------------------
+
+_GROUPS: list[tuple[str, list[str]]] = [
+    ("Proyecto", ["proyecto", "escenarios"]),
+    (
+        "Escenario",
+        ["consumos", "diseno", "restricciones", "variabilidad", "ejecutar", "resultados"],
+    ),
+    ("Análisis del proyecto", ["comparar"]),
+]
+
+
+def sidebar(pages: dict[str, Any]) -> None:
+    """Project context, scenario switcher, the steps with their status and the save status."""
+    project = current_project()
+    sync_url()
+    with st.sidebar:
+        if LOGO.is_file():
+            st.logo(str(LOGO), size="large")
+        st.page_link(pages["proyectos"], label="Mis proyectos", icon=":material/folder:")
+        if project is None:
+            st.caption("Abre o crea un proyecto para ver sus pasos.")
+            return
+        try:
+            settings = api.read_settings(project)
+        except api.MilpEnergyError as exc:
+            st.error(str(exc))
+            return
+        st.markdown(f"**{settings.name}**")
+        _scenario_switcher(project)
+        states = steps()
+        for group, keys in _GROUPS:
+            entry = current_entry(project) if group == "Escenario" else None
+            st.caption((f"Escenario: {entry.title}" if entry else group).upper())
+            for key in keys:
+                state = states[key]
+                if state.unlocked:
+                    icon = STATUS_ICONS[state.status]
+                    help_text = "; ".join(state.missing[:3]) or None
+                else:
+                    icon = ":material/lock:"
+                    help_text = f"Completa {state.blocked_by} para continuar"
+                st.page_link(
+                    pages[key],
+                    label=state.label,
+                    icon=icon,
+                    disabled=not state.unlocked,
+                    help=help_text,
+                )
+        _save_status(project)
+        if st.button("Cerrar proyecto", icon=":material/logout:", width="stretch"):
+            close_project()
+            st.switch_page(PAGE_FILES["proyectos"])
+
+
+def _scenario_switcher(project: Path) -> None:
+    entries = scenario_entries(project)
+    if not entries:
+        return
+    ids = [e.id for e in entries]
+    titles = {e.id: e.title + (" (actual)" if e.is_reference else "") for e in entries}
+    current = current_scenario_id(project)
+    choice = st.selectbox(
+        "Escenario de trabajo",
+        ids,
+        index=ids.index(current) if current in ids else 0,
+        format_func=titles.__getitem__,
+        key=f"sidebar-scenario-{current}",
+    )
+    if choice != current:
+        st.session_state[SCENARIO_KEY] = choice
+        st.session_state.pop(RUN_KEY, None)
+        st.rerun()
+
+
+def _save_status(project: Path) -> None:
+    stamp = api.save_status(project)
+    text = stamp.strftime("%d/%m %H:%M:%S") if stamp else "—"
+    st.caption(
+        f":material/cloud_done: Guardado automático · último cambio {text}",
+        help=(
+            "Cada formulario se guarda en los ficheros del proyecto al pulsar su botón "
+            "«Guardar» o «Aplicar». Puedes cerrar la aplicación y continuar más tarde."
+        ),
+    )
+
+
+# --- runs ----------------------------------------------------------------------------------------
 
 
 @st.cache_resource
 def job_manager(project: str) -> Any:
     """One background job manager per project, alive across reruns (owns child processes).
 
-    It polls from its own thread, so queued runs (e.g. a sweep) keep starting while the user
-    is on any page.
+    It polls from its own thread, so queued runs keep starting while the user is on any page.
     """
     manager = api.job_manager(Path(project))
     manager.start_polling()

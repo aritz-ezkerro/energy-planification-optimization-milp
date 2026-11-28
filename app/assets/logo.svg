@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 64" role="img" aria-label="MILP Energy">
+  <title>MILP Energy</title>
+  <g transform="translate(4 4)">
+    <rect width="56" height="56" rx="14" fill="#1f6f5c"/>
+    <path d="M12 40 L22 26 L30 34 L44 14" fill="none" stroke="#f2c14e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="44" cy="14" r="5" fill="#f2c14e"/>
+    <rect x="10" y="44" width="36" height="4" rx="2" fill="#a7d7c5"/>
+  </g>
+  <text x="72" y="30" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#1f6f5c">MILP</text>
+  <text x="72" y="54" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="20" font-weight="500" fill="#6b7f78">Energy</text>
+</svg>

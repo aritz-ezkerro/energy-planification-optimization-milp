@@ -9,7 +9,8 @@ next rerun.
 
     columns:  [{"id": str, "label": str}]               # left to right
     blocks:   [{"id", "column", "label", "subtitle", "color" (str | None),
-                "ok": bool, "problems": [str], "kind": str}]  # order = order in column
+                "ok": bool, "problems": [str], "kind": str, "carrier": str,
+                "group": bool, "members": [str], "locked": bool}]  # order = order in column
     edges:    [{"source", "target", "bidirectional": bool, "color": str}]
     library:  [{"preset", "label", "group", "column"}]  # palette buttons
     selected: str | None
@@ -25,6 +26,10 @@ Actions (every one carries a random ``"nonce"`` so replays can be ignored)::
     {"op": "connect", "source": str, "target": str}
     {"op": "delete_block", "id": str}
     {"op": "delete_edge", "source": str, "target": str}
+    {"op": "merge", "source": str, "target": str}   # a bus dropped on a bus of its vector
+    {"op": "split", "id": str}                      # right click on a vector group
+
+``locked`` blocks (demands generated from Consumos) have no delete button.
 """
 
 from __future__ import annotations

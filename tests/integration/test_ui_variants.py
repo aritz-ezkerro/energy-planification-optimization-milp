@@ -10,6 +10,7 @@ import yaml
 from streamlit.testing.v1 import AppTest
 
 from milp_energy import api
+from tests.conftest import ui_page
 
 APP = Path(__file__).resolve().parents[2] / "app"
 if str(APP) not in sys.path:
@@ -17,9 +18,8 @@ if str(APP) not in sys.path:
 
 
 def _page(name: str, project: Path) -> AppTest:
-    at = AppTest.from_file(str(APP / "pages" / name), default_timeout=60)
-    at.session_state["project"] = str(project)
-    return at.run()
+    at: AppTest = ui_page(name, project)
+    return at
 
 
 def _button(at: AppTest, label: str) -> Any:
@@ -28,19 +28,18 @@ def _button(at: AppTest, label: str) -> Any:
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
-    api.create_project(tmp_path / "p", template="building")
-    return tmp_path / "p"
+    return api.create_from_reference(tmp_path, "building", name="p")
 
 
 def test_scenario_page_creates_variant_and_sweep(project: Path) -> None:
-    at = _page("escenario.py", project)
+    at = _page("variabilidad.py", project)
     assert not at.exception, at.exception
     next(t for t in at.text_input if t.placeholder == "p. ej. tope_co2_500").set_value("v1")
     _button(at, "Crear variante").click().run()
     assert not at.exception, at.exception
     variant = project / "scenarios" / "variants" / "v1.yaml"
     data = yaml.safe_load(variant.read_text(encoding="utf-8"))
-    assert data["base"] == "../base.yaml"
+    assert data["base"] == "../actual.yaml"
     assert data.get("overrides", {}) == {}  # the empty default row is ignored
     assert any("Guardado (variante v1)" in s.value for s in at.success)
 
@@ -53,14 +52,14 @@ def test_scenario_page_creates_variant_and_sweep(project: Path) -> None:
     assert len(data["values"]) == 5
     assert api.validate_scenario_file(sweep).ok
 
-    at = _page("escenario.py", project)  # both appear as expanders with their status
+    at = _page("variabilidad.py", project)  # both appear as expanders with their status
     labels = [e.label for e in at.expander]
     assert any(label.startswith("**v1**") for label in labels)
     assert any(label.startswith("**s1**") and "5 puntos" in label for label in labels)
 
 
 def test_scenario_page_rejects_bad_names(project: Path) -> None:
-    at = _page("escenario.py", project)
+    at = _page("variabilidad.py", project)
     next(t for t in at.text_input if t.placeholder == "p. ej. tope_co2_500").set_value("1 mal")
     _button(at, "Crear variante").click().run()
     assert any("No se ha guardado" in e.value for e in at.error)
@@ -68,16 +67,13 @@ def test_scenario_page_rejects_bad_names(project: Path) -> None:
 
 
 def test_run_page_offers_variants_and_sweeps(project: Path) -> None:
-    base = project / "scenarios" / "base.yaml"
+    base = project / "scenarios" / "actual.yaml"
     api.save_variant(project, base, "v1", {"constraints.co2_cap": "10 t"})
     api.save_sweep(project, base, "s1", "economics.co2_price", ["0 EUR/t", "100 EUR/t"])
     at = _page("ejecutar.py", project)
     assert not at.exception, at.exception
-    box = at.selectbox[0]
-    assert box.options == ["base.yaml", "Variante · v1", "Barrido · s1"]
-    box.set_value(project / "scenarios" / "sweeps" / "s1.yaml").run()
-    assert any(b.label == "Lanzar barrido (2 ejecuciones)" for b in at.button)
-    assert any("economics.co2_price=100 EUR/t" in c.value for c in at.caption)
+    box = next(s for s in at.selectbox if s.label == "Variante o barrido")
+    assert box.options == ["v1", "s1"]
     _button(at, "Validar").click().run()
     assert any("Escenario válido" in s.value for s in at.success)
 

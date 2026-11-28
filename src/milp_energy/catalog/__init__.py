@@ -5,6 +5,7 @@ from milp_energy.catalog.core import (
     annuity_factor,
     default_catalog_path,
     load_catalog,
+    project_annuity_factor,
     resolve_technology,
 )
 
@@ -13,5 +14,6 @@ __all__ = [
     "annuity_factor",
     "default_catalog_path",
     "load_catalog",
+    "project_annuity_factor",
     "resolve_technology",
 ]

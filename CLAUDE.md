@@ -2,7 +2,7 @@
 
 Aplicación local en Python para optimizar la descarbonización de sistemas energéticos (edificio y distrito) mediante MILP, usando `oemof.solph` como motor de formulación y HiGHS como solver por defecto.
 
-**Estado actual:** Fases 0 a 5 completadas (dominio, unidades, catálogo y series; compilador y resolución con arranque MIP; comprobaciones V-*; KPIs, persistencia, ejecuciones en segundo plano, CLI y demos; UI Streamlit de pasos encadenados (ADR 0007): Proyecto → Entradas (series + catálogo) → Escenario (con editor de diagrama) → Ejecutar → Resultados con Sankey y Comparar, con valores por defecto en `defaults.py`; variantes y barridos por ruta con coste de abatimiento; propiedades PR-1 a PR-4): **MVP completo**. Siguiente: Fase 6+ (post-MVP, orden por decidir). Consulta `ROADMAP.md`.
+**Estado actual (v0.2):** asistente guiado de ADR 0008 (Inicio → Mis proyectos → Proyecto → Escenarios → Consumos → Diseño → Restricciones → Variabilidad → Ejecutar → Resultados → Comparar escenarios; `workspace.py`; P-ANN-PRJ, C-BUDGET, C-SS, C-CO2-RED). Antes: Fases 0 a 5 completadas (dominio, unidades, catálogo y series; compilador y resolución con arranque MIP; comprobaciones V-*; KPIs, persistencia, ejecuciones en segundo plano, CLI y demos; UI Streamlit de pasos encadenados (ADR 0007): Proyecto → Entradas (series + catálogo) → Escenario (con editor de diagrama) → Ejecutar → Resultados con Sankey y Comparar, con valores por defecto en `defaults.py`; variantes y barridos por ruta con coste de abatimiento; propiedades PR-1 a PR-4): **MVP completo**. Siguiente: Fase 6+ (post-MVP, orden por decidir). Consulta `ROADMAP.md`.
 
 <!-- BEGIN RESUMEN: CONTEXTO METODOLÓGICO -->
 
@@ -14,17 +14,19 @@ Minimizar el coste total anualizado (inversión + operación + CO₂) de un edif
 1. Sistema y escenario (buses por vector, componentes, horizonte, economía).
 2. Datos: series horarias del usuario (o sintéticas en los demos) y catálogo (provisional), en unidades internas.
 3. Validación previa (topología, rangos, coherencia, no acotación).
-4. Preprocesado: anualidad P-ANN, COP de Carnot P-COP y prorrateo W-PRORATE ($w=|T|\Delta t/8760$).
+4. Preprocesado: anualidad P-ANN (o P-ANN-PRJ con la duración del proyecto), COP de Carnot P-COP y prorrateo W-PRORATE ($w=|T|\Delta t/8760$).
 5. MILP: objetivo O-* y restricciones C-* (`docs/MATH_FORMULATION.md`).
 6. Resolución con HiGHS (gap 1 %), con arranque MIP desde la relajación LP (S-WARM); si es infactible, se reintenta con holguras para diagnosticar.
 7. Verificación V-* → 8. KPIs K-* (LCOE y LCOH por el método de la energía).
 9. Escenarios: variantes y barridos (overrides por ruta sobre un base, resueltos antes de la fase 2) y comparación con K-ABAT.
-10. Transversal: casos analíticos RC-1 a RC-12, propiedades PR-1 a PR-4 y benchmarks de los demos.
+10. Transversal: casos analíticos RC-1 a RC-15, propiedades PR-1 a PR-4 y benchmarks de los demos.
 
 ### Procedimientos y criterios esenciales
 - Las fórmulas de `MATH_FORMULATION.md` son la referencia: no se cambian sin actualizar el documento y añadir un RC.
+- La duración del proyecto (`project.yaml: lifetime`) se hereda en cada escenario y anualiza con P-ANN-PRJ (reposiciones y valor residual); no es el horizonte simulado.
 - Los términos anuales y el tope de CO₂ se multiplican por $w$; `max_startups` pasa a $\lceil w N\rceil$; $u_{-1}=0$.
 - La holgura está desactivada por defecto: solo entra al reintentar un modelo infactible (ADR 0006).
+- Restricciones opcionales por escenario: C-CO2 (con reducción C-CO2-RED frente al escenario actual), C-BUDGET (inversión inicial) y C-SS (autosuficiencia eléctrica).
 - Todas las V-* son fatales salvo V-SLACK, que marca la ejecución como «no física».
 - K-COST $= Z -$ O-SLACK $+$ O-FOM-EX; $\sum_b \lambda_b D_b =$ K-COST.
 - K-ABAT usa el coste anualizado sin O-CO2, para comparar escenarios con precios de CO₂ distintos.
@@ -116,9 +118,10 @@ src/milp_energy/
   scenarios/   # plantillas con datos sintéticos (templates.py); overrides y barridos (fase 5)
   jobs/        # procesos hijo (manager.py) y registro de ejecuciones runs.sqlite (registry.py)
   viz/         # funciones puras que devuelven figuras Plotly
+  workspace.py # ficheros del proyecto del asistente: escenarios, consumos, perfiles, variabilidad (ADR 0008)
   api.py       # fachada de servicios que usan la CLI y la UI
   cli.py       # typer
-app/           # Streamlit (solo llama a milp_energy.api)
+app/           # Streamlit (solo llama a milp_energy.api); vistas en app/views/ (no pages/)
 projects/      # proyectos del usuario: scenarios/, timeseries/, results/
 tests/         # unit/, integration/, reference_cases/
 docs/

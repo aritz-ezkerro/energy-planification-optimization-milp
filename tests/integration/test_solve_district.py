@@ -38,6 +38,8 @@ def test_district_solves_and_passes_all_checks(solved: tuple[RawResults, Path]) 
         "V-FIX",
         "V-OBJ",
         "V-CO2",
+        "V-BUDGET",
+        "V-SS",
         "V-SLACK",
     }
     assert all(r.ok for r in results)

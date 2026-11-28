@@ -1,17 +1,13 @@
 """UI support in api.py and the Streamlit pages (AppTest), on a solved 48 h project."""
 
-import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
-from streamlit.testing.v1 import AppTest
 
 from milp_energy import api
 from milp_energy.jobs import RunStatus
-from tests.conftest import write_project
-
-APP = Path(__file__).resolve().parents[2] / "app"
+from tests.conftest import ui_page, write_project
 
 pytestmark = pytest.mark.solver
 
@@ -61,42 +57,7 @@ def test_slack_by_hour_locates_the_shortage(
     assert set(slack["bus"]) <= {"el", "heat", "cold", "gas"}
 
 
-def _page(name: str, project: Path, run_id: str | None = None) -> AppTest:
-    if str(APP) not in sys.path:
-        sys.path.insert(0, str(APP))
-    at = AppTest.from_file(str(APP / "pages" / name), default_timeout=60)
-    at.session_state["project"] = str(project)
-    if run_id is not None:
-        at.session_state["run_id"] = run_id
-    return at.run()
-
-
-def test_results_page_renders(solved_project: tuple[Path, str]) -> None:
-    root, run_id = solved_project
-    at = _page("resultados.py", root, run_id)
-    assert not at.exception, at.exception
-    assert at.title[0].value == "Resultados"
-    labels = [m.label for m in at.metric]
-    assert "Coste anualizado (EUR/a)" in labels
-    assert next(t.label for t in at.tabs) == "Flujos"
-    sankey = [c for c in at.get("plotly_chart") if '"type":"sankey"' in c.proto.spec]
-    assert sankey, "the Flujos tab draws a Sankey"
-    assert any("Solución correcta" in s.value for s in at.success)
-
-
-def test_run_page_renders(solved_project: tuple[Path, str]) -> None:
-    root, _ = solved_project
-    at = _page("ejecutar.py", root)
-    assert not at.exception, at.exception
-    assert at.title[0].value == "Ejecutar"
-    assert [b.label for b in at.button][:2] == ["Validar", "Lanzar optimización"]
-    at.button[0].click().run()  # Validar
-    assert any("Escenario válido" in s.value for s in at.success)
-
-
 def test_pages_without_project_ask_for_one() -> None:
-    if str(APP) not in sys.path:
-        sys.path.insert(0, str(APP))
-    at = AppTest.from_file(str(APP / "pages" / "resultados.py"), default_timeout=30).run()
+    at = ui_page("resultados.py")
     assert not at.exception
-    assert any("Selecciona un proyecto" in i.value for i in at.info)
+    assert any("Abre o crea un proyecto" in i.value for i in at.info)

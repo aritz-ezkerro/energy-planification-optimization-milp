@@ -38,7 +38,9 @@ FASE 10 (transversal). Validación del método: casos analíticos (RC-*), propie
 
 **Procedimiento:** se definen los **buses** (nodos de balance), cada uno con un vector energético (electricidad, calor de baja temperatura, frío, gas natural). Después se conectan los **componentes**: importación y exportación de red, suministro de combustible, renovables, conversores (bomba de calor, caldera, resistencia, enfriadora, CHP), almacenamientos y demandas. A cada componente se le asigna una capacidad existente, o invertible hasta un máximo, y opcionalmente una operación on/off con carga mínima y arranques. Por último se fijan el horizonte (8760 pasos de 1 h), la tasa de descuento $r$, el precio del CO₂ y el tope anual de emisiones.
 
-**Información utilizada:** escenario YAML definido por el usuario. Cada magnitud lleva su unidad explícita.
+**Proyecto y escenarios (ADR 0008):** un proyecto fija los parámetros comunes (nombre, descripción y duración en años) y contiene varios escenarios, uno de ellos el «Escenario actual», que es la referencia de las comparaciones. En cada escenario, primero se recogen los **consumos** (entidades que representan $N$ unidades iguales, con consumos de un vector, un valor anual $A$ por unidad y un perfil horario normalizado $p_t$, $\sum p_t = 1$), que generan demandas $D_t = A N p_t/\Delta t$; después se diseña el suministro. Cada consumo llega con su propio bus, y varios buses del mismo vector se pueden **agrupar** en uno (o disolver el grupo) para que compartan un sistema; sigue siendo un modelo de un solo nodo.
+
+**Información utilizada:** escenario YAML definido por el usuario (o generado por el asistente). Cada magnitud lleva su unidad explícita.
 
 **Variantes y barridos:** un escenario derivado declara un escenario `base` y lo modifica por rutas de campo, p. ej. `constraints.co2_cap` o `components[pv].capacity.max`:
 - una **variante** aplica un conjunto de cambios;
@@ -102,6 +104,7 @@ Cada escenario derivado se resuelve a un escenario completo antes de la fase 2, 
 **Fórmulas:**
 
 - **Factor de anualidad (P-ANN):** $a = \dfrac{r(1+r)^n}{(1+r)^n-1}$ (si $r=0$: $1/n$), con $n$ la vida útil en años.
+- **Duración del proyecto (P-ANN-PRJ):** con duración $N$ (heredada de `project.yaml`), la inversión se repone cada $n$ años dentro de $N$ y la parte no usada de la última unidad se descuenta como valor residual lineal: $a^{prj} = \big[\sum_{k=0}^{K}(1+r)^{-kn} - \tfrac{(K+1)n-N}{n}(1+r)^{-N}\big]\,a(r,N)$. Con $N$ múltiplo de $n$ o $r=0$ coincide con P-ANN. No cambia el horizonte simulado (un año).
 - **COP horario de la bomba de calor (P-COP):** $COP_t = \eta^{Carnot}\,\dfrac{T^{sink}+273.15}{T^{sink}-T^{ext}_t}$, acotado a $[1, COP^{max}]$. Si el usuario da una serie de COP, se usa esa.
 - **Prorrateo (W-PRORATE):** $w = |T|\,\Delta t/8760$. Los costes anuales (capital, O&M fijo y coste fijo de inversión) y el tope de CO₂ se multiplican por $w$, y el máximo de arranques anual pasa a $\lceil w\,N^{start}\rceil$. Con un año completo, $w=1$.
 
@@ -135,7 +138,9 @@ El término de capital tiene la misma forma para la energía de los almacenamien
 | C-INV / C-INV-NC | $0\le\hat P_f\le\overline{P}^{max}_f$; si hay tamaño mínimo o coste fijo: $\overline{P}^{min}_f y_f\le\hat P_f\le\overline{P}^{max}_f y_f$ |
 | C-OP-NC | $\underline{u}_f\overline{P}_f u_{f,t}\le P_{f,t}\le\overline{P}_f u_{f,t}$; $v_{f,t}\ge u_{f,t}-u_{f,t-1}$ con $u_{f,-1}=0$ |
 | C-STO | $E_{t}=E_{t-1}(1-\lambda)^{\Delta t}+\eta^c P^c_t\Delta t - P^d_t\Delta t/\eta^d$; $\underline e\,\overline E\le E_t\le\overline E$; ciclo anual cerrado $E_{T-1}=E_{-1}$; potencia = C-rate × energía |
-| C-CO2 | $\sum_{t,f}e_{f,t}P_{f,t}\Delta t\le w\,\overline E^{CO_2}$ |
+| C-CO2 | $\sum_{t,f}e_{f,t}P_{f,t}\Delta t\le w\,\overline E^{CO_2}$; con reducción $\rho$ frente al escenario actual (C-CO2-RED), el tope es $\min(\overline E^{CO_2}, (1-\rho)E^{ref})$ |
+| C-BUDGET | $\sum c^{capex}\hat P + \sum c^{fix} y \le B$ (inversión inicial, sin anualizar) |
+| C-SS | importación de red $\le (1-s^{min})\times$ consumo eléctrico (demandas + conversores), es decir, K-SS $\ge s^{min}$ |
 
 **Criterios:**
 
@@ -178,6 +183,7 @@ El término de capital tiene la misma forma para la energía de los almacenamien
 | V-CONV / V-FIX | conversión con $\eta$ y perfiles fijos | 1e-6 · máx(1, pico) |
 | V-OBJ | objetivo recalculado = objetivo del solver | 1e-6 relativo |
 | V-CO2 | emisiones ≤ tope | 1e-6 relativo |
+| V-BUDGET / V-SS | inversión ≤ presupuesto; importación ≤ (1 − s)·consumo | 1e-6 relativo |
 | V-SLACK | holgura total ≤ 1e-6 MWh (informativa) | – |
 
 **Criterio:** cualquier fallo, salvo V-SLACK, invalida la ejecución (`failed`). Si V-SLACK falla, la solución se marca como «no física» (`succeeded_with_slack`).
@@ -216,13 +222,15 @@ El término de capital tiene la misma forma para la energía de los almacenamien
    - $E$ es el K-CO2 anualizado.
    - Queda indefinido si $|E_{ref}-E_s|\le 10^{-6}$ t.
 
+**Variabilidad (ADR 0008):** un caso cambia un único parámetro (precio, consumo, CAPEX, capacidad, CO₂…) en un porcentaje; se resuelve como un escenario completo y sus KPIs se comparan con el resultado base del escenario de origen. La comparación de escenarios del proyecto usa la última ejecución válida de cada uno, con el escenario actual como referencia de K-ABAT.
+
 **Resultado:** una tabla comparativa de escenarios y la relación coste–emisiones. Un barrido de precio de CO₂ da puntos de esa curva y sus costes de abatimiento medios.
 
 ### FASE 10 (transversal). Validación del método
 
 **Objetivo:** demostrar que el modelo reproduce resultados conocidos.
 
-**Procedimiento:** doce **casos de referencia** con solución analítica (RC-1 a RC-12), resueltos con gap 0 y con todas las V-* activas:
+**Procedimiento:** quince **casos de referencia** con solución analítica (RC-1 a RC-15), resueltos con gap 0 y con todas las V-* activas:
 
 - solo red;
 - umbral de rentabilidad FV;
@@ -235,7 +243,10 @@ El término de capital tiene la misma forma para la energía de los almacenamien
 - almacenamiento no convexo con $w<1$;
 - arranques prorrateados;
 - CHP invertible;
-- holgura frente a inversión.
+- holgura frente a inversión;
+- duración del proyecto (P-ANN-PRJ);
+- presupuesto de inversión;
+- autosuficiencia mínima.
 
 Además, una identidad de control para el método de la energía y **benchmarks** con los demos de 8760 h (objetivo: menos de 10 min y gap ≤ 1 %).
 

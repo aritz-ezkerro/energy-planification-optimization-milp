@@ -24,6 +24,12 @@ Herramienta local que permite definir un sistema energético (edificio o distrit
 | UC-7 | Crear variantes del escenario base (overrides) y barridos paramétricos, y compararlos. |
 | UC-8 | Diagnosticar un escenario infactible: qué bus y qué horas tienen déficit o exceso. |
 | UC-9 | Exportar resultados (Excel, Parquet, `.lp`, manifest). |
+| UC-10 | (v0.2, ADR 0008) Abrir un proyecto existente, crear uno nuevo o copiar uno de referencia, y fijar sus parámetros comunes (nombre, descripción, duración en años). |
+| UC-11 | Gestionar escenarios (escenario actual obligatorio como referencia, crear, duplicar, editar, eliminar). |
+| UC-12 | Introducir consumos por entidades (con nº de unidades iguales), agrupaciones y consumos con vector, valor anual y perfil horario normalizado. |
+| UC-13 | Agrupar y disolver vectores en el diseño del sistema para que varios consumos compartan un suministro. |
+| UC-14 | Fijar restricciones por escenario: presupuesto de inversión, autosuficiencia eléctrica mínima, tope o reducción de CO₂. |
+| UC-15 | Analizar la variabilidad de un parámetro (± %) y ver sus resultados por separado; comparar los escenarios simulados del proyecto. |
 
 ## 4. Alcance
 

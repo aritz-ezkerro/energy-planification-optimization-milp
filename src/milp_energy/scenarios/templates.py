@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from milp_energy import defaults
@@ -362,3 +363,25 @@ def _pv(existing: str, maximum: str) -> dict[str, Any]:
 
 def _demand(column: str, bus: str, component_id: str | None = None) -> dict[str, Any]:
     return {"id": component_id or column, "type": "demand", "bus": bus, "profile": f"ts:{column}"}
+
+
+def default_profiles(*, seed: int = 42) -> dict[str, npt.NDArray[np.float64]]:
+    """Normalised hourly profiles (8760 values summing to 1) for the project library.
+
+    Shapes of the synthetic template series (same seed, Mediterranean climate), plus domestic
+    hot water and a flat profile. Synthetic: replace them with measured profiles when known.
+    """
+    community = synthetic_timeseries("community", seed=seed).data
+    district = synthetic_timeseries("district", seed=seed).data
+    hod = np.arange(8760) % 24
+    dhw = 0.4 + np.exp(-(((hod - 7.5) / 1.5) ** 2)) + 0.8 * np.exp(-(((hod - 20.5) / 2.0) ** 2))
+    shapes = {
+        "electricidad_residencial": community["demand_el_res"].to_numpy(),
+        "electricidad_servicios": community["demand_el_serv"].to_numpy(),
+        "electricidad_terciario": district["demand_el"].to_numpy(),
+        "calefaccion": district["demand_heat"].to_numpy(),
+        "refrigeracion": district["demand_cold"].to_numpy(),
+        "acs": dhw,
+        "plano": np.ones(8760),
+    }
+    return {name: np.asarray(v, dtype=np.float64) / float(np.sum(v)) for name, v in shapes.items()}

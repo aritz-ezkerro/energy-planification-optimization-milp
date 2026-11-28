@@ -22,7 +22,9 @@ Marcadores de pytest: `solver`, `slow`. La CI y los pre-commit rápidos ejecutan
 | V-CONV | Salidas de cada conversor = $\eta \cdot$ entrada (C-CONV) | ≤ 1e-6 · máx(1, pico) MW |
 | V-FIX | Flujos fijos (demandas, renovables no curtailables) = perfil (C-FIX) | ≤ 1e-6 · máx(1, pico) MW |
 | V-OBJ | Objetivo recalculado desde los resultados (costes de `costs.parquet`) = objetivo del solver | ≤ 1e-6 relativo |
-| V-CO2 | Emisiones recalculadas ≤ tope | ≤ 1e-6 relativo |
+| V-CO2 | Emisiones recalculadas ≤ tope (efectivo, con C-CO2-RED) | ≤ 1e-6 relativo |
+| V-BUDGET | Inversión inicial recalculada (capacidad nueva × CAPEX + costes fijos de lo instalado) ≤ presupuesto (C-BUDGET) | ≤ 1e-6 · máx(1, B) |
+| V-SS | Importación ≤ (1 − s) · consumo eléctrico, recalculado desde los flujos (C-SS) | ≤ 1e-6 · máx(1, consumo) |
 | V-SLACK | Holgura total > 1e-6 MWh → estado `succeeded_with_slack` (informativa, no hace fallar la ejecución) | – |
 
 Todas salvo V-SLACK son **fatales** (`results.FATAL_CHECKS`): si falla una, la ejecución se marca como `failed` (posible error del compilador) y se conservan todos los ficheros para depurar.
@@ -44,6 +46,9 @@ Parámetros redondos y `mip_gap = 0`. Cada caso es un test de Python en `tests/r
 | **RC-9** Almacenamiento con inversión no convexa | Como RC-3 (48 h, $w$ = 48/8760) con energía invertible hasta 5 MWh, CAPEX de 1000 €/MWh y 500 €/MW (descarga, C-rate 1) y coste fijo $F$ | $F$ = 1000 → se instalan 5 MWh y el objetivo es −5·315,56 + (5·1500 + 1000)·$w$ = −1531,20 €. $F$ = 400 000 → no se instala (objetivo 0), aunque un LP sí lo haría |
 | **RC-10** Arranques | 48 h. Calor de 1 MW en 4 bloques de 6 h separados por 6 h sin demanda; caldera A (η 0,9, min_load 0,5, 10 €/arranque) y caldera B de respaldo (η 0,5); gas a 30 €/MWh | A arranca 4 veces (también en $t=0$, porque $u_{-1}=0$) y el coste es 4·(6·30/0,9 + 10) = 840 €. Con `max_startups` 547/año → ⌈547·48/8760⌉ = 3 arranques: un bloque lo cubre B y el coste es 990 € |
 | **RC-11** CHP con inversión no convexa | Como RC-8, pero la CHP es invertible (máx. 3 MW, CAPEX 100 000 €/MW, coste fijo $F$, min_load 0,4, 50 €/arranque), con caldera de respaldo (η 0,9) | $F$ = 50 000 → se instala 1 MW, que funciona a plena carga, con un arranque: 2526,32 + 150 000·$w$ + 50 €. $F$ = 2·10⁶ → no se instala: red + caldera = 10 919,30 € |
+| **RC-13** Duración del proyecto (P-ANN-PRJ) | 24 h. Fuente firme (perfil 1) invertible de 1000 €/MW, vida útil 20 a, fom 0, $r$ = 5 %, que debe cubrir 1 MW | Objetivo = 1000·$a^{prj}$·$w$ para $N$ = —, 10 y 40 a; además, identidades de P-ANN-PRJ: $N=n$, $N=k\,n$ y $r=0$ dan P-ANN, y dos valores calculados a mano ($n$=20, $N$=10; $n$=15, $N$=20) |
+| **RC-14** Presupuesto (C-BUDGET) | 48 h. Red a 100 €/MWh, demanda de 1 MW, FV (CF 0,5 en horas pares) a 100 000 €/MW con vida 1 a y $r$=0 | Sin presupuesto se instalan 2 MW; con $B$ = 150 000 € se instalan 1,5 MW, la inversión es exactamente $B$ y el objetivo 4800 − 1,5·1200 + 150 000·$w$ |
+| **RC-15** Autosuficiencia (C-SS) | Como RC-14 con FV a 300 000 €/MW (no rentable) | Sin objetivo no se instala; con $s^{min}$ = 25 % la importación queda en 36 MWh, se instala 1 MW y el objetivo es 3600 + 300 000·$w$ |
 | **RC-12** Holgura frente a inversión | 8760 h. Demanda de 1 MW con un pico de 2 MW en una hora, red limitada a 1 MW y un generador invertible (perfil 1 solo en esa hora) con 150 000 €/(MW·a) | Con la configuración por defecto (holgura desactivada y `auto_retry`) se instala 1 MW y el coste es 1 026 000 €, sin holgura. Con la holgura activada desde el inicio, el solver prefiere la holgura (10⁵ €), y por eso la validación lo avisa |
 
 ## 4. Propiedades (`hypothesis`, problemas pequeños de 48 h y LP)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from importlib.resources import as_file, files
 from pathlib import Path
 from typing import Any
@@ -81,9 +82,40 @@ def annuity_factor(discount_rate: float, lifetime: float) -> float:
     return discount_rate * growth / (growth - 1.0)
 
 
-def annualised_cost(capex: float, fom: float, discount_rate: float, lifetime: float) -> float:
-    """Annual cost per unit of capacity: a·capex + fom·capex (solph ``ep_costs``, O-CAPEX)."""
-    return capex * (annuity_factor(discount_rate, lifetime) + fom)
+def project_annuity_factor(
+    discount_rate: float, lifetime: float, project_lifetime: float | None = None
+) -> float:
+    """P-ANN-PRJ: equivalent annual capital cost per EUR invested over a project of N years.
+
+    The unit is bought at t = 0 and replaced at n, 2n, ... while k·n < N; the unused share of
+    the last unit at N is credited as a straight-line residual value. The present value
+    PV = sum_k (1+r)^(-k n) - ((K+1)n - N)/n · (1+r)^(-N) is spread over N years with P-ANN:
+    a_prj = PV · a(r, N). With ``project_lifetime`` = ``None`` (or N = n) it is P-ANN.
+    """
+    if project_lifetime is None:
+        return annuity_factor(discount_rate, lifetime)
+    if lifetime <= 0 or project_lifetime <= 0:
+        raise ValueError("lifetime and project_lifetime must be positive")
+    big_n, n, r = project_lifetime, lifetime, discount_rate
+    purchases = max(1, math.ceil(big_n / n - 1e-12))  # K + 1 purchases at 0, n, ..., K n
+    present = sum(float((1.0 + r) ** (-k * n)) for k in range(purchases))
+    residual = (purchases * n - big_n) / n
+    present -= residual * float((1.0 + r) ** (-big_n))
+    return present * annuity_factor(r, big_n)
+
+
+def annualised_cost(
+    capex: float,
+    fom: float,
+    discount_rate: float,
+    lifetime: float,
+    project_lifetime: float | None = None,
+) -> float:
+    """Annual cost per unit of capacity: a·capex + fom·capex (solph ``ep_costs``, O-CAPEX).
+
+    ``a`` is P-ANN, or P-ANN-PRJ when the project lifetime is given.
+    """
+    return capex * (project_annuity_factor(discount_rate, lifetime, project_lifetime) + fom)
 
 
 def _loc(loc: tuple[Any, ...]) -> str:

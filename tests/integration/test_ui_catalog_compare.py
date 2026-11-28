@@ -14,7 +14,7 @@ from milp_energy import api, viz
 from milp_energy.catalog import annuity_factor, load_catalog
 from milp_energy.domain.catalog import REQUIRED_FIELDS
 from milp_energy.jobs import RunStatus
-from tests.conftest import write_project
+from tests.conftest import ui_page, write_project
 
 APP = Path(__file__).resolve().parents[2] / "app"
 if str(APP) not in sys.path:
@@ -23,8 +23,11 @@ if str(APP) not in sys.path:
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
-    api.create_project(tmp_path / "p", template="building")
-    return tmp_path / "p"
+    """The «Edificio terciario» reference project: complete up to Restricciones."""
+    return api.create_from_reference(tmp_path, "building", name="p")
+
+
+SCENARIO = Path("scenarios") / "actual.yaml"
 
 
 def _yaml(path: Path) -> dict[str, Any]:
@@ -33,9 +36,8 @@ def _yaml(path: Path) -> dict[str, Any]:
 
 
 def _page(name: str, project: Path) -> AppTest:
-    at = AppTest.from_file(str(APP / "pages" / name), default_timeout=60)
-    at.session_state["project"] = str(project)
-    return at.run()
+    at: AppTest = ui_page(name, project)
+    return at
 
 
 def _button(at: AppTest, label: str, nth: int = 0) -> Any:
@@ -75,10 +77,10 @@ def test_catalog_overview_annualises_capex() -> None:
 
 
 def test_copy_save_and_usage(project: Path) -> None:
-    scenario = project / "scenarios" / "base.yaml"
+    scenario = project / SCENARIO
     assert api.project_catalogs(project) == ["default"]
     usage = api.catalog_usage(project, "default")
-    assert usage["pv_rooftop"] == ["base.yaml"]
+    assert usage["pv_rooftop"] == ["actual.yaml"]
     with pytest.raises(api.MilpEnergyError, match="read-only"):
         api.save_catalog_raw(project, "default", {})
 
@@ -107,10 +109,10 @@ def test_copy_save_and_usage(project: Path) -> None:
 
 
 def test_catalog_page_copies_and_edits(project: Path) -> None:
-    at = _page("entradas.py", project)
+    at = _page("diseno.py", project)
     assert not at.exception, at.exception
     assert any("PROVISIONALES" in w.value for w in at.warning)
-    assert len(at.dataframe) >= 1  # series table (Entradas) + technologies table
+    assert len(at.dataframe) >= 1  # series table (Diseño) + technologies table
     _button(at, "Crear copia en el proyecto").click().run()
     assert not at.exception, at.exception
     assert (project / api.PROJECT_CATALOG).is_file()
@@ -119,12 +121,12 @@ def test_catalog_page_copies_and_edits(project: Path) -> None:
     # add a technology, then edit its CAPEX
     at.text_input(key="tech:add:id").set_value("hp2")
     at.selectbox(key="tech:add:cat").set_value("heat_pump")
-    _button(at, "Añadir").click().run()
+    [b for b in at.button if b.label == "Añadir"][-1].click().run()  # the catalogue form
     assert not at.exception, at.exception
     techs = _yaml(project / api.PROJECT_CATALOG)["technologies"]
     assert techs["hp2"]["category"] == "heat_pump"
 
-    at = _page("entradas.py", project)
+    at = _page("diseno.py", project)
     at.selectbox(key="catalog_name").set_value(api.PROJECT_CATALOG).run()
     capex = next(
         t for t in at.text_input if t.key and ":hp2:" in t.key and t.key.endswith(":capex")
@@ -137,8 +139,8 @@ def test_catalog_page_copies_and_edits(project: Path) -> None:
 
 
 def test_catalog_page_blocks_deleting_a_used_technology(project: Path) -> None:
-    api.copy_default_catalog(project, [project / "scenarios" / "base.yaml"])
-    at = _page("entradas.py", project)
+    api.copy_default_catalog(project, [project / SCENARIO])
+    at = _page("diseno.py", project)
     at.selectbox(key="catalog_name").set_value(api.PROJECT_CATALOG).run()
     techs = list(_yaml(project / api.PROJECT_CATALOG)["technologies"])
     used = techs.index("pv_rooftop")
@@ -153,8 +155,8 @@ def test_catalog_page_blocks_deleting_a_used_technology(project: Path) -> None:
 
 
 def test_catalog_page_default_is_read_only(project: Path) -> None:
-    at = _page("entradas.py", project)
-    assert not [b for b in at.button if b.label in ("Guardar YAML", "Guardar tecnología")]
+    at = _page("diseno.py", project)
+    assert not [b for b in at.button if b.label in ("Guardar tecnología",)]
     assert at.code  # the packaged YAML is shown read-only
 
 

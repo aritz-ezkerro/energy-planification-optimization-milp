@@ -1,8 +1,10 @@
-"""milp_energy UI entry point: ``uv run streamlit run app/streamlit_app.py``.
+"""MILP Energy UI entry point: ``uv run streamlit run app/streamlit_app.py``.
 
 Thin layer over ``milp_energy.api`` and ``milp_energy.viz`` (CLAUDE.md, architecture rule 2).
-Steps are gated: each one unlocks when the previous one is complete (``api.step_states``), so
-the navigation is drawn by ``ui_state.step_navigation`` instead of Streamlit's own menu.
+A guided workflow (ADR 0008): Inicio -> Mis proyectos -> Proyecto -> Escenarios -> Consumos ->
+Diseño -> Restricciones -> Variabilidad -> Ejecutar -> Resultados -> Comparar escenarios. Each
+step unlocks when the one it needs is done (``api.step_states``), so the navigation is drawn by
+``ui_state.sidebar`` instead of Streamlit's own menu.
 """
 
 from __future__ import annotations
@@ -14,19 +16,33 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ui_state import project_selector, step_navigation
+from ui_state import LOGO, PAGE_FILES, sidebar
 
-st.set_page_config(page_title="milp_energy", page_icon="⚡", layout="wide")
+TITLES = {
+    "inicio": "Inicio",
+    "proyectos": "Mis proyectos",
+    "proyecto": "Proyecto",
+    "escenarios": "Escenarios",
+    "consumos": "Consumos",
+    "diseno": "Diseño del sistema",
+    "restricciones": "Restricciones",
+    "variabilidad": "Variabilidad",
+    "ejecutar": "Ejecutar",
+    "resultados": "Resultados",
+    "comparar": "Comparar escenarios",
+}
+
+st.set_page_config(
+    page_title="MILP Energy",
+    page_icon=str(LOGO) if LOGO.is_file() else "⚡",
+    layout="wide",
+)
 
 pages = {
-    "proyecto": st.Page("pages/proyecto.py", title="Proyecto", default=True),
-    "entradas": st.Page("pages/entradas.py", title="Entradas"),
-    "escenario": st.Page("pages/escenario.py", title="Escenario"),
-    "ejecutar": st.Page("pages/ejecutar.py", title="Ejecutar"),
-    "resultados": st.Page("pages/resultados.py", title="Resultados"),
-    "comparar": st.Page("pages/comparar.py", title="Comparar"),
+    key: st.Page(path, title=TITLES[key], default=key == "inicio", url_path=key)
+    for key, path in PAGE_FILES.items()
 }
 navigation = st.navigation(list(pages.values()), position="hidden")
-project_selector()
-step_navigation(pages)
+if navigation.url_path not in ("", "inicio"):
+    sidebar(pages)
 navigation.run()

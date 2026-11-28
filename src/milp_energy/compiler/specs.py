@@ -76,6 +76,10 @@ class InvestmentSpec:
     #: Split of ``ep_costs`` into capital annuity and fixed O&M (both prorated), for reporting.
     capex_cost: float = 0.0
     fom_cost: float = 0.0
+    #: Overnight capex per unit of new capacity (EUR/MW or EUR/MWh) and fixed cost if built
+    #: (EUR, non-convex only), not annualised: the terms of C-BUDGET.
+    overnight: float = 0.0
+    overnight_fixed: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -125,3 +129,9 @@ class CompiledModel:
     slack_enabled: bool = False
     #: Effective CO2 cap for the horizon (annual cap prorated), or ``None``.
     co2_cap: float | None = None
+    #: Overnight investment budget in EUR (C-BUDGET), or ``None``.
+    max_investment: float | None = None
+    #: Minimum electricity self-sufficiency (C-SS), or ``None``.
+    min_self_sufficiency: float | None = None
+    #: Electricity buses of C-SS (filled when the constraint is added).
+    electricity_buses: tuple[str, ...] = ()

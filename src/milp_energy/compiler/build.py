@@ -16,7 +16,7 @@ import numpy as np
 import pyomo.environ as po
 from oemof import solph
 
-from milp_energy.catalog import annualised_cost, annuity_factor, resolve_technology
+from milp_energy.catalog import project_annuity_factor, resolve_technology
 from milp_energy.compiler.preprocess import (
     FloatArray,
     annual_weight,
@@ -34,6 +34,7 @@ from milp_energy.compiler.specs import (
 from milp_energy.domain import (
     Boiler,
     Capacity,
+    Carrier,
     Catalog,
     Chiller,
     Chp,
@@ -82,6 +83,11 @@ class _Ctx:
     def co2_price(self) -> float:
         return self.scenario.economics.co2_price
 
+    def annuity(self, tech: Technology) -> float:
+        """P-ANN, or P-ANN-PRJ when the scenario has a project lifetime."""
+        eco = self.scenario.economics
+        return project_annuity_factor(eco.discount_rate, tech.lifetime, eco.project_lifetime)
+
     def register(self, spec: FlowSpec, source: Any, target: Any) -> None:
         self.out.flows[spec.flow_id] = spec
         self.out.flow_nodes[spec.flow_id] = (source, target)
@@ -123,10 +129,16 @@ def compile_scenario(
         _add_slack(ctx)
 
     out.model = solph.Model(es)
-    cap = scenario.constraints.co2_cap
+    cap = scenario.constraints.effective_co2_cap()  # C-CO2 (with C-CO2-RED)
     if cap is not None:
         out.co2_cap = cap * out.annual_weight
         _add_co2_cap(out)
+    if scenario.constraints.max_investment is not None:
+        out.max_investment = scenario.constraints.max_investment
+        _add_budget(out)
+    if scenario.constraints.min_self_sufficiency is not None:
+        out.min_self_sufficiency = scenario.constraints.min_self_sufficiency
+        _add_self_sufficiency(out, scenario)
     log.info(
         "compiled scenario '%s': %d flows, %d investments, %d storages, slack=%s",
         scenario.name,
@@ -150,12 +162,12 @@ def _investment(
 ) -> tuple[Any, InvestmentSpec]:
     """solph Investment for a flow capacity (O-CAPEX, C-INV, C-INV-NC). Id = component id."""
     inv_id = component_id
-    r = ctx.scenario.economics.discount_rate
+    a = ctx.annuity(tech)
     w = ctx.out.annual_weight
-    ep = annualised_cost(capex, tech.fom, r, tech.lifetime) * w
+    ep = capex * (a + tech.fom) * w
     _add_fixed_om_existing(ctx, component_id, tech.fom * capex * capacity.existing)
     fixed = capacity.fixed_cost if capacity.fixed_cost is not None else (tech.fixed_cost or 0.0)
-    offset = annuity_factor(r, tech.lifetime) * fixed * w
+    offset = a * fixed * w
     minimum = capacity.min if capacity.min is not None else (tech.min_size or 0.0)
     nonconvex = minimum > 0 or offset > 0
     maximum = float(capacity.max or 0.0)
@@ -169,8 +181,10 @@ def _investment(
         ep_costs=ep,
         offset=offset,
         nonconvex=nonconvex,
-        capex_cost=annuity_factor(r, tech.lifetime) * capex * w,
+        capex_cost=a * capex * w,
         fom_cost=tech.fom * capex * w,
+        overnight=capex,
+        overnight_fixed=fixed if nonconvex else 0.0,
     )
     inv = solph.Investment(
         ep_costs=ep,
@@ -446,7 +460,7 @@ def _storage(ctx: _Ctx, c: Storage) -> None:
     assert tech.c_rate_discharge is not None
     cap = c.capacity
     bus = ctx.buses[c.bus]
-    r = ctx.scenario.economics.discount_rate
+    a = ctx.annuity(tech)
     w = ctx.out.annual_weight
     vom = np.full(ctx.n, tech.vom)
     zero = np.zeros(ctx.n)
@@ -457,10 +471,10 @@ def _storage(ctx: _Ctx, c: Storage) -> None:
         inv_id = c.id
         max_energy = float(cap.max_energy or 0.0)
         fixed = cap.fixed_cost if cap.fixed_cost is not None else (tech.fixed_cost or 0.0)
-        offset = annuity_factor(r, tech.lifetime) * fixed * w
+        offset = a * fixed * w
         minimum = cap.min_energy or 0.0
         nonconvex = minimum > 0 or offset > 0
-        ep_energy = annualised_cost(tech.capex_energy, tech.fom, r, tech.lifetime) * w
+        ep_energy = tech.capex_energy * (a + tech.fom) * w
         energy_nominal: Any = solph.Investment(  # O-CAPEX-STO, C-STO-2
             ep_costs=ep_energy,
             maximum=max_energy,
@@ -479,11 +493,13 @@ def _storage(ctx: _Ctx, c: Storage) -> None:
             ep_energy,
             offset,
             nonconvex,
-            capex_cost=annuity_factor(r, tech.lifetime) * tech.capex_energy * w,
+            capex_cost=a * tech.capex_energy * w,
             fom_cost=tech.fom * tech.capex_energy * w,
+            overnight=tech.capex_energy,
+            overnight_fixed=fixed if nonconvex else 0.0,
         )
         # O-CAPEX-STO: power capex charged on the discharge capacity only
-        ep_power = annualised_cost(tech.capex_power or 0.0, tech.fom, r, tech.lifetime) * w
+        ep_power = (tech.capex_power or 0.0) * (a + tech.fom) * w
         charge_nominal: Any = solph.Investment(  # C-STO-4 via invest_relation_input_capacity
             existing=tech.c_rate_charge * cap.existing_energy,
             maximum=tech.c_rate_charge * max_energy,
@@ -507,8 +523,9 @@ def _storage(ctx: _Ctx, c: Storage) -> None:
                 ep_costs=ep,
                 offset=0.0,
                 nonconvex=False,
-                capex_cost=ep and annuity_factor(r, tech.lifetime) * (tech.capex_power or 0.0) * w,
+                capex_cost=ep and a * (tech.capex_power or 0.0) * w,
                 fom_cost=ep and tech.fom * (tech.capex_power or 0.0) * w,
+                overnight=(tech.capex_power or 0.0) if suffix == "discharge" else 0.0,
             )
         relations: dict[str, Any] = {
             "invest_relation_input_capacity": tech.c_rate_charge,
@@ -663,6 +680,75 @@ def _add_co2_cap(out: CompiledModel) -> None:
         for t in m.TIMESTEPS
     )
     m.co2_cap = po.Constraint(expr=expr <= out.co2_cap)
+
+
+def _invest_terms(out: CompiledModel, inv_id: str) -> tuple[Any, Any]:
+    """(new-capacity expression, build binary or None) of an investment, as Pyomo terms."""
+    m = out.model
+    spec = out.investments[inv_id]
+    if spec.target == "storage":
+        blk = m.GenericInvestmentStorageBlock
+        node = out.storage_nodes[spec.component_id]
+        status = getattr(blk, "invest_status", None)
+        binary = status[node, 0] if status is not None and (node, 0) in status else None
+        return blk.invest[node, 0], binary
+    fid = next(f for f, s in out.flows.items() if s.investment_id == inv_id)
+    s, t = out.flow_nodes[fid]
+    inc = getattr(m, "InvestNonConvexFlowBlock", None)
+    inc_invest = getattr(inc, "invest", None) if inc is not None else None
+    if inc_invest is not None and (s, t, 0) in inc_invest:
+        # This block's invest is the total capacity (non-convex investments have no existing).
+        status = getattr(inc, "invest_status", None)
+        binary = status[s, t, 0] if status is not None and (s, t, 0) in status else None
+        return inc_invest[s, t, 0] - spec.existing, binary
+    blk = m.InvestmentFlowBlock
+    status = getattr(blk, "invest_status", None)
+    binary = status[s, t, 0] if status is not None and (s, t, 0) in status else None
+    return blk.invest[s, t, 0], binary
+
+
+def _add_budget(out: CompiledModel) -> None:
+    """C-BUDGET: sum_f c_f^capex * new_f + c_f^fix * y_f <= B (overnight EUR, not prorated)."""
+    m = out.model
+    terms: list[Any] = []
+    for inv_id, spec in out.investments.items():
+        if spec.overnight <= 0 and spec.overnight_fixed <= 0:
+            continue
+        new, binary = _invest_terms(out, inv_id)
+        terms.append(spec.overnight * new)
+        if binary is not None and spec.overnight_fixed > 0:
+            terms.append(spec.overnight_fixed * binary)
+    if not terms:
+        log.info("max_investment set but nothing can be built; C-BUDGET is trivially satisfied")
+        return
+    m.max_investment = po.Constraint(expr=sum(terms) <= out.max_investment)
+
+
+def _add_self_sufficiency(out: CompiledModel, scenario: Scenario) -> None:
+    """C-SS: sum_t import_t dt <= (1 - s) * sum_t (demand_t + converter input_t) dt on the
+    electricity buses (the definition of K-SS)."""
+    m = out.model
+    el = {b.id for b in scenario.buses if b.carrier is Carrier.ELECTRICITY}
+    out.electricity_buses = tuple(sorted(el))
+    share = 1.0 - float(out.min_self_sufficiency or 0.0)
+
+    def flows_of(kinds: tuple[FlowKind, ...]) -> list[str]:
+        return [f for f, s in out.flows.items() if s.bus_id in el and s.kind in kinds]
+
+    imports = flows_of((FlowKind.GRID_IMPORT,))
+    consumers = flows_of((FlowKind.DEMAND, FlowKind.CONVERTER_INPUT))
+    if not imports:
+        log.info("min_self_sufficiency set but nothing is imported; C-SS is trivially satisfied")
+        return
+
+    def energy(fids: list[str]) -> Any:
+        return sum(
+            m.flow[out.flow_nodes[f][0], out.flow_nodes[f][1], t] * m.timeincrement[t]
+            for f in fids
+            for t in m.TIMESTEPS
+        )
+
+    m.min_self_sufficiency = po.Constraint(expr=energy(imports) <= share * energy(consumers))
 
 
 _BUILDERS: dict[type, Callable[[_Ctx, Any], None]] = {

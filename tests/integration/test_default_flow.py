@@ -1,4 +1,5 @@
-"""Acceptance: with every default, Proyecto -> Entradas -> Escenario -> calcular works."""
+"""Acceptance: with every default, a reference project goes from «Mis proyectos» to results
+(Proyecto -> Escenarios -> Consumos -> Diseño -> Restricciones -> Ejecutar -> Resultados)."""
 
 from pathlib import Path
 
@@ -7,16 +8,19 @@ import pytest
 from milp_energy import api
 from milp_energy.jobs import RunStatus
 
+READY = ("proyecto", "escenarios", "consumos", "diseno", "restricciones")
+
 
 @pytest.mark.solver
 @pytest.mark.slow
 def test_default_flow_solves_end_to_end(tmp_path: Path) -> None:
-    root = tmp_path / "comunidad"
-    api.create_project(root, template="community")  # Proyecto, with the default template
-    scenario = root / "scenarios" / "base.yaml"
+    root = api.create_from_reference(tmp_path, "community", name="Comunidad")
+    scenario = api.scenario_file(root, "actual")
     states = api.step_states(root, scenario)
-    assert [states[k].status for k in ("proyecto", "entradas", "escenario")] == [api.COMPLETE] * 3
-    assert states["ejecutar"].unlocked and not states["resultados"].unlocked
+    assert [states[k].status for k in READY] == [api.COMPLETE] * len(READY), {
+        k: states[k].missing for k in READY
+    }
+    assert states["ejecutar"].unlocked and not states["comparar"].unlocked
 
     summary = api.run_scenario(scenario)  # full year, default solver options
     assert summary.status is RunStatus.SUCCEEDED, summary.message
@@ -25,7 +29,8 @@ def test_default_flow_solves_end_to_end(tmp_path: Path) -> None:
     assert checks and all(checks.values()), checks  # every V-* check passed
     capacities = run.tables["capacities"].set_index("component_id")
     assert capacities.loc["heatpump", "total"] > 0  # the heat pump is worth building
+    assert run.kpis is not None and run.kpis["K-INV"] > 0
 
     states = api.step_states(root, scenario)
     assert states["ejecutar"].status == api.COMPLETE
-    assert states["resultados"].unlocked and states["comparar"].unlocked
+    assert states["resultados"].status == api.COMPLETE and states["comparar"].unlocked

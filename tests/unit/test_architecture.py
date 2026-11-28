@@ -68,6 +68,8 @@ FORBIDDEN_INTERNAL: dict[str, set[str]] = {
         "cli",
     },
     "scenarios": {"compiler", "solve", "results", "viz", "jobs", "api", "cli"},
+    # project files of the guided workflow (ADR 0008): no modelling or solving
+    "workspace": {"compiler", "solve", "results", "viz", "api", "cli"},
 }
 
 

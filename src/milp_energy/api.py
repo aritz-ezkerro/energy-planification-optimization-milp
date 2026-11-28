@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
 import tempfile
@@ -19,6 +20,7 @@ import yaml
 from pydantic import ValidationError as PydanticValidationError
 
 from milp_energy import __version__, defaults
+from milp_energy import workspace as ws
 from milp_energy.catalog import annualised_cost, default_catalog_path, load_catalog
 from milp_energy.compiler import SLACK_EXCESS_PREFIX, SLACK_SHORTAGE_PREFIX
 from milp_energy.domain import (
@@ -61,7 +63,9 @@ from milp_energy.results.export import (
     write_json,
     write_results,
 )
+from milp_energy.scenarios import consumptions as cs
 from milp_energy.scenarios import diagram as dg
+from milp_energy.scenarios import variability as vb
 from milp_energy.scenarios.overrides import (
     SWEEPS_DIR,
     VARIANTS_DIR,
@@ -1316,34 +1320,313 @@ def restore_default_scenario(scenario_path: Path) -> None:
         restore_default_series(root)
 
 
-# --- UI support: step gating ------------------------------------------------------------------
+# --- Guided workflow (ADR 0008): projects, scenarios, consumptions, variability -------------
+
+
+def app_version() -> str:
+    """Version shown by the UI, ``major.minor`` of the package version (pyproject.toml)."""
+    return ".".join(__version__.split(".")[:2])
+
+
+ProjectSettings = ws.ProjectSettings
+ProjectSummary = ws.ProjectSummary
+ScenarioEntry = ws.ScenarioEntry
+ConsumptionSpec = cs.ConsumptionSpec
+VariabilityCase = vb.VariabilityCase
+VariabilitySpec = vb.VariabilitySpec
+REFERENCE_PROJECTS = ws.REFERENCE_PROJECTS
+PROFILE_LENGTH = cs.PROFILE_LENGTH
+read_settings = ws.read_settings
+update_settings = ws.update_settings
+settings_problems = ws.settings_problems
+project_summaries = ws.project_summaries
+create_blank_project = ws.create_blank_project
+migrate_project = ws.migrate_project
+list_scenario_entries = ws.list_scenario_entries
+scenario_file = ws.scenario_file
+create_scenario = ws.create_scenario
+update_scenario_meta = ws.update_scenario_meta
+set_reference_scenario = ws.set_reference_scenario
+delete_scenario = ws.delete_scenario
+load_profiles = ws.load_profiles
+save_profile = ws.save_profile
+delete_profile = ws.delete_profile
+profile_usage = ws.profile_usage
+profile_problems = cs.profile_problems
+load_consumptions = ws.load_consumptions
+consumption_problems = ws.consumption_problems
+consumption_table = cs.annual_energy
+slug = cs.slug
+unique_slug = cs.unique_slug
+demand_id = cs.demand_id
+dump_consumptions = cs.dump_spec
+scenario_runs = ws.scenario_runs
+variability_runs = ws.variability_runs
+latest_valid = ws.latest_valid
+load_variability = ws.load_variability
+
+
+def apply_consumptions(scenario_path: Path, raw_spec: dict[str, Any]) -> list[str]:
+    """Save the consumptions; when complete, regenerate the demand series and sync the diagram.
+
+    Returns the problems (the spec file is still written when it passes its schema).
+    """
+    if not scenario_path.is_file():
+        return [f"scenario file not found: {scenario_path}"]
+    problems, diagram = ws.save_consumptions(scenario_path, raw_spec, load_diagram(scenario_path))
+    if diagram is None:
+        return problems
+    saved, report = save_diagram(scenario_path, diagram)
+    if not saved:
+        return [f"escenario: {e}" for e in report.errors]
+    return []
+
+
+def ensure_consumptions(scenario_path: Path) -> bool:
+    """Import the demands of a scenario made before ADR 0008 as consumptions and apply them.
+
+    Same demand ids and the same hourly values; each demand now reads its own generated
+    column (``ts:<demand id>``). Returns True if something was imported.
+    """
+    if not ws.ensure_consumptions(scenario_path):
+        return False
+    problems = apply_consumptions(scenario_path, cs.dump_spec(ws.load_consumptions(scenario_path)))
+    if problems:
+        log.warning("imported consumptions of %s not applied: %s", scenario_path.name, problems)
+    return True
+
+
+def create_from_reference(
+    base: Path, reference: str, *, name: str, lifetime_years: float | None = None
+) -> Path:
+    """Independent copy of a reference project (template key or project folder), ready to use."""
+    root = ws.create_from_reference(base, reference, name=name, lifetime_years=lifetime_years)
+    for entry in ws.list_scenario_entries(root):
+        ensure_consumptions(entry.path)
+    return root
+
+
+def save_status(root: Path) -> datetime | None:
+    """Time of the last change saved in the project's input files (None if nothing saved)."""
+    files = [root / PROJECT_FILE, *(root / "scenarios").rglob("*.yaml")]
+    files += list((root / "timeseries").glob("*.parquet"))
+    stamps = [f.stat().st_mtime for f in files if f.is_file()]
+    return datetime.fromtimestamp(max(stamps)) if stamps else None
+
+
+def import_profile_upload(
+    root: Path,
+    content: bytes,
+    filename: str,
+    *,
+    column: str | None = None,
+    name: str | None = None,
+    sep: str = ",",
+    decimal: str = ".",
+    normalise: bool = True,
+) -> tuple[str, list[str]]:
+    """Add a profile from one column of an uploaded CSV/Excel (8760 values).
+
+    Values may be in any scale (e.g. kWh per hour) when ``normalise`` is set; otherwise they
+    must already sum to 1. Returns (profile name, problems).
+    """
+    suffix = Path(filename).suffix.lower()
+    try:
+        if suffix in (".xlsx", ".xls"):
+            frame = pd.read_excel(io_bytes(content))
+        else:
+            frame = pd.read_csv(io_bytes(content), sep=sep, decimal=decimal)
+    except (ValueError, OSError) as exc:
+        return "", [f"{filename}: no se puede leer ({exc})"]
+    numeric = [c for c in frame.columns if pd.api.types.is_numeric_dtype(frame[c])]
+    if not numeric:
+        return "", [f"{filename}: no tiene columnas numéricas"]
+    chosen = column if column in frame.columns else numeric[-1]
+    values = pd.to_numeric(frame[chosen], errors="coerce").to_numpy(dtype=np.float64)
+    if len(values) == PROFILE_LENGTH + 24:  # leap year: drop 29 February (P-LEAP)
+        values = np.concatenate([values[: 59 * 24], values[60 * 24 :]])
+    profile = cs.slug(name or str(chosen), fallback="perfil")
+    problems = ws.save_profile(
+        root, profile, values, normalise=normalise, source=f"{filename}: {chosen}"
+    )
+    return profile, problems
+
+
+def io_bytes(content: bytes) -> io.BytesIO:
+    return io.BytesIO(content)
+
+
+# --- constraints ---------------------------------------------------------------------------------
+
+
+def reference_emissions(root: Path) -> tuple[float, str] | None:
+    """Annual emissions (t/a) of the latest valid run of the reference scenario, and its run."""
+    settings = ws.read_settings(root)
+    if settings.reference_scenario is None:
+        return None
+    record = ws.latest_valid(ws.scenario_runs(root, settings.reference_scenario))
+    if record is None:
+        return None
+    run = load_run(root, record.run_id)
+    value = ((run.kpis or {}).get("K-CO2") or {}).get("annualised_t_per_a")
+    return (float(value), record.run_id) if value is not None else None
+
+
+# --- variability -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CaseView:
+    case: vb.VariabilityCase
+    #: Parameter label (Spanish) and the automatic case name and title.
+    label: str
+    name: str
+    title: str
+
+
+def _technology_values(scenario_path: Path) -> dict[str, dict[str, Any]]:
+    try:
+        raw = load_scenario_raw(scenario_path)
+        catalog = load_catalog_raw(
+            find_project_root(scenario_path), str(raw.get("catalog", DEFAULT_CATALOG))
+        )
+    except (MilpEnergyError, OSError, yaml.YAMLError):
+        return {}
+    techs = catalog.get("technologies") or {}
+    return {str(k): v for k, v in techs.items() if isinstance(v, dict)}
+
+
+def variability_parameters(scenario_path: Path) -> dict[str, str]:
+    """Parameters a variability case may change: key -> Spanish label."""
+    raw = load_scenario_raw(scenario_path)
+    try:
+        consumptions: cs.ConsumptionSpec | None = ws.load_consumptions(scenario_path)
+    except MilpEnergyError:
+        consumptions = None
+    return vb.parameters(raw, consumptions, _technology_values(scenario_path))
+
+
+def variability_cases(scenario_path: Path) -> list[CaseView]:
+    labels = variability_parameters(scenario_path)
+    out = []
+    for case in ws.load_variability(scenario_path).cases:
+        label = labels.get(case.parameter, case.parameter)
+        out.append(CaseView(case, label, vb.case_name(case, label), vb.case_title(case, label)))
+    return out
+
+
+def add_variability_case(scenario_path: Path, parameter: str, percent: float) -> CaseView:
+    """Add a case that changes ONE parameter by ``percent``; checks that it can be applied."""
+    labels = variability_parameters(scenario_path)
+    if parameter not in labels:
+        raise MilpEnergyError(f"'{parameter}' is not a parameter of this scenario")
+    try:
+        case = vb.VariabilityCase(parameter=parameter, percent=percent)
+    except PydanticValidationError as exc:
+        raise MilpEnergyError("; ".join(e["msg"] for e in exc.errors())) from exc
+    spec = ws.load_variability(scenario_path)
+    name = vb.case_name(case, labels[parameter])
+    if any(v.name == name for v in variability_cases(scenario_path)):
+        raise MilpEnergyError(f"the case '{name}' already exists")
+    try:
+        vb.apply_case(
+            load_scenario_raw(scenario_path),
+            case,
+            consumptions=ws.load_consumptions(scenario_path),
+            technologies=_technology_values(scenario_path),
+        )
+    except ValueError as exc:
+        raise MilpEnergyError(str(exc)) from exc
+    ws.save_variability(scenario_path, vb.VariabilitySpec(cases=[*spec.cases, case]))
+    return CaseView(case, labels[parameter], name, vb.case_title(case, labels[parameter]))
+
+
+def delete_variability_case(scenario_path: Path, name: str) -> None:
+    views = variability_cases(scenario_path)
+    keep = [v.case for v in views if v.name != name]
+    ws.save_variability(scenario_path, vb.VariabilitySpec(cases=keep))
+    ws.case_file(scenario_path, name).unlink(missing_ok=True)
+
+
+def materialise_case(scenario_path: Path, name: str) -> Path:
+    view = next((v for v in variability_cases(scenario_path) if v.name == name), None)
+    if view is None:
+        raise MilpEnergyError(f"there is no variability case '{name}'")
+    return ws.materialise_case(
+        scenario_path, view.case, label=view.label, technologies=_technology_values(scenario_path)
+    )
+
+
+def submit_variability(
+    scenario_path: Path, manager: JobManager, names: list[str] | None = None
+) -> list[str]:
+    """Resolve and queue the variability cases (all, or ``names``); returns the run ids.
+
+    Every case is validated before any is queued.
+    """
+    views = [v for v in variability_cases(scenario_path) if names is None or v.name in names]
+    files = [(v, materialise_case(scenario_path, v.name)) for v in views]
+    problems = [f"{v.title}: {e}" for v, path in files for e in validate_scenario_file(path).errors]
+    if problems:
+        raise ScenarioValidationError(problems)
+    return [submit_run(path, manager, variant=v.name) for v, path in files]
+
+
+# --- comparison of scenarios ---------------------------------------------------------------------
+
+
+def scenario_latest_runs(root: Path) -> dict[str, str]:
+    """Scenario id -> latest valid run id, for the scenarios that have one (display order)."""
+    out = {}
+    for entry in ws.list_scenario_entries(root):
+        record = ws.latest_valid(ws.scenario_runs(root, entry.id))
+        if record is not None:
+            out[entry.id] = record.run_id
+    return out
+
+
+def compare_scenarios(root: Path) -> tuple[RunComparison, dict[str, str]]:
+    """Comparison of the latest valid run of each simulated scenario: (comparison, run ->
+    scenario title). Only completed, valid runs are included."""
+    latest = scenario_latest_runs(root)
+    titles = {e.id: e.title for e in ws.list_scenario_entries(root)}
+    comparison = compare_runs(root, list(latest.values()))
+    return comparison, {run: titles.get(sid, sid) for sid, run in latest.items()}
+
+
+# --- UI support: step gating ---------------------------------------------------------------------
 
 PENDING, INCOMPLETE, COMPLETE = "pendiente", "incompleto", "completo"
-#: (key, label) of the UI steps, in order.
+OPTIONAL = "opcional"
+#: (key, label) of the guided steps after «Mis proyectos», in order.
 STEPS: list[tuple[str, str]] = [
     ("proyecto", "Proyecto"),
-    ("entradas", "Entradas"),
-    ("escenario", "Escenario"),
+    ("escenarios", "Escenarios"),
+    ("consumos", "Consumos"),
+    ("diseno", "Diseño del sistema"),
+    ("restricciones", "Restricciones"),
+    ("variabilidad", "Variabilidad"),
     ("ejecutar", "Ejecutar"),
     ("resultados", "Resultados"),
-    ("comparar", "Comparar"),
+    ("comparar", "Comparar escenarios"),
 ]
-#: Step that must be complete to unlock each step.
+#: Step that must be complete to unlock each step (``comparar`` unlocks with any valid run).
 STEP_REQUIRES: dict[str, str | None] = {
     "proyecto": None,
-    "entradas": "proyecto",
-    "escenario": "entradas",
-    "ejecutar": "escenario",
+    "escenarios": "proyecto",
+    "consumos": "escenarios",
+    "diseno": "consumos",
+    "restricciones": "diseno",
+    "variabilidad": "restricciones",
+    "ejecutar": "restricciones",
     "resultados": "ejecutar",
-    "comparar": "ejecutar",
+    "comparar": "escenarios",
 }
+#: Steps that belong to one scenario (the rest belong to the whole project).
+SCENARIO_STEPS = frozenset(
+    {"consumos", "diseno", "restricciones", "variabilidad", "ejecutar", "resultados"}
+)
 STEPS_FILE = ".steps.json"
-_FINISHED = {
-    RunStatus.SUCCEEDED,
-    RunStatus.SUCCEEDED_WITH_SLACK,
-    RunStatus.SUCCEEDED_SUBOPTIMAL,
-    RunStatus.INFEASIBLE,
-}
 _StepResult = tuple[str, list[str], list[Path]]
 
 
@@ -1351,7 +1634,8 @@ _StepResult = tuple[str, list[str], list[Path]]
 class StepState:
     key: str
     label: str
-    #: ``pendiente`` (nothing done), ``incompleto`` (started, something missing) or ``completo``.
+    #: ``pendiente`` (nothing done), ``incompleto`` (started, something missing), ``completo``
+    #: or ``opcional`` (nothing required: counts as complete).
     status: str
     #: What is missing for the step to be complete (shown in the UI).
     missing: list[str] = field(default_factory=list)
@@ -1361,121 +1645,120 @@ class StepState:
     #: Label of the step to complete first, when locked.
     blocked_by: str | None = None
 
-
-def _series_roles(columns: set[str]) -> list[str]:
-    """Labels of the required series roles not covered by ``columns``."""
-    return [
-        label
-        for label, prefix, suffix in defaults.REQUIRED_SERIES.values()
-        if not any(c.startswith(prefix) and c.endswith(suffix) for c in columns)
-    ]
+    @property
+    def done(self) -> bool:
+        return self.status in (COMPLETE, OPTIONAL)
 
 
 def _project_step(root: Path | None) -> _StepResult:
     if root is None or not (root / PROJECT_FILE).is_file():
-        return PENDING, ["crea o elige un proyecto"], []
+        return PENDING, ["crea o abre un proyecto en «Mis proyectos»"], []
     try:
-        data = yaml.safe_load((root / PROJECT_FILE).read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError:
-        data = {}
-    missing = []
-    if not isinstance(data, dict) or not str(data.get("name") or "").strip():
-        missing.append("el proyecto no tiene nombre (project.yaml)")
-    elif data.get("scale", "district") not in ("building", "district"):
-        missing.append("la escala del proyecto debe ser «building» o «district»")
+        missing = ws.settings_problems(ws.read_settings(root))
+    except MilpEnergyError as exc:
+        missing = [str(exc)]
     return (INCOMPLETE if missing else COMPLETE), missing, [root / PROJECT_FILE]
 
 
-def _series_missing(files: list[Path]) -> tuple[list[str], list[Path]]:
-    """Missing series roles of the best table in ``files``, and that table."""
-    if not files:
-        return ["importa una tabla de series temporales"], []
-    best: tuple[list[str], list[Path]] | None = None
-    for path in files:
-        try:
-            columns = {str(c) for c in load_timeseries(path).data.columns}
-        except (MilpEnergyError, OSError, ValueError):
-            continue
-        lacking = [f"falta una serie con {label}" for label in _series_roles(columns)]
-        if best is None or len(lacking) < len(best[0]):
-            best = (lacking, [path])
-    return best if best is not None else (["no se puede leer ninguna tabla de series"], [])
-
-
-def _catalog_missing(root: Path, name: str) -> list[str]:
+def _scenarios_step(root: Path) -> _StepResult:
     try:
-        raw = load_catalog_raw(root, name)
-        errors = validate_catalog_raw(raw)
-    except (MilpEnergyError, yaml.YAMLError):
-        return [f"no se puede leer el catálogo «{name}»"]
-    if errors:
-        return [f"el catálogo «{name}» no es válido"]
-    if not raw.get("technologies"):
-        return ["el catálogo no tiene ninguna tecnología"]
-    return []
+        settings = ws.read_settings(root)
+    except MilpEnergyError as exc:
+        return INCOMPLETE, [str(exc)], []
+    if not ws.list_scenario_ids(root):
+        return PENDING, ["crea el «Escenario actual»"], [root / PROJECT_FILE]
+    if settings.reference_scenario not in ws.list_scenario_ids(root):
+        return INCOMPLETE, ["marca un escenario como «actual»"], [root / PROJECT_FILE]
+    return COMPLETE, [], [root / PROJECT_FILE]
 
 
-def _inputs_step(root: Path, scenario: Path | None) -> _StepResult:
-    """Series with the required roles (those of ``scenario`` if it has one) and a catalogue."""
-    files = list_timeseries(root)
-    catalog_name = DEFAULT_CATALOG
-    if scenario is not None and scenario.is_file():
-        try:
-            raw = load_scenario_raw(scenario)
-        except (MilpEnergyError, yaml.YAMLError):
-            raw = {}
-        if raw.get("timeseries") and (root / str(raw["timeseries"])).is_file():
-            files = [root / str(raw["timeseries"])]
-        catalog_name = str(raw.get("catalog", DEFAULT_CATALOG))
-    missing, inputs = _series_missing(files)
-    missing += _catalog_missing(root, catalog_name)
-    if catalog_name != DEFAULT_CATALOG:
-        inputs.append(catalog_file(root, catalog_name))
-    if not files:
-        return PENDING, missing, inputs
+def _consumption_step(root: Path, scenario: Path) -> _StepResult:
+    inputs = [ws.consumptions_path(scenario), ws.profiles_path(root)]
+    if not ws.consumptions_path(scenario).is_file():
+        return PENDING, ["añade entidades y consumos"], inputs
+    missing = ws.consumption_problems(scenario)
     return (INCOMPLETE if missing else COMPLETE), missing, inputs
 
 
-def _scenario_step(scenario: Path | None) -> _StepResult:
-    if scenario is None or not scenario.is_file():
-        return PENDING, ["crea o elige un escenario"], []
+def _design_step(scenario: Path) -> _StepResult:
     inputs = [scenario, diagram_layout_path(scenario)]
     try:
         diagram = load_diagram(scenario)
     except (MilpEnergyError, yaml.YAMLError) as exc:
         return INCOMPLETE, [f"no se puede leer el escenario: {exc}"], inputs
     missing = [f"diagrama: {m}" for m in diagram_report(scenario, diagram).messages()]
-    missing += validate_scenario_file(scenario).errors
+    if not missing:
+        missing += [e for e in validate_scenario_file(scenario).errors if "constraints" not in e]
     return (INCOMPLETE if missing else COMPLETE), missing, inputs
+
+
+def _constraints_step(scenario: Path) -> _StepResult:
+    errors = validate_scenario_file(scenario).errors
+    return (INCOMPLETE if errors else COMPLETE), errors, [scenario]
+
+
+def _variability_step(scenario: Path) -> _StepResult:
+    try:
+        cases = ws.load_variability(scenario).cases
+    except MilpEnergyError as exc:
+        return INCOMPLETE, [str(exc)], []
+    return (COMPLETE if cases else OPTIONAL), [], [ws.variability_path(scenario)]
+
+
+def _run_steps(root: Path, scenario: Path) -> tuple[_StepResult, _StepResult]:
+    runs = ws.scenario_runs(root, scenario.stem) if (root / "runs.sqlite").is_file() else []
+    finished = [r for r in runs if r.status.finished]
+    run_step: _StepResult = (
+        (COMPLETE, [], []) if finished else (PENDING, ["lanza la optimización del escenario"], [])
+    )
+    valid = ws.latest_valid(runs)
+    if valid is not None:
+        return run_step, (COMPLETE, [], [])
+    if finished:
+        return run_step, (INCOMPLETE, ["la última ejecución no tiene una solución válida"], [])
+    return run_step, (PENDING, ["espera a que termine una ejecución"], [])
+
+
+def _compare_step(root: Path) -> _StepResult:
+    if not (root / "runs.sqlite").is_file() or not scenario_latest_runs(root):
+        return PENDING, ["simula al menos un escenario"], []
+    return COMPLETE, [], []
 
 
 def _file_digest(path: Path) -> str:
     return hashlib.sha1(path.read_bytes()).hexdigest()[:12] if path.is_file() else ""
 
 
+def _compute_steps(root: Path | None, scenario: Path | None) -> dict[str, _StepResult]:
+    computed: dict[str, _StepResult] = {key: (PENDING, [], []) for key, _ in STEPS}
+    computed["proyecto"] = _project_step(root)
+    if root is None or computed["proyecto"][0] != COMPLETE:
+        return computed
+    computed["escenarios"] = _scenarios_step(root)
+    computed["comparar"] = _compare_step(root)
+    if scenario is None or not scenario.is_file():
+        computed["consumos"] = (PENDING, ["elige un escenario en «Escenarios»"], [])
+        return computed
+    computed["consumos"] = _consumption_step(root, scenario)
+    computed["diseno"] = _design_step(scenario)
+    computed["restricciones"] = _constraints_step(scenario)
+    computed["variabilidad"] = _variability_step(scenario)
+    computed["ejecutar"], computed["resultados"] = _run_steps(root, scenario)
+    return computed
+
+
 def step_states(
     root: Path | None, scenario: Path | None = None, *, record: bool = True
 ) -> dict[str, StepState]:
-    """Status of every UI step, computed from the project files (docs/ARCHITECTURE.md §5).
+    """Status of every guided step, computed from the project files (ADR 0007, ADR 0008).
 
-    A step is unlocked when the step it requires (``STEP_REQUIRES``) is complete. With
-    ``record``, the input digests of complete steps are kept in ``<project>/.steps.json``, so a
-    step that stops being complete can say which input file changed.
+    A step is unlocked when the step it requires (``STEP_REQUIRES``) is done; «Comparar
+    escenarios» unlocks as soon as one scenario has a valid run. With ``record``, the input
+    digests of complete steps are kept in ``<project>/.steps.json``, so a step that stops being
+    complete can say which input file changed.
     """
-    computed: dict[str, _StepResult] = {"proyecto": _project_step(root)}
-    if root is not None and computed["proyecto"][0] == COMPLETE:
-        computed["entradas"] = _inputs_step(root, scenario)
-        computed["escenario"] = _scenario_step(scenario)
-        has_registry = (root / "runs.sqlite").is_file()
-        finished = has_registry and any(r.status in _FINISHED for r in list_runs(root))
-        run_missing = [] if finished else ["lanza una ejecución y espera a que termine"]
-        for key in ("ejecutar", "resultados", "comparar"):
-            computed[key] = (COMPLETE if finished else PENDING, list(run_missing), [])
-    else:
-        for key in ("entradas", "escenario", "ejecutar", "resultados", "comparar"):
-            computed[key] = (PENDING, [], [])
-
-    record_path = root / STEPS_FILE if root is not None else None
+    computed = _compute_steps(root, scenario)
+    record_path = root / STEPS_FILE if root is not None and root.is_dir() else None
     history: dict[str, dict[str, str]] = {}
     if record_path is not None and record_path.is_file():
         try:
@@ -1486,6 +1769,7 @@ def step_states(
     states: dict[str, StepState] = {}
     upstream: list[Path] = []
     new_history = dict(history)
+    tag = f":{scenario.stem}" if scenario is not None else ""
     for key, label in STEPS:
         status, missing, inputs = computed[key]
         upstream = [*upstream, *inputs]
@@ -1493,14 +1777,17 @@ def step_states(
             (p.relative_to(root).as_posix() if root is not None else p.name): _file_digest(p)
             for p in upstream
         }
+        history_key = key + (tag if key in SCENARIO_STEPS else "")
         changed: list[str] = []
         if status == COMPLETE:
-            new_history[key] = digests
-        elif key in history:
-            old = history[key]
+            new_history[history_key] = digests
+        elif history_key in history:
+            old = history[history_key]
             changed = sorted(f for f in set(old) | set(digests) if old.get(f) != digests.get(f))
         required = STEP_REQUIRES[key]
-        unlocked = required is None or states[required].status == COMPLETE
+        unlocked = required is None or states[required].done
+        if key == "comparar":
+            unlocked = states["proyecto"].done and status == COMPLETE
         states[key] = StepState(
             key=key,
             label=label,
@@ -1510,6 +1797,8 @@ def step_states(
             unlocked=unlocked,
             blocked_by=None if unlocked or required is None else labels[required],
         )
+        if key == "comparar" and not unlocked:
+            states[key].blocked_by = "Ejecutar"
     if record and record_path is not None and new_history != history:
         record_path.write_text(json.dumps(new_history, indent=1), encoding="utf-8")
     return states

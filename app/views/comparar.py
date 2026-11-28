@@ -1,5 +1,6 @@
-"""Comparar (UC-7): tabla de KPIs y gráficos de varias ejecuciones terminadas, con el coste de
-abatimiento frente a una ejecución de referencia (K-ABAT)."""
+"""Comparar escenarios (UC-7): apartado del proyecto. Por defecto, la última ejecución válida de
+cada escenario simulado, con el escenario actual como referencia del coste de abatimiento
+(K-ABAT). Se pueden añadir otras ejecuciones (variabilidad, variantes, barridos)."""
 
 from __future__ import annotations
 
@@ -8,7 +9,15 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
-from ui_state import fmt, is_dark, require_project, require_step, status_label
+from ui_state import (
+    fmt,
+    is_dark,
+    nav_footer,
+    page_header,
+    require_project,
+    require_step,
+    status_label,
+)
 
 from milp_energy import api, viz
 
@@ -16,7 +25,8 @@ MAX_RUNS = 8  # one categorical hue per run
 SELECT_KEY = "compare_runs"
 PRESET_KEY = "compare_preset"
 NONE = "—"
-WITH_RESULTS = {"succeeded", "succeeded_with_slack", "succeeded_suboptimal"}
+#: Only complete and valid runs are comparable (slack runs are not physical).
+WITH_RESULTS = {"succeeded", "succeeded_suboptimal"}
 #: (row label, kpis column, number format) for the comparison table.
 ROWS: list[tuple[str, str, dict[str, Any]]] = [
     ("Coste anualizado (EUR/a)", "cost_EUR_per_a", {}),
@@ -61,16 +71,23 @@ def short_variant(variant: str) -> str:
     return f"{name} · {parameter.rsplit('.', 1)[-1]}={value}"
 
 
-def run_labels(records: list[Any]) -> dict[str, str]:
-    """Short unique label per run: the variant or sweep point, else file stem · dd/mm hh:mm
-    (with the input hash appended when two labels coincide)."""
+def run_labels(records: list[Any], titles: dict[str, str], latest: set[str]) -> dict[str, str]:
+    """Short unique label per run: the scenario title (its latest valid run), the variability
+    case, variant or sweep point, else title · dd/mm hh:mm (input hash added on clashes)."""
     labels: dict[str, str] = {}
     for r in records:
         i = r.run_id
-        if r.variant:
-            labels[i] = short_variant(r.variant)
+        scenario = Path(r.scenario)
+        case = scenario.parent.parent.name == "variability"
+        sid = scenario.parent.name if case else scenario.stem
+        title = titles.get(sid, sid)
+        if i in latest:
+            labels[i] = title
+        elif r.variant:
+            variant = short_variant(r.variant)
+            labels[i] = f"{title} · {variant}" if case else variant
         else:
-            labels[i] = f"{Path(r.scenario).stem} · {i[6:8]}/{i[4:6]} {i[9:11]}:{i[11:13]}"
+            labels[i] = f"{title} · {i[6:8]}/{i[4:6]} {i[9:11]}:{i[11:13]}"
     counts = pd.Series(list(labels.values())).value_counts()
     return {i: (f"{lab} ({i[-8:]})" if counts[lab] > 1 else lab) for i, lab in labels.items()}
 
@@ -112,19 +129,27 @@ def kpi_table(kpis: pd.DataFrame, labels: dict[str, str]) -> pd.DataFrame:
 project = require_project()
 require_step("comparar")
 dark = is_dark()
-st.title("Comparar")
+page_header("comparar", "Comparar escenarios")
+st.markdown(
+    "Compara los escenarios simulados del proyecto sin abrir sus resultados uno a uno. Solo "
+    "aparecen ejecuciones completadas y válidas; por defecto, la última de cada escenario."
+)
 
 records = [r for r in api.list_runs(project, limit=500) if str(r.status) in WITH_RESULTS]
 if not records:
-    st.info("Todavía no hay ejecuciones con resultados. Lanza alguna en la página «Ejecutar».")
+    st.info("Todavía no hay ejecuciones válidas. Lanza alguna en la página «Ejecutar».")
     st.stop()
-labels_all = run_labels(records)
+entries = api.list_scenario_entries(project)
+titles = {e.id: e.title for e in entries}
+latest_runs = api.scenario_latest_runs(project)
+reference_id = next((e.id for e in entries if e.is_reference), None)
+labels_all = run_labels(records, titles, set(latest_runs.values()))
 sweeps = sweep_runs(records)
 valid_ids = {r.run_id for r in records}
 if SELECT_KEY in st.session_state:  # drop runs of another project or deleted since
     st.session_state[SELECT_KEY] = [i for i in st.session_state[SELECT_KEY] if i in valid_ids]
 else:
-    st.session_state[SELECT_KEY] = [r.run_id for r in records[: min(3, len(records))]]
+    st.session_state[SELECT_KEY] = list(latest_runs.values())[:MAX_RUNS]
 if sweeps:
     st.selectbox(
         "Seleccionar las ejecuciones de un barrido",
@@ -136,7 +161,7 @@ if sweeps:
         help="La última ejecución de cada punto, en el orden del barrido.",
     )
 selected = st.multiselect(
-    "Ejecuciones a comparar",
+    "Escenarios y ejecuciones a comparar",
     [r.run_id for r in records],
     format_func=labels_all.__getitem__,
     max_selections=MAX_RUNS,
@@ -154,9 +179,12 @@ kpis = data.kpis.copy()
 if kpis.empty:
     st.stop()
 labels = {i: labels_all[i] for i in kpis.index}
+reference_run = latest_runs.get(reference_id or "")
+options = list(kpis.index)
 reference = st.selectbox(
     "Referencia para el coste de abatimiento",
-    list(kpis.index),
+    options,
+    index=options.index(reference_run) if reference_run in options else 0,
     format_func=labels.__getitem__,
     help=(
         "K-ABAT = (coste sin CO₂ - el de la referencia) / (emisiones de la referencia - "
@@ -211,3 +239,5 @@ with tabs[2]:
         viz.comparison_bar_figure(values, labels, title=title, unit=unit, dark=dark),
         width="stretch",
     )
+
+nav_footer("comparar")

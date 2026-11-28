@@ -35,6 +35,11 @@ class RawResults:
     #: True if the model was re-solved with slack after being infeasible (ADR 0006).
     retried_with_slack: bool = False
     co2_cap: float | None = None
+    #: C-BUDGET limit (EUR, overnight) and C-SS target, for V-BUDGET and V-SS.
+    max_investment: float | None = None
+    min_self_sufficiency: float | None = None
+    #: Electricity buses whose balance defines C-SS.
+    electricity_buses: list[str] = field(default_factory=list)
     #: EUR/t, to split variable costs into O-VAR and O-CO2.
     co2_price: float = 0.0
     compile_seconds: float | None = None
@@ -58,7 +63,8 @@ class RawResults:
     #: O-FOM-EX per component (EUR, prorated), not in the objective.
     fixed_om_existing: dict[str, float] = field(default_factory=dict)
     #: index investment_id; columns component_id, target, existing, new, total, maximum,
-    #: minimum, ep_costs, capex_cost, fom_cost, offset, nonconvex, installed.
+    #: minimum, ep_costs, capex_cost, fom_cost, offset, nonconvex, installed, overnight,
+    #: overnight_fixed.
     investments: pd.DataFrame = field(default_factory=pd.DataFrame)
     #: index storage_id; columns bus_id, charge_flow, discharge_flow, efficiency_charge,
     #: efficiency_discharge, loss_rate, min_soc, capacity (MWh, existing + new).

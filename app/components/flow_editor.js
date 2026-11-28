@@ -62,6 +62,10 @@ function normaliseView(data) {
       ok: b.ok !== false,
       problems: asArray(b.problems).map(String),
       kind: b.kind != null ? String(b.kind) : "",
+      carrier: b.carrier != null ? String(b.carrier) : "",
+      group: b.group === true,
+      members: asArray(b.members).map(String),
+      locked: b.locked === true,
     });
   }
   const edges = asArray(raw.edges)
@@ -183,6 +187,13 @@ export default function (component) {
         blk.style.color = DARK_TEXT_BUS_COLORS.has(fill.toLowerCase()) ? "#0b0b0b" : "#ffffff";
         blk.appendChild(h("div", "fe-label", b.label));
         blk.title = b.subtitle ? b.label + " · " + b.subtitle : b.label;
+        if (b.group) {
+          blk.classList.add("fe-group-bus");
+          blk.title +=
+            "\nAgrupa: " + b.members.join(", ") + "\nClic derecho: disolver la agrupación";
+        } else {
+          blk.title += "\nArrastra sobre otro bus del mismo vector para fusionarlos";
+        }
       } else {
         if (b.color) blk.style.setProperty("--fe-accent", b.color);
         blk.appendChild(h("div", "fe-label", b.label));
@@ -194,10 +205,12 @@ export default function (component) {
         badge.title = b.problems.length ? b.problems.join("\n") : "Bloque incompleto";
         blk.appendChild(badge);
       }
-      const del = h("button", "fe-del", "×");
-      del.type = "button";
-      del.title = "Eliminar «" + b.label + "»";
-      blk.appendChild(del);
+      if (!b.locked) {
+        const del = h("button", "fe-del", "×");
+        del.type = "button";
+        del.title = b.group ? "Disolver «" + b.label + "»" : "Eliminar «" + b.label + "»";
+        blk.appendChild(del);
+      }
       const handleR = h("span", "fe-handle fe-handle-r");
       handleR.title = "Arrastra para conectar";
       blk.appendChild(handleR);
@@ -551,7 +564,13 @@ export default function (component) {
       const offset = dy + (canvas.scrollTop - gesture.startScroll);
       blockEls.get(gesture.id).style.transform = `translateY(${offset}px)`;
       const col = columnAt(ev.clientX);
-      if (col === gesture.column) {
+      const over = mergeTarget(gesture, ev.clientX, ev.clientY);
+      if (over !== null) {
+        markColumns(null, null);
+        hideInsert();
+        markTarget(over.id, over.ok);
+      } else if (col === gesture.column) {
+        markTarget(null, true);
         markColumns(col, null);
         showInsert(col, indexAt(col, ev.clientY, gesture.id), gesture.id);
       } else {
@@ -569,6 +588,22 @@ export default function (component) {
       }
     }
   });
+
+  // A bus dropped on the middle of another bus merges them (same vector only).
+  function mergeTarget(g, x, y) {
+    if (g.column !== "bus") return null;
+    for (const [id, node] of blockEls) {
+      if (id === g.id) continue;
+      const b = blockById.get(id);
+      if (!b || b.column !== "bus") continue;
+      const r = node.getBoundingClientRect();
+      const inner = r.height * 0.25;
+      if (x >= r.left && x <= r.right && y >= r.top + inner && y <= r.bottom - inner) {
+        return { id, ok: b.carrier === blockById.get(g.id).carrier };
+      }
+    }
+    return null;
+  }
 
   function finishGesture(ev, cancelled) {
     if (!gesture || ev.pointerId !== gesture.pointerId) return;
@@ -590,9 +625,14 @@ export default function (component) {
       if (!g.moved) {
         selectEdge(null);
         if (g.id !== view.selected) emit({ op: "select", id: g.id });
-      } else if (columnAt(x) === g.column) {
-        const index = indexAt(g.column, y, g.id);
-        if (index !== g.index) emit({ op: "move", id: g.id, index });
+      } else {
+        const over = mergeTarget(g, x, y);
+        if (over !== null) {
+          if (over.ok) emit({ op: "merge", source: g.id, target: over.id });
+        } else if (columnAt(x) === g.column) {
+          const index = indexAt(g.column, y, g.id);
+          if (index !== g.index) emit({ op: "move", id: g.id, index });
+        }
       }
     } else if (g.type === "connect") {
       const target = blockAt(x, y);
@@ -635,6 +675,41 @@ export default function (component) {
     }
   });
 
+  let menu = null;
+  function closeMenu() {
+    if (menu) {
+      menu.remove();
+      menu = null;
+    }
+  }
+  listen(root, "contextmenu", (ev) => {
+    const t = ev.target;
+    if (!(t instanceof Element)) return;
+    const blk = t.closest(".fe-block");
+    closeMenu();
+    if (!blk) return;
+    const b = blockById.get(blk.dataset.id);
+    if (!b || !b.group) return;
+    ev.preventDefault();
+    menu = h("div", "fe-menu");
+    const item = h("button", "fe-menu-item", "Disolver agrupación «" + b.label + "»");
+    item.type = "button";
+    item.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeMenu();
+      emit({ op: "split", id: b.id });
+    });
+    menu.appendChild(item);
+    const rect = root.getBoundingClientRect();
+    menu.style.left = ev.clientX - rect.left + "px";
+    menu.style.top = ev.clientY - rect.top + "px";
+    root.appendChild(menu);
+  });
+  listen(window, "pointerdown", (ev) => {
+    // composedPath: the target is retargeted to the host outside the shadow root
+    if (menu && !ev.composedPath().includes(menu)) closeMenu();
+  });
+
   listen(root, "keydown", (ev) => {
     if (ev.key === "Escape") {
       if (gesture) {
@@ -655,7 +730,7 @@ export default function (component) {
         ev.preventDefault();
         emit({ op: "delete_edge", source: edge.source, target: edge.target });
       }
-    } else if (view.selected !== null) {
+    } else if (view.selected !== null && !(blockById.get(view.selected) || {}).locked) {
       ev.preventDefault();
       emit({ op: "delete_block", id: view.selected });
     }
@@ -668,6 +743,7 @@ export default function (component) {
     disposed = true;
     gesture = null;
     removeGhost();
+    closeMenu();
     cancelAnimationFrame(rafId);
     if (resizeObserver) resizeObserver.disconnect();
     for (const dispose of disposers.splice(0)) dispose();

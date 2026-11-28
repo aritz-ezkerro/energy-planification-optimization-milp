@@ -16,6 +16,8 @@ from milp_energy.io.timeseries import load_timeseries
 from milp_energy.scenarios.overrides import resolve_raw
 
 PROJECT_FILE = "project.yaml"
+#: Key of the project economic life in ``project.yaml`` (years, P-ANN-PRJ).
+PROJECT_LIFETIME_KEY = "lifetime"
 STRICT = {"strict_units": True}
 
 
@@ -46,11 +48,38 @@ def load_scenario(path: Path, point: int | None = None) -> Scenario:
 
     Variant and sweep files (with a ``base`` key) are resolved first; a sweep needs ``point``.
     """
-    raw = resolve_raw(path, point)
+    raw = inherit_project_settings(resolve_raw(path, point), find_project_root(path))
     try:
         return Scenario.model_validate(raw, context=STRICT)
     except ValidationError as exc:
         raise ScenarioValidationError(format_validation_errors(exc, raw)) from exc
+
+
+def read_project_file(root: Path) -> dict[str, Any]:
+    """``project.yaml`` of a project as a dict (empty if missing or not a mapping)."""
+    path = root / PROJECT_FILE
+    if not path.is_file():
+        return {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else {}
+
+
+def inherit_project_settings(raw: dict[str, Any], root: Path) -> dict[str, Any]:
+    """Copy the project-wide settings into a raw scenario that does not set them.
+
+    Today only the economic life of the project (``project.yaml: lifetime`` ->
+    ``economics.project_lifetime``, P-ANN-PRJ); a scenario value wins.
+    """
+    lifetime = read_project_file(root).get(PROJECT_LIFETIME_KEY)
+    economics = raw.get("economics")
+    if lifetime is None or (isinstance(economics, dict) and "project_lifetime" in economics):
+        return raw
+    out = dict(raw)
+    out["economics"] = {
+        **(economics if isinstance(economics, dict) else {}),
+        "project_lifetime": lifetime,
+    }
+    return out
 
 
 def dump_scenario(scenario: Scenario, path: Path) -> None:
