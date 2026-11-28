@@ -160,6 +160,43 @@ components:
 
 **`operation`:** `nonconvex` (bool), `min_load` (fracción), `startup_cost` (EUR/arranque), `max_startups` (por año; en horizontes más cortos se prorratea como ⌈w·N⌉, MATH_FORMULATION W-PRORATE).
 
+### 2.1 Diagrama del escenario (`scenarios/diagrams/<nombre>.yaml`)
+
+El editor del paso Escenario > Diagrama deriva `buses` y `components` del YAML anterior (un bloque es un bus o un componente, y una conexión es un campo de bus). El esquema no cambia. Lo que el YAML no puede guardar va en un fichero aparte, que la UI escribe junto al escenario:
+
+```yaml
+order:                          # orden de los bloques dentro de cada columna (ids)
+  tech: [red_elec_res, pv_individual, heatpump, bateria]
+  bus:  [bus_elec_res, bus_calor]
+  load: [demanda_elec_res, demanda_calor, venta_red]
+drafts:                         # bloques sin conectar o que no pasan el esquema: NO están en el YAML
+  - {id: venta_red, type: grid_export, price: ts:price_export, max_power: 1 MW}
+```
+
+Reglas:
+- **Columnas:**
+  - Tecnología: `grid_import`, `commodity`, `renewable`, convertidores y `storage`.
+  - Bus: los buses.
+  - Consumos: `demand` y `grid_export`.
+- **Conexiones:**
+  - suministro → bus (`bus`);
+  - bus → convertidor (`input`) y convertidor → bus (`output`, `output_el` u `output_heat` según el vector);
+  - bus ↔ almacenamiento (`bus`);
+  - bus → consumo (`bus`).
+
+  El vector del bus debe coincidir con el que exige el campo (mismas reglas que `validation`).
+- Si falta el fichero o está dañado, se usa el orden del YAML y no hay borradores. Borrarlo no cambia el escenario.
+- `milp-energy run`/`validate` y el compilador solo leen el YAML: los borradores no se optimizan.
+
+**Escenario por defecto** (plantilla `community`, `milp-energy init --template community`):
+- buses `bus_elec_res`, `bus_elec_serv`, `bus_calor` y `bus_gas`;
+- red eléctrica en cada bus eléctrico (dos `grid_import`) y red de gas;
+- `pv_individual` (FV en cubierta) y `bateria` en el bus residencial; `pv_comunal` (FV en suelo) en el de servicios;
+- `heatpump` (del bus eléctrico residencial al de calor) y `caldera_gas` de respaldo;
+- demandas `demand_el_res`, `demand_el_serv` y `demand_heat`, con series sintéticas.
+
+`tests/snapshots/community_base.yaml` guarda el YAML que genera el diagrama.
+
 ## 3. Variantes y barridos
 
 ```yaml

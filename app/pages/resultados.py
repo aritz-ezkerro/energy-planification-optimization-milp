@@ -6,7 +6,15 @@ from __future__ import annotations
 from typing import Any
 
 import streamlit as st
-from ui_state import RUN_KEY, fmt, is_dark, load_run, require_project, status_label
+from ui_state import (
+    RUN_KEY,
+    fmt,
+    is_dark,
+    load_run,
+    require_project,
+    require_step,
+    status_label,
+)
 
 from milp_energy import api, viz
 
@@ -21,6 +29,7 @@ def week_start(container: Any, days: int, *, key: str) -> int:
 
 
 project = require_project()
+require_step("resultados")
 st.title("Resultados")
 
 finished = [r for r in api.list_runs(project, limit=500) if r.status.finished]

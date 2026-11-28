@@ -46,8 +46,9 @@ Flujo de una ejecución:
 | `compiler` | `domain`, `catalog`, **oemof.solph**, pyomo | `results`, `viz`, `app` |
 | `solve` | `compiler`, pyomo, highspy | `viz`, `app` |
 | `results` | `domain`, `solve` (solo el tipo `RawResults`) | oemof |
-| `viz` | `results`, plotly | streamlit, oemof |
-| `scenarios` | `domain`, `errors` (plantillas, datos sintéticos, variantes y barridos) | `io`, `compiler`, `solve`, `results`, `jobs`, oemof |
+| `viz` | `results`, `scenarios.diagram`, `defaults`, plotly | streamlit, oemof |
+| `scenarios` | `domain`, `errors`, `defaults` (plantillas, datos sintéticos, variantes, barridos y diagrama) | `io`, `compiler`, `solve`, `results`, `jobs`, oemof |
+| `defaults` | stdlib (valores por defecto de la UI y las plantillas) | todo el resto del paquete |
 | `jobs` | stdlib (`sqlite3`, `subprocess`) | todo el resto del paquete: lanza `python -m milp_energy.cli` |
 | `api` | todo lo anterior | streamlit |
 | `app/` | `milp_energy.api`, `milp_energy.viz` | el resto |
@@ -76,11 +77,13 @@ projects/<proyecto>/
     base.yaml
     variants/co2_cap_500.yaml   # overrides sobre base
     sweeps/co2_price.yaml       # definición del barrido
+    diagrams/base.yaml          # orden de columnas y bloques en borrador del diagrama (DATA_SCHEMA §2.1)
   timeseries/
     base.parquet             # series en unidades internas, índice 0..8759
     base.meta.yaml           # unidad original, fuente y fecha de importación por columna
   results/<run_id>/          # ver DATA_SCHEMA.md §6
   runs.sqlite
+  .steps.json                # huellas de los pasos completos de la UI (no versionado)
 src/milp_energy/catalog/data/technologies.yaml  # catálogo por defecto ("catalog: default"); un proyecto puede tener su copia
 ```
 
@@ -88,22 +91,40 @@ Los YAML y las series se pueden versionar con git; `results/` y `runs.sqlite` no
 
 ## 5. UI Streamlit (`app/`)
 
-App multipágina:
+App de pasos encadenados: cada paso se desbloquea cuando el anterior está completo (ADR 0007).
 
-1. **Proyecto:** crear o abrir proyecto, crear escenario desde plantilla (edificio o distrito).
-2. **Escenario:** editar buses, componentes, economía, restricciones y solver con formularios que generan el YAML. Vista del grafo (solo lectura).
-3. **Series:** subir CSV o Excel, previsualizar, ver la validación y los heatmaps.
-4. **Catálogo:** consultar y editar tecnologías.
-5. **Ejecutar:** lanzar escenario, variante o barrido; cola, log en vivo y cancelación.
-6. **Resultados:** KPIs, capacidades, costes, Sankey, despacho y estado de carga. Diagnóstico de holguras.
-7. **Comparar:** tabla y gráficos de N ejecuciones.
+1. **Proyecto:** crear o abrir proyecto y crear un escenario desde plantilla (comunidad, que es la de por defecto, edificio o distrito).
+2. **Entradas:** dos pestañas.
+   - *Series temporales:* subir CSV o Excel, previsualizar, validar, ver heatmaps y asignar a un escenario.
+   - *Catálogo de tecnologías:* consultar, copiar al proyecto y editar.
 
-`st.session_state` solo guarda ids (proyecto, escenario, run_id). Los datos se leen con `api` y se cachean con `st.cache_data`, usando como clave `run_id` o el hash del fichero.
+   Completo con una demanda (`demand_*`), un recurso (`*_cf`), un precio (`price_*`) y un catálogo con al menos una tecnología.
+3. **Escenario:** pestañas General (economía, CO₂ y solver), **Diagrama** (editor de buses, componentes y topología), Variantes, Barridos y YAML. Completo cuando el diagrama no tiene problemas y el escenario pasa la validación.
+4. **Ejecutar:** lanzar escenario, variante o barrido; cola, log en vivo y cancelación. Se desbloquea con Escenario completo.
+5. **Resultados:** KPIs, capacidades, costes, Sankey, despacho y estado de carga. Diagnóstico de holguras. Se desbloquea con al menos una ejecución terminada.
+6. **Comparar:** tabla y gráficos de N ejecuciones. Mismo desbloqueo que Resultados.
+
+`st.session_state` solo guarda ids (proyecto, escenario, run_id, bloque seleccionado). Los datos se leen con `api` y se cachean con `st.cache_data`, usando como clave `run_id` o el hash o la fecha del fichero.
 
 Implementación:
-- `app/streamlit_app.py` registra las páginas con `st.navigation`.
+- `app/streamlit_app.py` registra las páginas con `st.navigation(position="hidden")` y dibuja la navegación con `ui_state.step_navigation`. Los pasos bloqueados aparecen deshabilitados, con el tooltip «Completa X para continuar».
+- **Pasos:** `api.step_states(proyecto, escenario)` calcula cada paso desde los ficheros: estado `pendiente | incompleto | completo`, lo que falta, si está desbloqueado (`api.STEP_REQUIRES`) y qué fichero cambió desde la última vez que estuvo completo (`<proyecto>/.steps.json`, no versionado).
+  - Cada página llama a `ui_state.require_step`, que la detiene si está bloqueada, y a `ui_state.step_banner`, que muestra lo que falta.
+- **Valores por defecto:** están todos en `milp_energy/defaults.py`; la UI los lee como `api.defaults`. Cada paso tiene «Restaurar valores por defecto», que pide confirmación (`api.restore_default_project`, `restore_default_series`, `restore_default_catalog` y `restore_default_scenario`).
+- **Entradas:** `app/pages/entradas.py` monta las secciones `app/sections/series.py` y `app/sections/catalog.py`, que son las antiguas páginas Series y Catálogo convertidas en funciones `render(project)`.
+- **Diagrama:** `scenarios/diagram.py` (puro) convierte escenario ↔ diagrama, aplica las ediciones (`add_block`, `connect`, `disconnect`, `move_block`, `update_block`, `delete_block`) y valida en vivo:
+  - todo consumo tiene una fuente en su bus;
+  - no hay bloques huérfanos;
+  - el vector energético de cada conexión es coherente;
+  - ningún bus se queda sin entrada o sin salida;
+  - el catálogo y las series referenciadas existen.
+
+  `api.load_diagram`, `api.save_diagram` y `api.diagram_report` hacen de puente con los ficheros. `viz/diagram.py::diagram_view` prepara la vista del editor.
+  - El editor es el componente `app/components/flow_editor.py` (`st.components.v2`, JS y CSS en línea, sin dependencias). Emite una acción por gesto y la página la aplica.
+  - El formulario del bloque seleccionado edita sus campos: tecnología del catálogo, series `ts:` de Entradas y overrides. Las conexiones solo se editan en el diagrama.
 - `app/ui_state.py` concentra el estado compartido:
-  - el proyecto elegido;
+  - el proyecto y el escenario elegidos;
+  - el estado de los pasos, cacheado por fecha de los ficheros;
   - un `JobManager` por proyecto con `st.cache_resource`, que mantiene vivos los procesos hijo entre recargas;
   - `load_run` con `st.cache_data`.
 - La página **Ejecutar** lanza un escenario, una variante o un barrido (una ejecución por punto). Refresca la sección «En curso» con un `st.fragment(run_every=3)`; cuando termina una ejecución, fuerza una recarga completa.
@@ -114,11 +135,11 @@ Implementación:
   - color fijo por componente según el orden del escenario;
   - como máximo 8 series; el resto se agrupa en «Otros».
 - La página **Escenario** edita el YAML en bruto, sin convertir unidades: los campos de cada componente salen del esquema (`api.COMPONENT_FIELDS`) y `api.save_scenario_raw` solo escribe si el esquema es válido. Las claves de los widgets incluyen un hash del contenido, así que se reinician cuando el fichero cambia.
-- La página **Catálogo** solo lee el catálogo del paquete. Para editar, `api.copy_default_catalog` lo copia a `<proyecto>/catalog.yaml` y apunta a él los escenarios elegidos. `api.save_catalog_raw` solo escribe si el esquema es válido, y la página no deja eliminar ni renombrar una tecnología que use un escenario (`api.catalog_usage`). Los campos de cada categoría están en `api.TECH_FIELDS`.
+- La pestaña **Catálogo** de Entradas solo lee el catálogo del paquete. Para editar, `api.copy_default_catalog` lo copia a `<proyecto>/catalog.yaml` y apunta a él los escenarios elegidos. `api.save_catalog_raw` solo escribe si el esquema es válido, y la página no deja eliminar ni renombrar una tecnología que use un escenario (`api.catalog_usage`). Los campos de cada categoría están en `api.TECH_FIELDS`.
 - La página **Comparar** lee las ejecuciones con `api.compare_runs` (KPIs, capacidades sin las conexiones a red y costes anualizados por tipo) y calcula K-ABAT con `api.abatement_costs`. Admite hasta 8 ejecuciones, una por color de la paleta. Las figuras están en `viz/compare.py`.
 - `app/forms.py` reúne los helpers de formularios que comparten Escenario y Catálogo (valor YAML ↔ texto, hash de contenido para las claves, mensaje tras guardar).
 - `viz/sankey.py` dibuja el Sankey anual de Resultados a partir de `flows.parquet`. Separa cada almacenamiento en «carga» y «descarga» para evitar ciclos, y repite los prefijos de holgura del compilador, porque `viz` no importa `compiler` (un test comprueba que coinciden).
-- `viz/topology.py` devuelve código DOT (Graphviz) para `st.graphviz_chart`. Es la única función de `viz` que no devuelve una figura de Plotly.
+- `viz/topology.py` devuelve código DOT (Graphviz), y `viz/diagram.py` el diccionario de la vista del editor: son las dos funciones de `viz` que no devuelven una figura de Plotly. El editor reutiliza los colores por vector de la topología.
 - `.streamlit/config.toml` desactiva las estadísticas de uso de Streamlit (no salen datos del equipo).
 - `tests/unit/test_architecture.py` comprueba que `app/` solo importa `milp_energy.api` y `milp_energy.viz`.
 

@@ -1,4 +1,5 @@
-"""Catálogo: consultar las tecnologías (con su coste anualizado) y editar la copia del proyecto.
+"""Entradas > Catálogo de tecnologías: consultar las tecnologías (con su coste anualizado)
+y editar la copia del proyecto.
 
 The packaged catalogue is read-only; the user copies it into the project (``catalog.yaml``)
 and edits that copy. Every save goes through ``api.save_catalog_raw`` (schema must pass).
@@ -12,9 +13,10 @@ from typing import Any
 import streamlit as st
 import yaml
 from forms import digest, parse, put, show, show_save_message
-from ui_state import require_project
 
 from milp_energy import api
+
+defaults = api.defaults
 
 MESSAGE_KEY = "catalog_message"
 SELECT_KEY = "catalog_name"
@@ -56,6 +58,13 @@ FIELD_LABELS = {
 }
 
 
+# Module state of the section, set by render() (the helpers below read it).
+project: Path
+name: str
+raw: dict[str, Any]
+technologies: dict[str, Any]
+
+
 def catalog_label(name: str) -> str:
     return "Catálogo del paquete (solo lectura)" if name == DEFAULT else f"{name} (del proyecto)"
 
@@ -74,7 +83,7 @@ def technologies_tab(raw: dict[str, Any], usage: dict[str, list[str]]) -> None:
         "Tasa de descuento (%)",
         min_value=0.0,
         max_value=30.0,
-        value=5.0,
+        value=defaults.CATALOG_DISCOUNT_RATE_PCT,
         step=0.5,
         help="Para el coste anualizado: a(r, n)·CAPEX + O&M fijo (P-ANN).",
     )
@@ -256,40 +265,42 @@ def copy_section() -> None:
             st.rerun()
 
 
-project = require_project()
-st.title("Catálogo")
+def render(project_root: Path) -> None:
+    """Catalogue tab of Entradas."""
+    global project, name, raw, technologies  # noqa: PLW0603 (page-like section state)
+    project = project_root
 
-names = api.project_catalogs(project)
-if NEXT_KEY in st.session_state:
-    st.session_state[SELECT_KEY] = st.session_state.pop(NEXT_KEY)
-if st.session_state.get(SELECT_KEY) not in names:
-    st.session_state.pop(SELECT_KEY, None)
-name = st.selectbox("Catálogo", names, format_func=catalog_label, key=SELECT_KEY)
-editable = name != DEFAULT
+    names = api.project_catalogs(project)
+    if NEXT_KEY in st.session_state:
+        st.session_state[SELECT_KEY] = st.session_state.pop(NEXT_KEY)
+    if st.session_state.get(SELECT_KEY) not in names:
+        st.session_state.pop(SELECT_KEY, None)
+    name = st.selectbox("Catálogo", names, format_func=catalog_label, key=SELECT_KEY)
+    editable = name != DEFAULT
 
-message = st.session_state.pop(MESSAGE_KEY, None)
-if message:
-    show_save_message(message, "catálogo")
+    message = st.session_state.pop(MESSAGE_KEY, None)
+    if message:
+        show_save_message(message, "catálogo")
 
-path = api.catalog_file(project, name)
-try:
-    raw = api.load_catalog_raw(project, name)
-except (api.MilpEnergyError, yaml.YAMLError) as exc:
-    st.error(f"No se puede leer {path.name}: {exc}")
-    if editable and path.is_file():
+    path = api.catalog_file(project, name)
+    try:
+        raw = api.load_catalog_raw(project, name)
+    except (api.MilpEnergyError, yaml.YAMLError) as exc:
+        st.error(f"No se puede leer {path.name}: {exc}")
+        if editable and path.is_file():
+            yaml_tab(path, editable)
+        return
+    technologies = dict(raw.get("technologies") or {})
+    usage = api.catalog_usage(project, name)
+
+    if not editable:
+        copy_section()
+
+    tabs = st.tabs(["Tecnologías", "Editar", "YAML"] if editable else ["Tecnologías", "YAML"])
+    with tabs[0]:
+        technologies_tab(raw, usage)
+    if editable:
+        with tabs[1]:
+            edit_tab(usage)
+    with tabs[-1]:
         yaml_tab(path, editable)
-    st.stop()
-technologies: dict[str, Any] = dict(raw.get("technologies") or {})
-usage = api.catalog_usage(project, name)
-
-if not editable:
-    copy_section()
-
-tabs = st.tabs(["Tecnologías", "Editar", "YAML"] if editable else ["Tecnologías", "YAML"])
-with tabs[0]:
-    technologies_tab(raw, usage)
-if editable:
-    with tabs[1]:
-        edit_tab(usage)
-with tabs[-1]:
-    yaml_tab(path, editable)

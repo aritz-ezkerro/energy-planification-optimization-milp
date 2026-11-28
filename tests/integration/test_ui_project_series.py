@@ -152,9 +152,9 @@ def test_project_page_rejects_bad_names(projects_dir: Path) -> None:
 def test_series_page_shows_columns(tmp_path: Path, district_raw: dict[str, Any]) -> None:
     root = tmp_path / "p"
     api.create_project(root, template="building")
-    at = _page("series.py", root)
+    at = _page("entradas.py", root)
     assert not at.exception, at.exception
-    assert at.title[0].value == "Series temporales"
+    assert at.title[0].value == "Entradas"
     assert any("8760 pasos horarios" in c.value for c in at.caption)
     column = next(s for s in at.selectbox if s.label == "Columna")
     column.set_value("demand_el").run()

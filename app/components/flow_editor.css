@@ -1,0 +1,435 @@
+/* milp_energy flow editor (rendered inside a shadow root). */
+
+.fe-root {
+  --fe-ink: #0b0b0b;
+  --fe-muted: #898781;
+  --fe-col-bg: rgba(11, 11, 11, 0.03);
+  --fe-col-head: rgba(11, 11, 11, 0.55);
+  --fe-block-bg: #ffffff;
+  --fe-border: rgba(11, 11, 11, 0.2);
+  --fe-btn-bg: rgba(11, 11, 11, 0.04);
+  --fe-btn-hover: rgba(11, 11, 11, 0.09);
+  --fe-select: #2a78d6;
+  --fe-ok: #1f9d55;
+  --fe-bad: #d9480f;
+  --fe-bad-soft: rgba(217, 72, 15, 0.08);
+  --fe-ok-soft: rgba(42, 120, 214, 0.08);
+
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  color: var(--fe-ink);
+  background: transparent;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  line-height: 1.3;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fe-root.fe-dark {
+  --fe-ink: #f0efec;
+  --fe-col-bg: rgba(240, 239, 236, 0.04);
+  --fe-col-head: rgba(240, 239, 236, 0.6);
+  --fe-block-bg: #1d1d1b;
+  --fe-border: rgba(240, 239, 236, 0.24);
+  --fe-btn-bg: rgba(240, 239, 236, 0.06);
+  --fe-btn-hover: rgba(240, 239, 236, 0.12);
+  --fe-select: #5aa0f0;
+  --fe-bad: #f08c4a;
+  --fe-bad-soft: rgba(240, 140, 74, 0.1);
+  --fe-ok-soft: rgba(90, 160, 240, 0.1);
+}
+
+.fe-root *,
+.fe-root *::before,
+.fe-root *::after {
+  box-sizing: border-box;
+}
+
+.fe-root:focus-visible {
+  box-shadow: 0 0 0 1px var(--fe-border);
+  border-radius: 6px;
+}
+
+.fe-root.fe-busy,
+.fe-root.fe-busy * {
+  cursor: grabbing !important;
+}
+
+.fe-root.fe-not-allowed,
+.fe-root.fe-not-allowed * {
+  cursor: not-allowed !important;
+}
+
+/* ---------------------------------------------------------------- palette */
+.fe-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  flex: 0 0 auto;
+}
+
+.fe-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.fe-group-label {
+  color: var(--fe-muted);
+  font-size: 11px;
+  margin-right: 2px;
+}
+
+.fe-pal-btn {
+  font: inherit;
+  font-size: 11px;
+  color: var(--fe-ink);
+  background: var(--fe-btn-bg);
+  border: 1px solid var(--fe-border);
+  border-radius: 999px;
+  padding: 2px 9px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.fe-pal-btn:hover {
+  background: var(--fe-btn-hover);
+}
+
+.fe-pal-btn::before {
+  content: "+ ";
+  color: var(--fe-muted);
+}
+
+.fe-ghost {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px dashed var(--fe-select);
+  background: var(--fe-block-bg);
+  color: var(--fe-ink);
+  font-size: 11px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+
+/* ----------------------------------------------------------------- canvas */
+.fe-canvas {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.fe-stage {
+  position: relative;
+  min-height: 100%;
+  display: flex;
+}
+
+.fe-edges {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.fe-columns {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 56px;
+  width: 100%;
+  min-height: 100%;
+  pointer-events: none;
+}
+
+.fe-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--fe-col-bg);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 6px 8px 10px;
+  transition: background-color 0.1s, border-color 0.1s;
+}
+
+.fe-col.fe-drop-ok {
+  background: var(--fe-ok-soft);
+  border-color: var(--fe-select);
+  border-style: dashed;
+}
+
+.fe-col.fe-drop-bad {
+  background: var(--fe-bad-soft);
+  border-color: var(--fe-bad);
+  border-style: dashed;
+}
+
+.fe-col-head {
+  color: var(--fe-col-head);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  padding: 0 2px 6px;
+}
+
+.fe-col-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+}
+
+.fe-empty {
+  color: var(--fe-muted);
+  font-size: 11px;
+  font-style: italic;
+  text-align: center;
+  padding: 14px 0;
+  border: 1px dashed var(--fe-border);
+  border-radius: 6px;
+}
+
+.fe-insert {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--fe-select);
+  pointer-events: none;
+}
+
+/* ----------------------------------------------------------------- blocks */
+.fe-block {
+  position: relative;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: none;
+  background: var(--fe-block-bg);
+  border: 1px solid var(--fe-border);
+  transition: box-shadow 0.1s;
+}
+
+.fe-box {
+  border-radius: 4px;
+  padding: 5px 22px 5px 10px;
+  border-left: 3px solid var(--fe-accent, var(--fe-border));
+}
+
+.fe-bus {
+  border-radius: 999px;
+  padding: 6px 22px;
+  text-align: center;
+  font-weight: 600;
+}
+
+.fe-label {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fe-sub {
+  color: var(--fe-muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fe-block.fe-bad {
+  border: 1.5px dashed var(--fe-bad);
+}
+
+.fe-box.fe-bad {
+  border-left: 3px solid var(--fe-bad);
+}
+
+.fe-block.fe-selected {
+  box-shadow: 0 0 0 2px var(--fe-select);
+}
+
+.fe-block.fe-target-ok {
+  box-shadow: 0 0 0 2px var(--fe-ok);
+}
+
+.fe-block.fe-target-bad {
+  box-shadow: 0 0 0 2px var(--fe-bad);
+}
+
+.fe-block.fe-dragging {
+  z-index: 5;
+  opacity: 0.85;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  transition: none;
+}
+
+.fe-badge {
+  position: absolute;
+  top: -7px;
+  left: -7px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--fe-bad);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  cursor: help;
+}
+
+.fe-del {
+  display: none;
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.12);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 14px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.fe-del:hover {
+  background: var(--fe-bad);
+  color: #ffffff;
+}
+
+.fe-block:hover .fe-del,
+.fe-block.fe-selected .fe-del {
+  display: block;
+}
+
+.fe-root.fe-busy .fe-del {
+  display: none;
+}
+
+.fe-handle {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 50%;
+  border: 1.5px solid var(--fe-muted);
+  background: var(--fe-block-bg);
+  cursor: crosshair;
+  touch-action: none;
+  opacity: 0.55;
+}
+
+.fe-handle-r {
+  right: -6px;
+}
+
+.fe-handle-l {
+  left: -6px;
+}
+
+.fe-block:hover .fe-handle,
+.fe-block.fe-selected .fe-handle {
+  opacity: 1;
+}
+
+.fe-handle:hover {
+  border-color: var(--fe-select);
+  background: var(--fe-select);
+}
+
+/* ------------------------------------------------------------------ edges */
+.fe-edge-line {
+  fill: none;
+  stroke-width: 1.4;
+  opacity: 0.85;
+}
+
+.fe-edge-arrow {
+  opacity: 0.9;
+}
+
+.fe-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.fe-edge:hover .fe-edge-line {
+  stroke-width: 2.2;
+  opacity: 1;
+}
+
+.fe-edge-sel .fe-edge-line {
+  stroke-width: 2.6;
+  opacity: 1;
+  filter: drop-shadow(0 0 2px var(--fe-select));
+}
+
+.fe-edge-x {
+  display: none;
+  cursor: pointer;
+  pointer-events: all;
+}
+
+.fe-edge:hover .fe-edge-x,
+.fe-edge-sel .fe-edge-x {
+  display: inline;
+}
+
+.fe-root.fe-busy .fe-edge-x {
+  display: none;
+}
+
+.fe-edge-x circle {
+  fill: var(--fe-block-bg);
+  stroke: var(--fe-bad);
+  stroke-width: 1.2;
+}
+
+.fe-edge-x path {
+  stroke: var(--fe-bad);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.fe-edge-x:hover circle {
+  fill: var(--fe-bad);
+}
+
+.fe-edge-x:hover path {
+  stroke: #ffffff;
+}
+
+.fe-rubber {
+  fill: none;
+  stroke: var(--fe-select);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}

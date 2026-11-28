@@ -8,7 +8,7 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
-from ui_state import fmt, is_dark, require_project, status_label
+from ui_state import fmt, is_dark, require_project, require_step, status_label
 
 from milp_energy import api, viz
 
@@ -110,6 +110,7 @@ def kpi_table(kpis: pd.DataFrame, labels: dict[str, str]) -> pd.DataFrame:
 
 
 project = require_project()
+require_step("comparar")
 dark = is_dark()
 st.title("Comparar")
 

@@ -11,10 +11,11 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
+from milp_energy import defaults
 from milp_energy.domain import ColumnMeta, TimeSeriesMeta, TimeSeriesTable
 
-Template = Literal["building", "district"]
-TEMPLATES: tuple[Template, ...] = ("building", "district")
+Template = Literal["community", "building", "district"]
+TEMPLATES: tuple[Template, ...] = ("community", "building", "district")
 TIMESERIES_FILE = "timeseries/base.parquet"
 SOURCE = "synthetic (milp_energy.scenarios.templates, seed {seed})"
 
@@ -28,9 +29,20 @@ SERIES_UNITS = {
     "demand_heat": "MW",
     "demand_cold": "MW",
 }
+#: The community template splits the electric demand into residential and services.
+COMMUNITY_SERIES_UNITS = {
+    "price_import": "EUR/MWh",
+    "price_export": "EUR/MWh",
+    "ef_grid": "t/MWh",
+    "pv_cf": "-",
+    "t_ambient": "degC",
+    "demand_el_res": "MW",
+    "demand_el_serv": "MW",
+    "demand_heat": "MW",
+}
 
 #: Demand scale (MW per unit of the normalised profiles).
-_SCALE = {"building": 0.03, "district": 1.0}
+_SCALE = {"building": 0.03, "district": 1.0, "community": 0.1}
 
 
 def synthetic_timeseries(
@@ -78,6 +90,26 @@ def synthetic_timeseries(
     price_export = np.clip(wholesale, 0.0, None)
     ef_grid = np.clip(0.22 + 0.05 * winter - 0.15 * pv_cf, 0.05, 0.4)
 
+    units = SERIES_UNITS
+    columns: dict[str, Any] = {
+        "demand_el": demand_el,
+        "demand_heat": demand_heat,
+        "demand_cold": demand_cold,
+    }
+    if template == "community":
+        # Residential: morning and evening peaks, every day; services: daytime, weekdays.
+        residential = (
+            0.45
+            + 0.35 * np.exp(-(((hod - 8) / 1.5) ** 2))
+            + 0.8 * np.exp(-(((hod - 21) / 2.5) ** 2))
+        )
+        services = np.where(weekday, 1.0, 0.4) * (0.25 + 0.75 * np.exp(-(((hod - 13) / 3.5) ** 2)))
+        columns = {
+            "demand_el_res": 2.0 * scale * residential,
+            "demand_el_serv": 2.5 * scale * services,
+            "demand_heat": demand_heat,
+        }
+        units = COMMUNITY_SERIES_UNITS
     data = pd.DataFrame(
         {
             "price_import": price_import,
@@ -85,16 +117,14 @@ def synthetic_timeseries(
             "ef_grid": ef_grid,
             "pv_cf": pv_cf,
             "t_ambient": t_ambient,
-            "demand_el": demand_el,
-            "demand_heat": demand_heat,
-            "demand_cold": demand_cold,
+            **columns,
         }
     )
     source = SOURCE.format(seed=seed)
     meta = TimeSeriesMeta(
         columns={
             name: ColumnMeta(unit_internal=unit, unit_source=unit, source=source)
-            for name, unit in SERIES_UNITS.items()
+            for name, unit in units.items()
         },
         notes=["synthetic data generated for the project template"],
     )
@@ -106,13 +136,27 @@ def template_scenario(template: Template, *, name: str = "base") -> dict[str, An
     common: dict[str, Any] = {
         "schema_version": 1,
         "name": name,
-        "catalog": "default",
-        "time": {"year": 2025, "periods": 8760, "timestep": "1 h", "timezone": "Europe/Madrid"},
-        "economics": {"discount_rate": 0.05, "co2_price": "80 EUR/t"},
-        "constraints": {"co2_cap": None},
-        "solver": {"name": "highs", "mip_gap": 0.01, "time_limit": "600 s", "threads": 0},
+        "catalog": defaults.PROJECT_CATALOG,
+        "time": dict(defaults.TIME),
+        "economics": dict(defaults.ECONOMICS),
+        "constraints": dict(defaults.CONSTRAINTS),
+        "solver": dict(defaults.SOLVER),
         "timeseries": TIMESERIES_FILE,
     }
+    if template == "community":
+        return {
+            **common,
+            "description": "Comunidad energética sintética: viviendas y servicios con FV, "
+            "batería, bomba de calor y caldera de gas de respaldo",
+            "scale": "district",
+            "buses": [
+                {"id": "bus_elec_res", "carrier": "electricity"},
+                {"id": "bus_elec_serv", "carrier": "electricity"},
+                {"id": "bus_calor", "carrier": "heat_lt"},
+                {"id": "bus_gas", "carrier": "natural_gas"},
+            ],
+            "components": community_components(),
+        }
     if template == "building":
         return {
             **common,
@@ -216,6 +260,64 @@ def template_scenario(template: Template, *, name: str = "base") -> dict[str, An
     }
 
 
+def community_components() -> list[dict[str, Any]]:
+    """Components of the default (community) scenario."""
+    grid = {"type": "grid_import", "price": "ts:price_import", "emission_factor": "ts:ef_grid"}
+    return [
+        {"id": "red_elec_res", **grid, "bus": "bus_elec_res", "max_power": "1 MW"},
+        {"id": "red_elec_serv", **grid, "bus": "bus_elec_serv", "max_power": "1 MW"},
+        {
+            "id": "red_gas",
+            "type": "commodity",
+            "bus": "bus_gas",
+            "price": "45 EUR/MWh",
+            "emission_factor": "0.202 t/MWh",
+        },
+        {
+            "id": "pv_individual",
+            "type": "renewable",
+            "bus": "bus_elec_res",
+            "technology": "pv_rooftop",
+            "profile": "ts:pv_cf",
+            "capacity": {"invest": True, "max": "300 kW"},
+        },
+        {
+            "id": "pv_comunal",
+            "type": "renewable",
+            "bus": "bus_elec_serv",
+            "technology": "pv_ground",
+            "profile": "ts:pv_cf",
+            "capacity": {"invest": True, "max": "500 kW"},
+        },
+        {
+            "id": "heatpump",
+            "type": "heat_pump",
+            "input": "bus_elec_res",
+            "output": "bus_calor",
+            "technology": "heat_pump_air_water",
+            "capacity": {"invest": True, "max": "1 MW"},
+        },
+        {
+            "id": "caldera_gas",
+            "type": "boiler",
+            "input": "bus_gas",
+            "output": "bus_calor",
+            "technology": "gas_boiler",
+            "capacity": {"existing": "1 MW"},
+        },
+        {
+            "id": "bateria",
+            "type": "storage",
+            "bus": "bus_elec_res",
+            "technology": "li_ion",
+            "capacity": {"invest": True, "max_energy": "1 MWh"},
+        },
+        _demand("demand_el_res", "bus_elec_res", "demanda_elec_res"),
+        _demand("demand_el_serv", "bus_elec_serv", "demanda_elec_serv"),
+        _demand("demand_heat", "bus_calor", "demanda_calor"),
+    ]
+
+
 def _grid_import(max_power: str) -> dict[str, Any]:
     return {
         "id": "grid_import",
@@ -258,5 +360,5 @@ def _pv(existing: str, maximum: str) -> dict[str, Any]:
     }
 
 
-def _demand(column: str, bus: str) -> dict[str, Any]:
-    return {"id": column, "type": "demand", "bus": bus, "profile": f"ts:{column}"}
+def _demand(column: str, bus: str, component_id: str | None = None) -> dict[str, Any]:
+    return {"id": component_id or column, "type": "demand", "bus": bus, "profile": f"ts:{column}"}
