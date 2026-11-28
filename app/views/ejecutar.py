@@ -26,6 +26,9 @@ from milp_energy import api
 
 ACTIVE_KEY = "active_runs"
 BATCH_KEY = "run_batch"
+#: Fingerprint of the inputs that passed «Validar» (per scenario path) and the last report.
+VALIDATED_KEY = "validated"
+REPORT_KEY = "validation_report"
 INFEASIBLE_HELP = (
     "El modelo no tiene solución con estas condiciones. La ejecución se ha repetido con "
     "holguras para localizar el problema: en Resultados › Holguras verás qué bus y qué horas "
@@ -62,10 +65,37 @@ st.caption(
     "Se optimiza con toda su configuración: consumos, tecnologías, parámetros técnicos y "
     "económicos, restricciones y la duración del proyecto."
 )
+fingerprint = api.scenario_fingerprint(path)
+validated_key = f"{VALIDATED_KEY}:{path}"
 c1, c2, _ = st.columns([1, 2, 2])
 if c1.button("Validar", icon=":material/fact_check:"):
-    show_report(api.validate_scenario_file(path))
-if c2.button("Lanzar optimización", type="primary", icon=":material/play_arrow:"):
+    report = api.validate_scenario_file(path)
+    st.session_state[REPORT_KEY] = {"fingerprint": fingerprint, "report": report}
+    if report.ok:
+        st.session_state[validated_key] = fingerprint
+    else:
+        st.session_state.pop(validated_key, None)
+last = st.session_state.get(REPORT_KEY)
+if isinstance(last, dict) and last.get("fingerprint") == fingerprint:
+    show_report(last["report"])
+validated = st.session_state.get(validated_key) == fingerprint
+if not validated:
+    stale = validated_key in st.session_state
+    st.caption(
+        ":orange[:material/lock: "
+        + (
+            "Los datos han cambiado desde la última validación: valídalos de nuevo para lanzar."
+            if stale
+            else "Valida los datos antes de lanzar la optimización."
+        )
+        + "]"
+    )
+if c2.button(
+    "Lanzar optimización",
+    type="primary",
+    icon=":material/play_arrow:",
+    disabled=not validated,
+):
     try:
         launch([api.submit_run(path, manager)], f"Escenario «{entry.title}»")
     except api.ScenarioValidationError as exc:
@@ -85,7 +115,10 @@ else:
         format_func={v.name: v.title for v in cases}.__getitem__,
     )
     if st.button(
-        f"Lanzar {len(chosen)} caso(s)", icon=":material/stacked_line_chart:", disabled=not chosen
+        f"Lanzar {len(chosen)} caso(s)",
+        icon=":material/stacked_line_chart:",
+        disabled=not chosen or not validated,
+        help=None if validated else "Valida antes los datos del escenario.",
     ):
         try:
             launch(api.submit_variability(path, manager, chosen), "Variabilidad")
@@ -105,7 +138,9 @@ with st.expander("Avanzado: variantes y barridos", icon=":material/science:"):
     else:
         target = st.selectbox("Variante o barrido", derived, format_func=lambda p: p.stem)
         is_sweep = target in api.list_sweeps(project)
-        if st.button("Lanzar", icon=":material/play_arrow:", key="launch-derived"):
+        if st.button(
+            "Lanzar", icon=":material/play_arrow:", key="launch-derived", disabled=not validated
+        ):
             try:
                 ids = (
                     api.submit_sweep(target, manager)

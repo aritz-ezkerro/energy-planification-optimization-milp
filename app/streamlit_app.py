@@ -1,10 +1,11 @@
 """MILP Energy UI entry point: ``uv run streamlit run app/streamlit_app.py``.
 
 Thin layer over ``milp_energy.api`` and ``milp_energy.viz`` (CLAUDE.md, architecture rule 2).
-A guided workflow (ADR 0008): Inicio -> Mis proyectos -> Proyecto -> Escenarios -> Consumos ->
-Diseño -> Restricciones -> Variabilidad -> Ejecutar -> Resultados -> Comparar escenarios. Each
-step unlocks when the one it needs is done (``api.step_states``), so the navigation is drawn by
-``ui_state.sidebar`` instead of Streamlit's own menu.
+A guided workflow (ADR 0008, ADR 0009): Inicio -> Mis proyectos -> Proyecto -> Escenarios ->
+Parámetros generales -> Consumos -> Diseño -> Restricciones -> Variabilidad -> Ejecutar ->
+Resultados -> Comparar escenarios. Each step unlocks when the one it needs is done
+(``api.step_states``), so the navigation is drawn by ``ui_state.sidebar`` instead of
+Streamlit's own menu.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ TITLES = {
     "proyectos": "Mis proyectos",
     "proyecto": "Proyecto",
     "escenarios": "Escenarios",
+    "parametros": "Parámetros generales",
     "consumos": "Consumos",
     "diseno": "Diseño del sistema",
     "restricciones": "Restricciones",

@@ -76,8 +76,8 @@ projects/<proyecto>/
   project.yaml               # esquema 2: nombre, descripción, duración (lifetime), escenario actual, escenarios
   scenarios/
     <id>.yaml                # escenario (esquema 1): entrada del solver y de la CLI
-    consumptions/<id>.yaml   # entidades, agrupaciones y consumos (DATA_SCHEMA §2.0.1)
-    diagrams/<id>.yaml       # orden, borradores, agrupaciones de vectores y demandas generadas (§2.1)
+    consumptions/<id>.yaml   # entidades, consumos y perfiles ocultos (DATA_SCHEMA §2.0.1)
+    diagrams/<id>.yaml       # orden, borradores, fusiones de vectores, demandas generadas y nombres de buses (§2.1)
     variability/<id>.yaml    # casos de variabilidad (§3.1)
     variability/<id>/<caso>.yaml   # escenarios resueltos de los casos (se reescriben al ejecutar)
     variants/…, sweeps/…     # variantes y barridos por ruta (avanzado)
@@ -96,19 +96,20 @@ Los YAML y las series se pueden versionar con git; `results/` y `runs.sqlite` no
 
 ## 5. UI Streamlit (`app/`)
 
-Asistente por etapas (ADR 0008): **Inicio → Mis proyectos → Proyecto → Escenarios → Consumos → Diseño del sistema → Restricciones → Variabilidad → Ejecutar → Resultados → Comparar escenarios**. Cada paso se desbloquea cuando está hecho el que necesita (`api.STEP_REQUIRES`).
+Asistente por etapas (ADR 0008, corregido en ADR 0009): **Inicio → Mis proyectos → Proyecto → Escenarios → Parámetros generales → Consumos → Diseño del sistema → Restricciones → Variabilidad → Ejecutar → Resultados → Comparar escenarios**. Cada paso se desbloquea cuando está hecho el que necesita (`api.STEP_REQUIRES`). Arriba de cada página solo aparece un aviso si el paso dejó de estar completo por un cambio; lo que falta va abajo, plegado (`ui_state.step_status`). Ninguna unidad se escribe a mano: un número y una unidad impuesta o elegida de una lista (`app/quantity.py`).
 
 1. **Inicio** (`views/inicio.py`): símbolo de la marca, nombre y versión como texto (`api.app_version()`, de `pyproject.toml`) y el botón «Empezar» como única acción. Sin barra lateral.
 2. **Mis proyectos:** abrir un proyecto (lista con fecha de modificación), crear uno nuevo (con su «Escenario actual») o copiar uno de referencia (plantillas o proyectos existentes, `api.create_from_reference`; nunca se modifica el original).
 3. **Proyecto:** nombre, descripción y duración (años), comunes a todos los escenarios. Completo con nombre y duración.
 4. **Escenarios:** tarjetas con el escenario actual marcado; crear (desde cero o duplicando), editar título y descripción, marcar como actual, elegir el escenario de trabajo y eliminar (el actual no se puede eliminar mientras haya otros).
-5. **Consumos:** entidades (con nº de unidades iguales) desplegables, cada una con una tabla editable de consumos (nombre, agrupación, vector, consumo anual con unidad y perfil) y la biblioteca de perfiles (gráfico diario, importación CSV/Excel con normalización). «Guardar» aplica los consumos al escenario (`api.apply_consumptions`): series horarias y demandas del diagrama.
-6. **Diseño del sistema:** el editor de diagrama de ADR 0007 sin las demandas en la paleta (vienen de Consumos y están bloqueadas), con agrupación de vectores (arrastrar un bus sobre otro; clic derecho para disolver; también sin arrastrar) y las pestañas «Series de suministro» y «Catálogo de tecnologías» (las antiguas secciones de Entradas) y «YAML (avanzado)».
-7. **Restricciones:** separa (1) parámetros del escenario (tasa de descuento, escala; horizonte y duración solo informativos), (2) función objetivo (precio del CO₂) y (3) restricciones económicas (C-BUDGET), energéticas (C-SS) y ambientales (C-CO2 y C-CO2-RED con las emisiones del escenario actual), más las opciones del solver.
-8. **Variabilidad:** casos de un parámetro × porcentaje (opcional); variantes y barridos por ruta como opción avanzada.
-9. **Ejecutar:** valida y lanza el escenario de trabajo y sus casos de variabilidad en la cola de `jobs`; en curso con el fondo de la marca (y una barra de progreso si se lanzó un lote de varias ejecuciones), log y cancelación, historial del escenario y aviso comprensible si es infactible.
-10. **Resultados:** «Resultados del escenario» (KPIs, inversión inicial, Sankey, capacidades, costes, despacho, almacenamiento, holguras, descargas; `app/run_view.py`) y, si hay casos ejecutados, «Resultados de variabilidad» (tabla con las diferencias frente al resultado base y detalle de cada caso).
-11. **Comparar escenarios** (del proyecto): por defecto la última ejecución válida de cada escenario, con el escenario actual como referencia de K-ABAT; solo ejecuciones completadas y válidas.
+5. **Parámetros generales** (`views/parametros.py`): tasa de descuento, escala, horizonte y duración (informativos) y función objetivo (precio del CO₂). Completo cuando el escenario fija `discount_rate` y `co2_price`; se puede guardar con el sistema aún vacío.
+6. **Consumos:** entidades (con nº de unidades iguales) desplegables, cada una con una tabla editable de consumos (nombre, vector, consumo anual con unidad elegida y perfil; sin id ni agrupación) y los perfiles del escenario (gráfico diario, importación CSV/Excel con normalización, quitar y volver a mostrar solo en este escenario). «Guardar entidad» aplica los consumos al escenario (`api.apply_consumptions`): ids desde los nombres, series horarias y demandas del diagrama. Cada entidad se ve en verde si está guardada y aplicada y en ámbar si está incompleta o tiene cambios sin guardar (`api.entity_states`).
+7. **Diseño del sistema:** el editor de diagrama de ADR 0007 sin las demandas en la paleta (vienen de Consumos y están bloqueadas), con fusión de buses de un mismo vector (arrastrar un bus sobre otro; clic derecho para disolver; también sin arrastrar) y las pestañas «Series de suministro» y «Catálogo de tecnologías» (las antiguas secciones de Entradas) y «YAML (avanzado)». Añadir una tecnología abre un diálogo con sus especificaciones (y, si se quiere, sus conexiones): solo llega al diagrama cuando están completas.
+8. **Restricciones:** solo C-BUDGET, C-SS, C-CO2 y C-CO2-RED, más las opciones del solver. Completo con al menos una restricción o con «Sin restricciones» (botón rojo; `api.set_unconstrained`).
+9. **Variabilidad:** casos de un parámetro × porcentaje (opcional); variantes y barridos por ruta como opción avanzada.
+10. **Ejecutar:** valida y lanza el escenario de trabajo y sus casos de variabilidad en la cola de `jobs`; en curso con el fondo de la marca (y una barra de progreso si se lanzó un lote de varias ejecuciones), log y cancelación, historial del escenario y aviso comprensible si es infactible. «Lanzar» exige haber validado los datos actuales (`api.scenario_fingerprint`).
+11. **Resultados:** «Resultados del escenario» (KPIs, inversión inicial, Sankey, capacidades, costes, despacho, almacenamiento, holguras, descargas; `app/run_view.py`) y, si hay casos ejecutados, «Resultados de variabilidad» (tabla con las diferencias frente al resultado base y detalle de cada caso).
+12. **Comparar escenarios** (del proyecto): por defecto la última ejecución válida de cada escenario, con el escenario actual como referencia de K-ABAT; solo ejecuciones completadas y válidas.
 
 Implementación:
 - `app/streamlit_app.py` registra las vistas con `st.navigation(position="hidden")` y dibuja la barra lateral con `ui_state.sidebar`: proyecto, selector del escenario de trabajo, pasos agrupados (proyecto, escenario, análisis) con su estado, «Guardado automático · último cambio» (`api.save_status`) y «Cerrar proyecto».

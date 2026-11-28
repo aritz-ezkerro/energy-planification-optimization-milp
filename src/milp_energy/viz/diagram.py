@@ -72,13 +72,13 @@ def diagram_view(
     for column in COLUMNS:
         for b in diagram.column(column):
             members = group_members(diagram, b.id) if b.is_bus else []
-            label = b.id
+            label = diagram.labels.get(b.id, b.id)
             if b.is_bus:
                 carrier = str(b.data.get("carrier", ""))
                 subtitle = CARRIER_LABELS.get(carrier, carrier)
                 if members:
                     label = f"Grupo {subtitle} ({len(members)})"
-                    subtitle += " · " + ", ".join(members)
+                    subtitle += " · " + ", ".join(diagram.labels.get(m, m) for m in members)
             else:
                 carrier = ""
                 if b.id in diagram.managed and b.data.get("description"):

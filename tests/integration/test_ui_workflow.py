@@ -19,13 +19,12 @@ SPEC: dict[str, Any] = {
     "entities": [
         {
             "id": "residencial_a",
-            "name": "Residencial tipo A",
+            "name": "Residencial A",
             "units": 25,
             "consumptions": [
                 {
                     "id": "electricidad",
                     "name": "Electricidad",
-                    "group": "consumo_residencial",
                     "carrier": "electricity",
                     "annual": "3.5 MWh",
                     "profile": "electricidad_residencial",
@@ -33,7 +32,6 @@ SPEC: dict[str, Any] = {
                 {
                     "id": "calefaccion",
                     "name": "Calefacción",
-                    "group": "consumo_residencial",
                     "carrier": "heat_lt",
                     "annual": "9 MWh",
                     "profile": "calefaccion",
@@ -84,6 +82,7 @@ def designed_project(base: Path, *, periods: int = 8760) -> tuple[Path, Path]:
         raw["time"] = {**raw.get("time", {}), "periods": periods}
         assert api.save_scenario_raw(scenario, raw)[0]
         assert api.apply_consumptions(scenario, SPEC) == []  # series cut to the horizon
+    api.set_unconstrained(root, "actual", on=True)  # Restricciones needs an explicit choice
     return root, scenario
 
 
@@ -219,12 +218,15 @@ def test_design_page_merges_and_dissolves_buses(tmp_path: Path) -> None:
 def test_constraints_page_saves_budget(tmp_path: Path) -> None:
     root, scenario = designed_project(tmp_path)
     at = _app(root, "restricciones")
-    budget = next(t for t in at.text_input if t.label.startswith("Presupuesto"))
-    budget.input("2000000 EUR")
+    assert any("sin restricciones" in e.value.lower() for e in at.error)
+    budget = next(t for t in at.number_input if t.label.startswith("Presupuesto"))
+    assert budget.label.endswith("(EUR)")  # the unit is imposed, not typed
+    budget.set_value(2000000.0)
     _button(at, "Guardar").click().run()
     assert not at.exception, at.exception
     raw = api.load_scenario_raw(scenario)
-    assert raw["constraints"]["max_investment"] == "2000000 EUR"
+    assert raw["constraints"]["max_investment"] == "2e+06 EUR"
+    assert not api.is_unconstrained(root, "actual")  # a constraint undoes «Sin restricciones»
 
 
 def test_variability_page_adds_a_case(tmp_path: Path) -> None:

@@ -2,7 +2,7 @@
 
 Aplicación local en Python para optimizar la descarbonización de sistemas energéticos (edificio y distrito) mediante MILP, usando `oemof.solph` como motor de formulación y HiGHS como solver por defecto.
 
-**Estado actual (v0.2, en `main`):** MVP completo (Fases 0 a 5) más el rediseño guiado de ADR 0008: Inicio → Mis proyectos → Proyecto → Escenarios → Consumos → Diseño → Restricciones → Variabilidad → Ejecutar → Resultados → Comparar escenarios (`workspace.py`, vistas en `app/views/`), con P-ANN-PRJ, C-BUDGET, C-SS y C-CO2-RED (RC-13 a RC-15). Siguiente: los pendientes del rediseño y la Fase 6+ (post-MVP, orden por decidir). Consulta `ROADMAP.md`.
+**Estado actual (v0.2, en `main`):** MVP completo (Fases 0 a 5) más el rediseño guiado de ADR 0008 con las correcciones de ADR 0009: Inicio → Mis proyectos → Proyecto → Escenarios → Parámetros generales → Consumos → Diseño → Restricciones → Variabilidad → Ejecutar → Resultados → Comparar escenarios (`workspace.py`, vistas en `app/views/`), con P-ANN-PRJ, C-BUDGET, C-SS y C-CO2-RED (RC-13 a RC-15). Ids de consumos derivados de los nombres, un bus por entidad y vector, unidades elegidas (nunca escritas) y validación obligatoria antes de ejecutar. Siguiente: los pendientes del rediseño y la Fase 6+ (post-MVP, orden por decidir). Consulta `ROADMAP.md`.
 
 <!-- BEGIN RESUMEN: CONTEXTO METODOLÓGICO -->
 

@@ -177,8 +177,11 @@ catalog: default
 reference_scenario: actual      # el «Escenario actual»: referencia de comparación (obligatorio)
 scenarios:                      # orden, título y descripción de cada escenarios/<id>.yaml
   actual: {title: Escenario actual, description: Estado de partida}
-  futuro_2030: {title: Escenario futuro 2030, description: ''}
+  futuro_2030: {title: Escenario futuro 2030, description: '', unconstrained: true,
+                saved_constraints: {co2_cap: 500 t}}
 ```
+
+- `unconstrained` registra la elección «Sin restricciones» del paso Restricciones (ADR 0009). Al activarla se vacían las restricciones del YAML del escenario y se guardan en `saved_constraints`, que se restauran al deshacerla. El solver solo lee el YAML del escenario.
 
 - Un `project.yaml` anterior (sin `schema_version`) se adapta al abrirlo (`api.migrate_project`): se registran sus escenarios y el primero pasa a ser el actual. Sin `lifetime`, el paso Proyecto queda incompleto.
 - Al cargar un escenario, `io` copia `lifetime` en `economics.project_lifetime` si el escenario no lo fija (`inherit_project_settings`); así lo usan también la CLI y las ejecuciones en segundo plano, y queda en `scenario.resolved.yaml`.
@@ -188,22 +191,25 @@ scenarios:                      # orden, título y descripción de cada escenari
 ```yaml
 schema_version: 1
 entities:
-  - id: residencial_a           # identificador (se genera a partir del nombre)
+  - id: residencial_tipo_a      # se deriva del nombre al guardar; no se edita (ADR 0009)
     name: Residencial tipo A
     units: 25                   # nº de unidades iguales que representa
     consumptions:
-      - id: calefaccion
+      - id: calefaccion         # también derivado del nombre
         name: Calefacción
-        group: consumo_residencial   # agrupación libre
         carrier: heat_lt
-        annual: 9.0 MWh              # por unidad y año (kWh, MWh o GWh)
+        annual: 9.0 MWh              # por unidad y año (kWh, MWh o GWh, de una lista)
         profile: calefaccion         # perfil de timeseries/profiles.parquet
-        # block: demanda_calor       # solo en consumos importados: id de su demanda
+        # block: demanda_calor       # solo justo tras importar: id de su demanda antigua
+hidden_profiles: [plano]        # perfiles quitados en este escenario (y en sus copias)
 ```
+
+- **Ids que siguen a los nombres** (`consumptions.assign_ids`): al guardar, los ids de entidades y consumos se recalculan a partir de sus nombres (únicos en el escenario y en la entidad). Un cambio de nombre se propaga a la demanda, a su bus, a su columna de la serie, a las conexiones y fusiones del diagrama y a los casos de variabilidad.
+- El campo `group` (agrupación libre) se eliminó en ADR 0009: los ficheros antiguos se leen ignorándolo y se reescriben sin él al abrir el proyecto.
 
 - **Perfiles** (`timeseries/profiles.parquet` + `.meta.yaml`, adimensionales): 8760 valores ≥ 0 que suman 1 (tolerancia 1e-6). La biblioteca por defecto es sintética (residencial, servicios, terciario, calefacción, refrigeración, ACS y plano). Se importan desde CSV o Excel (8784 valores: se quita el 29 de febrero), normalizándolos si se pide.
 - **Demanda horaria:** $D_t = A\cdot N\cdot p_t/\Delta t$ (MW), con $\sum_t D_t\Delta t = A N$. Cada consumo genera una demanda `dem_<entidad>_<consumo>` (o su `block`) en `components` con `profile: ts:<id>`, y su columna en la serie del escenario (fuente «Consumos: …»).
-- Cada consumo nuevo llega al diagrama con su propio bus (`bus_<entidad>_<consumo>`); el diagrama conserva el bus de los consumos que ya existían (aunque sea un grupo). Los ids generados se guardan en el diagrama (`consumptions:`) para saber qué borrar.
+- Las demandas de una misma entidad y vector comparten un bus, `bus_<entidad>_<vector>`, que en el diagrama se muestra como «<entidad> · <vector>» (`labels:` del fichero del diagrama). Si ese bus ya se fusionó en un grupo, un consumo nuevo se conecta al grupo. Un consumo que ya existía conserva su bus (aunque sea un grupo). Los ids generados se guardan en el diagrama (`consumptions:`) para saber qué borrar. Los proyectos con el esquema anterior (un bus por consumo, `bus_<entidad>_<consumo>`) se pasan a este al abrirlos: los buses de una misma entidad y vector se unen, también dentro de los grupos existentes.
 - Un escenario anterior a ADR 0008 importa sus demandas al abrir el paso Consumos: una entidad «Consumos del escenario» con un consumo por demanda (anual = $\sum D_t\Delta t$, perfil = $D_t\Delta t/$anual), mismas ids y mismos valores horarios.
 
 ### 2.1 Diagrama del escenario (`scenarios/diagrams/<nombre>.yaml`)
@@ -226,6 +232,8 @@ groups:                         # agrupaciones de vectores (ADR 0008)
       dem_residencial_a_calefaccion: {bus: bus_residencial_a_calefaccion}
       dem_servicios_calor: {bus: bus_servicios_calor}
 consumptions: [dem_residencial_a_calefaccion, dem_servicios_calor]   # demandas generadas
+labels:                         # nombre visible de los buses generados por Consumos
+  bus_residencial_a_heat_lt: Residencial tipo A · calor
 ```
 
 **Agrupar y disolver vectores.** Fusionar dos buses del mismo vector crea un bus de grupo que los sustituye en el YAML: todos sus consumos y tecnologías comparten un único balance (sigue siendo un solo nodo del modelo, C-BAL; no es una red multinodo). Disolver el grupo restaura los buses miembros y cada conexión a su bus original; una conexión creada después de fusionar vuelve al primer miembro. Eliminar un grupo lo disuelve.

@@ -9,7 +9,12 @@ values summing to 1). The hourly demand of the scenario is
 with ``A`` the annual energy per unit (MWh/a), ``N`` the number of equal units of the entity
 and ``p_t`` the profile, so that sum_t D_t·dt = A·N over a full year. Each consumption becomes
 one ``demand`` component of the scenario (its block in the diagram) with ``profile:
-ts:<column>``; the column is written into the scenario's time series.
+ts:<column>``; the column is written into the scenario's time series. All the demands of one
+entity and one vector start on a shared bus (``bus_<entity>_<carrier>``); buses of different
+entities are merged, if wanted, in Diseño del sistema (ADR 0009).
+
+Ids are never typed: they follow the names (:func:`assign_ids`), and the caller carries a
+rename to the diagram, the series and the variability cases with :class:`Renames`.
 
 The file lives in ``scenarios/consumptions/<scenario>.yaml``; profiles are shared by the whole
 project in ``timeseries/profiles.parquet``. Pure functions: no Streamlit, no solph, no I/O.
@@ -19,6 +24,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -51,15 +57,13 @@ class _Model(BaseModel):
 class Consumption(_Model):
     id: Identifier
     name: str = Field(min_length=1)
-    #: Free grouping inside the entity (e.g. ``consumo_residencial``); empty = no group.
-    group: str = ""
     carrier: Carrier
     #: Annual energy of ONE unit of the entity (MWh/a); YAML with unit, e.g. ``"100 MWh"``.
     annual: Energy
     #: Name of a profile of the project library (``timeseries/profiles.parquet``).
     profile: str = Field(min_length=1)
-    #: Demand block id when it must differ from the default (consumptions imported from a
-    #: scenario keep the id of their demand component).
+    #: Demand block id when it must differ from the default: only right after importing the
+    #: demands of an old scenario; :func:`assign_ids` drops it (the id then follows the name).
     block: Identifier | None = None
 
 
@@ -83,6 +87,8 @@ class Entity(_Model):
 class ConsumptionSpec(_Model):
     schema_version: int = SCHEMA_VERSION
     entities: list[Entity] = Field(default_factory=list)
+    #: Profiles of the project library hidden in this scenario (and in its later copies).
+    hidden_profiles: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _unique(self) -> ConsumptionSpec:
@@ -102,10 +108,38 @@ class ConsumptionSpec(_Model):
 STRICT = {"strict_units": True}
 
 
+#: Fields of older files dropped when reading (``group``: removed by ADR 0009).
+_LEGACY_FIELDS = ("group",)
+
+
+def _drop_legacy(raw: dict[str, Any]) -> dict[str, Any]:
+    out = dict(raw)
+    entities = out.get("entities")
+    if not isinstance(entities, list):
+        return out
+    clean: list[Any] = []
+    for entity in entities:
+        if isinstance(entity, dict) and isinstance(entity.get("consumptions"), list):
+            consumptions = [
+                {k: v for k, v in c.items() if k not in _LEGACY_FIELDS}
+                if isinstance(c, dict)
+                else c
+                for c in entity["consumptions"]
+            ]
+            clean.append({**entity, "consumptions": consumptions})
+        else:
+            clean.append(entity)
+    out["entities"] = clean
+    return out
+
+
 def parse_spec(raw: dict[str, Any] | None) -> tuple[ConsumptionSpec | None, list[str]]:
-    """Validate a raw consumptions mapping (strict units): (spec, problems)."""
+    """Validate a raw consumptions mapping (strict units): (spec, problems).
+
+    Fields that older files may have (``group``) are dropped first.
+    """
     try:
-        return ConsumptionSpec.model_validate(raw or {}, context=STRICT), []
+        return ConsumptionSpec.model_validate(_drop_legacy(raw or {}), context=STRICT), []
     except ValidationError as exc:
         return None, [
             f"{'.'.join(str(p) for p in e['loc']) or '<raíz>'}: {e['msg']}" for e in exc.errors()
@@ -145,13 +179,101 @@ def demand_id(entity: Entity, consumption: Consumption) -> str:
     return f"{DEMAND_PREFIX}_{entity.id}_{consumption.id}"[:_MAX_ID]
 
 
-def own_bus_id(entity: Entity, consumption: Consumption) -> str:
-    """Bus a new consumption gets before any vector group is made."""
+def own_bus_id(entity: Entity, carrier: str) -> str:
+    """Bus shared by the demands of one entity and one vector (before any merge in Diseño)."""
+    return f"{BUS_PREFIX}_{entity.id}_{carrier}"[:_MAX_ID]
+
+
+def legacy_bus_id(entity: Entity, consumption: Consumption) -> str:
+    """Bus of a consumption before ADR 0009 (one bus per consumption)."""
     return f"{BUS_PREFIX}_{entity.id}_{consumption.id}"[:_MAX_ID]
+
+
+#: Spanish name of each vector, for the bus labels of the diagram.
+CARRIER_NAMES = {
+    "electricity": "electricidad",
+    "heat_lt": "calor",
+    "cold": "frío",
+    "natural_gas": "gas natural",
+}
+
+
+def bus_label(entity: Entity, carrier: str) -> str:
+    """Name shown for :func:`own_bus_id`, e.g. «Servicios · electricidad»."""
+    return f"{entity.name} · {CARRIER_NAMES.get(carrier, carrier)}"
 
 
 def label(entity: Entity, consumption: Consumption) -> str:
     return f"{entity.name} · {consumption.name}"
+
+
+# --- ids that follow the names -----------------------------------------------------------------
+
+
+@dataclass
+class Renames:
+    """What :func:`assign_ids` renamed, for the files that refer to the old ids."""
+
+    #: Old demand block id -> new one (only the ones that changed).
+    demands: dict[str, str] = field(default_factory=dict)
+    #: Old bus id -> new one; several old buses may map to one new bus (they are merged).
+    buses: dict[str, str] = field(default_factory=dict)
+    #: Old entity id -> new one (variability keys ``entity:<id>``).
+    entities: dict[str, str] = field(default_factory=dict)
+    #: (old entity id, old consumption id) -> (new entity id, new consumption id).
+    consumptions: dict[tuple[str, str], tuple[str, str]] = field(default_factory=dict)
+
+    def __bool__(self) -> bool:
+        return bool(self.demands or self.buses or self.entities or self.consumptions)
+
+
+def assign_ids(
+    spec: ConsumptionSpec, previous: ConsumptionSpec | None = None
+) -> tuple[ConsumptionSpec, Renames]:
+    """Ids from the names: entity ids unique in the spec, consumption ids unique in the entity.
+
+    An entity or consumption of ``spec`` is the same one as in ``previous`` when it carries
+    its old id (the UI keeps it, hidden, while the name is edited); without ``previous`` the
+    ids of ``spec`` itself are the old ones. The renames cover the demand block, the bus of
+    its entity and vector and the bus of the scheme before ADR 0009 (one per consumption), so
+    older projects move to the new buses on the next save.
+    """
+    old_items = {(e.id, c.id): (e, c) for e, c in (previous or spec).items()}
+    renames = Renames()
+    entities: list[Entity] = []
+    taken_entities: set[str] = set()
+    for e in spec.entities:
+        new_eid = unique_slug(e.name, taken_entities, fallback="entidad")
+        taken_entities.add(new_eid)
+        taken: set[str] = set()
+        consumptions: list[Consumption] = []
+        for c in e.consumptions:
+            new_cid = unique_slug(c.name, taken, fallback="consumo")
+            taken.add(new_cid)
+            consumptions.append(c.model_copy(update={"id": new_cid, "block": None}))
+        new_entity = e.model_copy(update={"id": new_eid, "consumptions": consumptions})
+        entities.append(new_entity)
+        if e.id != new_eid:
+            renames.entities[e.id] = new_eid
+        for c, new_c in zip(e.consumptions, consumptions, strict=True):
+            old_e, old_c = old_items.get((e.id, c.id), (e, c))
+            if (old_e.id, old_c.id) != (new_eid, new_c.id):
+                renames.consumptions[(old_e.id, old_c.id)] = (new_eid, new_c.id)
+            old_block, new_block = demand_id(old_e, old_c), demand_id(new_entity, new_c)
+            if old_block != new_block:
+                renames.demands[old_block] = new_block
+            new_bus = own_bus_id(new_entity, str(new_c.carrier))
+            if old_c.carrier != new_c.carrier:
+                continue  # its demand moves to the new vector's bus in sync_diagram
+            for old_bus in (own_bus_id(old_e, str(old_c.carrier)), legacy_bus_id(old_e, old_c)):
+                if old_bus != new_bus:
+                    renames.buses.setdefault(old_bus, new_bus)
+    out = ConsumptionSpec(
+        schema_version=spec.schema_version,
+        entities=entities,
+        hidden_profiles=list(spec.hidden_profiles),
+    )
+    return out, renames
 
 
 # --- profiles and series ---------------------------------------------------------------------
@@ -233,7 +355,6 @@ def annual_energy(spec: ConsumptionSpec) -> pd.DataFrame:
         {
             "entity": e.name,
             "units": e.units,
-            "group": c.group,
             "consumption": c.name,
             "carrier": str(c.carrier),
             "annual_per_unit_MWh": c.annual,
@@ -252,17 +373,21 @@ def sync_diagram(diagram: dg.Diagram, spec: ConsumptionSpec) -> dg.Diagram:
     """Make the demand blocks of the diagram match the consumptions.
 
     ``diagram.managed`` are the demand ids this function created before (layout file).
-    A new consumption gets a demand block on its own bus; an existing one keeps its bus (it
-    may be a vector group) unless that bus is gone or carries another vector. Removed
-    consumptions lose their demand block, and their own bus if nothing else uses it.
+    A new consumption gets a demand block on the bus of its entity and vector
+    (:func:`own_bus_id`), or on the vector group that bus was merged into; an existing one
+    keeps its bus (it may be a group) unless that bus is gone or carries another vector.
+    Removed consumptions lose their demand block, and buses left with nothing connected that
+    were generated here are removed. Generated buses get their name (``diagram.labels``).
     """
     new = diagram.copy()
     wanted = {demand_id(e, c): (e, c) for e, c in spec.items()}
+    previous_buses = {str(new.block(b).data.get("bus")) for b in diagram.managed if new.has(b)}
     for block_id in diagram.managed:
         if block_id not in wanted and new.has(block_id):
-            bus = new.block(block_id).data.get("bus")
             new = dg.delete_block(new, block_id)
-            _drop_unused_bus(new, bus)
+    for e in spec.entities:
+        for carrier in {str(c.carrier) for c in e.consumptions}:
+            new.labels[own_bus_id(e, carrier)] = bus_label(e, carrier)
     for block_id, (e, c) in wanted.items():
         carrier = str(c.carrier)
         data = {
@@ -282,18 +407,41 @@ def sync_diagram(diagram: dg.Diagram, spec: ConsumptionSpec) -> dg.Diagram:
             new.blocks.append(dg.Block(block_id, "demand", data))
             block = new.blocks[-1]
         if "bus" not in block.data:
-            bus_id = own_bus_id(e, c)
-            if not new.has(bus_id):
-                new.blocks.append(dg.Block(bus_id, dg.BUS_KIND, {"id": bus_id, "carrier": carrier}))
-            elif buses.get(bus_id) != carrier:
-                new.block(bus_id).data["carrier"] = carrier
-            block.data["bus"] = bus_id
+            block.data["bus"] = _bus_for(new, block_id, own_bus_id(e, carrier), carrier)
+    for bus in sorted(previous_buses):
+        _drop_unused_bus(new, bus)
     new.managed = list(wanted)
+    new.labels = {k: v for k, v in new.labels.items() if _bus_exists(new, k)}
     return new
 
 
+def _bus_exists(diagram: dg.Diagram, bus_id: str) -> bool:
+    return diagram.has(bus_id) or any(
+        bus_id in dg.group_members(diagram, g) for g in diagram.groups
+    )
+
+
+def _bus_for(diagram: dg.Diagram, demand: str, bus_id: str, carrier: str) -> str:
+    """Where a demand of ``bus_id`` connects: that bus, the group it was merged into, or a new
+    bus (created here)."""
+    if diagram.has(bus_id) and diagram.buses().get(bus_id) == carrier:
+        return bus_id
+    for group_id, group in diagram.groups.items():
+        if bus_id in dg.group_members(diagram, group_id):
+            group.setdefault("links", {})[demand] = {"bus": bus_id}
+            return group_id
+    if diagram.has(bus_id):  # a bus of this id with another vector: give it the right one
+        diagram.block(bus_id).data["carrier"] = carrier
+        return bus_id
+    diagram.blocks.append(dg.Block(bus_id, dg.BUS_KIND, {"id": bus_id, "carrier": carrier}))
+    return bus_id
+
+
 def _drop_unused_bus(diagram: dg.Diagram, bus: Any) -> None:
-    if not isinstance(bus, str) or not diagram.has(bus) or dg.is_group(diagram, bus):
+    """Remove a generated bus (``bus_…``) that nothing is connected to any more."""
+    if not isinstance(bus, str) or not bus.startswith(f"{BUS_PREFIX}_"):
+        return
+    if not diagram.has(bus) or dg.is_group(diagram, bus):
         return
     if any(bus in (e.source, e.target) for e in diagram.edges()):
         return
@@ -336,7 +484,6 @@ def import_from_scenario(
             Consumption(
                 id=slug(cid, fallback="c"),
                 name=str(comp.get("description") or cid),
-                group="",
                 carrier=Carrier(carrier),
                 annual=annual,
                 profile=name,

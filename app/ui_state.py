@@ -45,6 +45,7 @@ PAGE_FILES = {
     "proyectos": "views/proyectos.py",
     "proyecto": "views/proyecto.py",
     "escenarios": "views/escenarios.py",
+    "parametros": "views/parametros.py",
     "consumos": "views/consumos.py",
     "diseno": "views/diseno.py",
     "restricciones": "views/restricciones.py",
@@ -196,21 +197,32 @@ def require_step(key: str) -> api.StepState:
 
 
 def step_banner(state: api.StepState) -> None:
-    """Status of a step at the top of its page: what is missing and what changed."""
+    """Top of a step page: only a warning when the step stopped being complete because an
+    input changed. What is missing goes, folded, at the bottom (:func:`step_status`), so the
+    user first explores the page and then sees what is left."""
+    if state.status in (api.COMPLETE, api.OPTIONAL) or not state.changed:
+        return
+    st.warning(
+        "Este paso ha dejado de estar completo porque ha cambiado: "
+        + ", ".join(f"`{c}`" for c in state.changed),
+        icon=":material/history:",
+    )
+
+
+def step_status(state: api.StepState) -> None:
+    """Status of a step at the bottom of its page; what is missing stays folded."""
     if state.status == api.COMPLETE:
-        st.success("Paso completo.", icon=":material/check_circle:")
+        st.caption(":green[:material/check_circle: Paso completo.]")
         return
     if state.status == api.OPTIONAL:
-        st.info("Paso opcional: puedes continuar sin añadir nada.", icon=":material/info:")
+        st.caption(":material/info: Paso opcional: puedes continuar sin añadir nada.")
         return
-    if state.changed:
-        st.warning(
-            "Este paso ha dejado de estar completo porque ha cambiado: "
-            + ", ".join(f"`{c}`" for c in state.changed),
-            icon=":material/history:",
-        )
     label = "pendiente" if state.status == api.PENDING else "incompleto"
-    with st.expander(f"Paso {label}: falta {len(state.missing)} cosa(s)", expanded=True):
+    with st.expander(
+        f":orange[Paso {label}: falta {len(state.missing)} cosa(s)]",
+        icon=":material/pending_actions:",
+        expanded=False,
+    ):
         for item in state.missing:
             st.markdown(f"- {item}")
 
@@ -239,6 +251,8 @@ def nav_footer(key: str, *, next_label: str | None = None) -> None:
     following = FLOW[index + 1] if index + 1 < len(FLOW) else None
     states = steps()
     st.divider()
+    if key in states:
+        step_status(states[key])
     left, middle, right = st.columns([1, 2, 1])
     if (
         previous is not None
@@ -272,7 +286,15 @@ _GROUPS: list[tuple[str, list[str]]] = [
     ("Proyecto", ["proyecto", "escenarios"]),
     (
         "Escenario",
-        ["consumos", "diseno", "restricciones", "variabilidad", "ejecutar", "resultados"],
+        [
+            "parametros",
+            "consumos",
+            "diseno",
+            "restricciones",
+            "variabilidad",
+            "ejecutar",
+            "resultados",
+        ],
     ),
     ("Análisis del proyecto", ["comparar"]),
 ]

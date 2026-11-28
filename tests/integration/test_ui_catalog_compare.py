@@ -129,9 +129,13 @@ def test_catalog_page_copies_and_edits(project: Path) -> None:
     at = _page("diseno.py", project)
     at.selectbox(key="catalog_name").set_value(api.PROJECT_CATALOG).run()
     capex = next(
-        t for t in at.text_input if t.key and ":hp2:" in t.key and t.key.endswith(":capex")
+        t for t in at.number_input if t.key and ":hp2:" in t.key and t.key.endswith(":capex")
     )
-    capex.set_value("750 EUR/kW")
+    capex.set_value(750.0)  # the unit is chosen, not typed (ADR 0009)
+    unit = next(
+        s for s in at.selectbox if s.key and ":hp2:" in s.key and s.key.endswith(":capex:unit")
+    )
+    assert unit.value == "EUR/kW"
     index = list(techs).index("hp2")
     _button(at, "Guardar tecnología", index).click().run()
     assert not at.exception, at.exception

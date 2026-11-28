@@ -81,6 +81,10 @@ class ScenarioMeta(BaseModel):
 
     title: str = ""
     description: str = ""
+    #: The user chose «Sin restricciones» for this scenario (Restricciones step, ADR 0009).
+    unconstrained: bool = False
+    #: Constraints the scenario had before «Sin restricciones», restored when undone.
+    saved_constraints: dict[str, Any] = Field(default_factory=dict)
 
 
 class ProjectSettings(BaseModel):
@@ -397,8 +401,12 @@ def create_scenario(
     else:
         _copy_scenario_files(root, copy_from, scenario_id, description)
     scenarios = dict(settings.scenarios)
+    source = settings.scenarios.get(copy_from) if copy_from else None
     scenarios[scenario_id] = ScenarioMeta(
-        title=title.strip() or scenario_id, description=description
+        title=title.strip() or scenario_id,
+        description=description,
+        unconstrained=source.unconstrained if source else False,
+        saved_constraints=dict(source.saved_constraints) if source else {},
     )
     update: dict[str, Any] = {"scenarios": scenarios}
     if settings.reference_scenario is None or first:
@@ -435,9 +443,62 @@ def _copy_scenario_files(root: Path, source_id: str, new_id: str, description: s
 def update_scenario_meta(root: Path, scenario_id: str, *, title: str, description: str) -> None:
     settings = read_settings(root)
     scenarios = dict(settings.scenarios)
-    scenarios[scenario_id] = ScenarioMeta(
-        title=title.strip() or scenario_id, description=description
+    old = scenarios.get(scenario_id) or ScenarioMeta()
+    scenarios[scenario_id] = old.model_copy(
+        update={"title": title.strip() or scenario_id, "description": description}
     )
+    save_settings(root, settings.model_copy(update={"scenarios": scenarios}))
+
+
+#: Constraint keys a scenario may set (C-CO2, C-CO2-RED, C-BUDGET, C-SS).
+CONSTRAINT_KEYS = (
+    "co2_cap",
+    "co2_reduction",
+    "co2_reference",
+    "max_investment",
+    "min_self_sufficiency",
+)
+
+
+def has_constraints(raw: dict[str, Any]) -> bool:
+    """True if the raw scenario limits the solution with at least one constraint."""
+    constraints = raw.get("constraints") or {}
+    return any(
+        constraints.get(k) not in (None, 0, 0.0, "")
+        for k in CONSTRAINT_KEYS
+        if k != "co2_reference"
+    )
+
+
+def is_unconstrained(root: Path, scenario_id: str) -> bool:
+    meta = read_settings(root).scenarios.get(scenario_id)
+    return bool(meta and meta.unconstrained)
+
+
+def set_unconstrained(root: Path, scenario_id: str, *, on: bool) -> None:
+    """«Sin restricciones»: clear the scenario's constraints (kept to restore them) or undo it.
+
+    The scenario YAML stays the single source of what is optimised: with the choice on it has
+    no constraint at all; undoing it brings back the constraints it had.
+    """
+    path = scenario_file(root, scenario_id)
+    raw = _read_yaml(path)
+    settings = read_settings(root)
+    scenarios = dict(settings.scenarios)
+    meta = scenarios.get(scenario_id) or ScenarioMeta(title=scenario_id)
+    constraints = dict(raw.get("constraints") or {})
+    if on:
+        kept = {k: v for k, v in constraints.items() if k in CONSTRAINT_KEYS and v is not None}
+        raw["constraints"] = {
+            **{k: v for k, v in constraints.items() if k not in CONSTRAINT_KEYS},
+            "co2_cap": None,
+        }
+        meta = meta.model_copy(update={"unconstrained": True, "saved_constraints": kept})
+    else:
+        raw["constraints"] = {**constraints, **meta.saved_constraints}
+        meta = meta.model_copy(update={"unconstrained": False, "saved_constraints": {}})
+    _write_yaml(path, raw)
+    scenarios[scenario_id] = meta
     save_settings(root, settings.model_copy(update={"scenarios": scenarios}))
 
 
@@ -653,21 +714,125 @@ def save_consumptions(
 ) -> tuple[list[str], dg.Diagram | None]:
     """Save the consumptions and, if they are complete, apply them to the scenario.
 
-    Returns (problems, diagram to save). The spec is written whenever it passes its schema so
-    that no data is lost; the hourly demand columns are generated and the diagram synced only
-    when :func:`milp_energy.scenarios.consumptions.spec_problems` finds nothing. The caller saves
-    the returned diagram with ``api.save_diagram`` (``None`` = nothing to apply).
+    Returns (problems, diagram to save). Ids follow the names (``cs.assign_ids``); a rename
+    is carried at once to the diagram, the series columns and the variability cases, even if
+    the spec is incomplete, so nothing points to an old id. The spec is written whenever it
+    passes its schema so that no data is lost; the hourly demand columns are generated and the
+    diagram synced only when :func:`milp_energy.scenarios.consumptions.spec_problems` finds
+    nothing. The caller saves the returned diagram with ``api.save_diagram`` (``None`` =
+    nothing to save).
     """
-    spec, problems = cs.parse_spec(raw_spec)
-    if spec is None:
+    parsed, problems = cs.parse_spec(raw_spec)
+    if parsed is None:
         return problems, None
+    try:
+        previous: cs.ConsumptionSpec | None = load_consumptions(scenario_path)
+    except MilpEnergyError:
+        previous = None
+    spec, renames = cs.assign_ids(parsed, previous)
     _write_yaml(consumptions_path(scenario_path), cs.dump_spec(spec))
+    changed: dg.Diagram | None = None
+    if renames:
+        changed = dg.rename_ids(diagram, renames.demands, renames.buses)
+        _rename_series_columns(scenario_path, renames.demands)
+        _rename_variability(scenario_path, renames)
     root = _project_root(scenario_path)
     problems = cs.spec_problems(spec, load_profiles(root))
     if problems:
-        return problems, None
+        return problems, changed
     write_demand_series(scenario_path, spec)
-    return [], cs.sync_diagram(diagram, spec)
+    return [], cs.sync_diagram(changed or diagram, spec)
+
+
+@dataclass
+class EntityState:
+    """Save state of one entity in Consumos: ``applied`` (green), else what is missing."""
+
+    applied: bool
+    problems: list[str]
+
+
+def entity_states(scenario_path: Path) -> dict[str, EntityState]:
+    """Entity id -> whether its consumptions are saved, complete and applied to the scenario.
+
+    Read from the files (not from the session), so it survives a reload.
+    """
+    try:
+        spec = load_consumptions(scenario_path)
+    except MilpEnergyError:
+        return {}
+    profiles = load_profiles(_project_root(scenario_path))
+    in_sync = _demands_in_sync(scenario_path, spec)
+    out: dict[str, EntityState] = {}
+    for e in spec.entities:
+        problems = cs.spec_problems(cs.ConsumptionSpec(entities=[e]), profiles)
+        if not problems and not in_sync:
+            problems = ["guardado, pero sin aplicar al escenario: falta completar otra entidad"]
+        out[e.id] = EntityState(applied=not problems, problems=problems)
+    return out
+
+
+def set_profile_hidden(scenario_path: Path, name: str, *, hidden: bool) -> None:
+    """Hide a library profile in this scenario (and in its later copies), or show it again.
+
+    A profile used by a consumption of the scenario cannot be hidden.
+    """
+    spec = load_consumptions(scenario_path)
+    used = [cs.label(e, c) for e, c in spec.items() if c.profile == name]
+    if hidden and used:
+        raise MilpEnergyError(f"el perfil «{name}» se usa en: {', '.join(used)}")
+    names = [n for n in spec.hidden_profiles if n != name] + ([name] if hidden else [])
+    new = spec.model_copy(update={"hidden_profiles": names})
+    _write_yaml(consumptions_path(scenario_path), cs.dump_spec(new))
+
+
+def _rename_series_columns(scenario_path: Path, mapping: dict[str, str]) -> None:
+    """Rename demand columns of the scenario's series (and of the layout's managed list)."""
+    table = scenario_series(scenario_path)
+    if table is not None and set(mapping) & set(table.data.columns):
+        data = table.data.rename(columns=mapping)
+        data = data.loc[:, ~data.columns.duplicated()]
+        columns = {
+            str(mapping.get(c, c)): m
+            for c, m in table.meta.columns.items()
+            if str(mapping.get(c, c)) in data.columns
+        }
+        relative = str(_read_yaml(scenario_path).get("timeseries"))
+        save_timeseries(
+            TimeSeriesTable(data=data, meta=table.meta.model_copy(update={"columns": columns})),
+            _project_root(scenario_path) / relative,
+        )
+    layout_path = diagram_layout_path(scenario_path)
+    layout = _read_yaml(layout_path)
+    if layout.get("consumptions"):
+        layout["consumptions"] = [mapping.get(str(c), str(c)) for c in layout["consumptions"]]
+        _write_yaml(layout_path, layout)
+
+
+def _rename_variability(scenario_path: Path, renames: cs.Renames) -> None:
+    """Point the variability cases of renamed entities and consumptions to the new ids."""
+    path = variability_path(scenario_path)
+    if not path.is_file():
+        return
+    spec = load_variability(scenario_path)
+    keys: dict[str, str] = {
+        f"{vb.ENTITY_PREFIX}{old}": f"{vb.ENTITY_PREFIX}{new}"
+        for old, new in renames.entities.items()
+    }
+    keys |= {
+        f"{vb.CONSUMPTION_PREFIX}{oe}/{oc}": f"{vb.CONSUMPTION_PREFIX}{ne}/{nc}"
+        for (oe, oc), (ne, nc) in renames.consumptions.items()
+    }
+    keys |= {f"components[{old}].": f"components[{new}]." for old, new in renames.demands.items()}
+    cases = []
+    for case in spec.cases:
+        parameter = keys.get(case.parameter, case.parameter)
+        for old, new in keys.items():
+            if old.endswith(".") and parameter.startswith(old):
+                parameter = new + parameter[len(old) :]
+        cases.append(case.model_copy(update={"parameter": parameter}))
+    if cases != spec.cases:
+        save_variability(scenario_path, spec.model_copy(update={"cases": cases}))
 
 
 def write_demand_series(scenario_path: Path, spec: cs.ConsumptionSpec) -> Path:

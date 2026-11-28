@@ -1,5 +1,8 @@
-"""Consumos: entidades (con nº de unidades iguales), agrupaciones y consumos con su vector, su
-consumo anual y su perfil horario normalizado. La demanda horaria es anual × unidades × perfil.
+"""Consumos: entidades (con nº de unidades iguales) y sus consumos con vector, consumo anual y
+perfil horario normalizado. La demanda horaria es anual × unidades × perfil.
+
+Los ids no se escriben: siguen a los nombres (ADR 0009). Cada entidad muestra si está guardada
+y aplicada al escenario (verde), incompleta o con cambios sin guardar (ámbar).
 """
 
 from __future__ import annotations
@@ -10,6 +13,7 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
+from forms import digest
 from ui_state import (
     fmt,
     nav_footer,
@@ -26,7 +30,8 @@ from milp_energy.viz import CARRIER_LABELS
 
 MESSAGE_KEY = "consumption_message"
 UNITS = {"kWh": 1e-3, "MWh": 1.0, "GWh": 1e3}
-COLUMNS = ["id", "Nombre", "Agrupación", "Vector", "Consumo anual por unidad", "Unidad", "Perfil"]
+COLUMNS = ["id", "Nombre", "Vector", "Consumo anual por unidad", "Unidad", "Perfil"]
+SHOWN = COLUMNS[1:]
 
 project = require_project()
 require_step("consumos")
@@ -45,7 +50,7 @@ message = st.session_state.pop(MESSAGE_KEY, None)
 if message:
     if message["problems"]:
         st.warning(
-            "Guardado, pero el paso no está completo:\n"
+            f"{message['what']}: guardado, pero no se ha aplicado al escenario:\n"
             + "\n".join(f"- {p}" for p in message["problems"]),
             icon=":material/warning:",
         )
@@ -58,8 +63,11 @@ except api.MilpEnergyError as exc:
     st.error(f"No se pueden leer los consumos: {exc}")
     st.stop()
 profiles = api.load_profiles(project)
-profile_names = list(profiles.columns)
+hidden = set(spec.hidden_profiles)
+used_here = {c.profile for _, c in spec.items()}
+profile_names = [p for p in profiles.columns if p not in hidden or p in used_here]
 raw_spec: dict[str, Any] = api.dump_consumptions(spec)
+states = api.entity_states(scenario)
 
 
 def apply(new_spec: dict[str, Any], what: str) -> None:
@@ -76,7 +84,6 @@ def consumption_rows(entity: dict[str, Any]) -> pd.DataFrame:
             {
                 "id": c["id"],
                 "Nombre": c["name"],
-                "Agrupación": c.get("group", ""),
                 "Vector": c["carrier"],
                 "Consumo anual por unidad": float(value),
                 "Unidad": unit.strip() if unit.strip() in UNITS else "MWh",
@@ -89,39 +96,56 @@ def consumption_rows(entity: dict[str, Any]) -> pd.DataFrame:
 def rows_to_consumptions(
     table: pd.DataFrame, previous: list[dict[str, Any]]
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Consumption dicts from the editor; keeps ids (and imported demand ids) of old rows."""
+    """Consumption dicts from the editor. The hidden ``id`` tells which row is which; the
+    final ids are derived from the names when saving (``api.apply_consumptions``)."""
     old = {c["id"]: c for c in previous}
-    taken: set[str] = set()
     out, problems = [], []
     for n, row in enumerate(table.to_dict("records"), start=1):
         name = str(row.get("Nombre") or "").strip()
         if not name:
-            if any(row.get(k) not in (None, "") for k in COLUMNS[2:]):
+            if any(row.get(k) not in (None, "") for k in SHOWN[1:]):
                 problems.append(f"fila {n}: falta el nombre")
             continue
-        cid = row.get("id")
-        if not isinstance(cid, str) or not cid or cid in taken:
-            cid = api.unique_slug(name, taken | set(old), fallback="consumo")
-        taken.add(cid)
         value = row.get("Consumo anual por unidad")
         if value is None or pd.isna(value):
             problems.append(f"«{name}»: falta el consumo anual")
             continue
+        cid = row.get("id")
         consumption: dict[str, Any] = {
-            "id": cid,
+            "id": cid if isinstance(cid, str) and cid in old else api.slug(name, fallback="c"),
             "name": name,
-            "group": str(row.get("Agrupación") or "").strip(),
             "carrier": row.get("Vector") or "electricity",
             "annual": f"{float(value):g} {row.get('Unidad') or 'MWh'}",
             "profile": row.get("Perfil") or "plano",
         }
-        if old.get(cid, {}).get("block"):
-            consumption["block"] = old[cid]["block"]
         out.append(consumption)
+    ids = [c["id"] for c in out]
+    for c in out:  # new rows whose provisional id clashes keep apart until ids are assigned
+        if ids.count(c["id"]) > 1 and c["id"] not in old:
+            c["id"] = api.unique_slug(c["name"], set(ids), fallback="c")
+            ids.append(c["id"])
     return out, problems
 
 
-def entity_editor(index: int, entity: dict[str, Any]) -> None:
+def pending_edits(key: str, entity: dict[str, Any]) -> bool:
+    """True if the editor of an entity has changes that are not saved yet."""
+    table = st.session_state.get(f"{key}-table")
+    if isinstance(table, dict) and any(
+        table.get(k) for k in ("edited_rows", "added_rows", "deleted_rows")
+    ):
+        return True
+    return any(
+        k in st.session_state and st.session_state[k] != value
+        for k, value in (
+            (f"{key}-name", entity["name"]),
+            (f"{key}-units", int(entity.get("units", 1))),
+            (f"{key}-description", entity.get("description", "")),
+        )
+    )
+
+
+def entity_title(entity: dict[str, Any], key: str) -> tuple[str, str]:
+    """Expander label and icon with the save state of the entity."""
     consumptions = entity.get("consumptions") or []
     units = int(entity.get("units", 1))
     total = sum(
@@ -129,68 +153,85 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
         * UNITS.get(str(c.get("annual", "0 MWh")).split(" ")[-1], 1.0)
         for c in consumptions
     )
-    label = (
+    text = (
         f"{entity['name']} · {units} unidad(es) · {len(consumptions)} consumo(s) · "
         f"{fmt(total * units, 'MWh/a')}"
     )
-    with st.expander(label, icon=":material/apartment:", expanded=not consumptions):
-        key = f"entity-{entity['id']}"
-        with st.form(key):
-            c1, c2 = st.columns([3, 1])
-            name = c1.text_input("Nombre de la entidad", entity["name"])
-            n_units = c2.number_input(
-                "Nº de unidades iguales",
-                min_value=1,
-                value=units,
-                help="Edificios o viviendas con los mismos consumos y características.",
-            )
-            description = st.text_input("Descripción", entity.get("description", ""))
-            st.markdown("**Consumos** (añade filas al final de la tabla)")
-            table = st.data_editor(
-                consumption_rows(entity),
-                num_rows="dynamic",
-                hide_index=True,
-                width="stretch",
-                key=f"{key}-table",
-                column_config={
-                    "id": st.column_config.TextColumn("id", disabled=True, width="small"),
-                    "Nombre": st.column_config.TextColumn(required=True),
-                    "Agrupación": st.column_config.TextColumn(
-                        help="Libre, p. ej. consumo_residencial: ordena los consumos"
-                    ),
-                    "Vector": st.column_config.SelectboxColumn(
-                        options=api.CARRIERS, required=True, default="electricity"
-                    ),
-                    "Consumo anual por unidad": st.column_config.NumberColumn(
-                        min_value=0.0, format="%.3f", required=True
-                    ),
-                    "Unidad": st.column_config.SelectboxColumn(
-                        options=list(UNITS), default="MWh", required=True
-                    ),
-                    "Perfil": st.column_config.SelectboxColumn(
-                        options=profile_names, required=True, default="plano"
-                    ),
-                },
-            )
-            if st.form_submit_button("Guardar entidad", type="primary", icon=":material/save:"):
-                rows, problems = rows_to_consumptions(table, consumptions)
-                if problems:
-                    for problem in problems:
-                        st.error(problem)
-                else:
-                    new = copy.deepcopy(raw_spec)
-                    new["entities"][index] = {
-                        **entity,
-                        "name": name.strip() or entity["name"],
-                        "description": description,
-                        "units": int(n_units),
-                        "consumptions": rows,
-                    }
-                    apply(new, f"Entidad «{name}»")
-        groups = sorted({c.get("group", "") for c in consumptions} - {""})
-        if groups:
-            st.caption("Agrupaciones: " + " · ".join(groups))
-        if st.button("Eliminar entidad", key=f"{key}-delete", icon=":material/delete:"):
+    state = states.get(entity["id"])
+    if pending_edits(key, entity):
+        return f":orange[{text} · cambios sin guardar]", ":material/edit_note:"
+    if state is not None and state.applied:
+        return f":green[{text} · guardado y aplicado]", ":material/cloud_done:"
+    return f":orange[{text} · incompleto]", ":material/error:"
+
+
+def entity_editor(index: int, entity: dict[str, Any]) -> None:
+    consumptions = entity.get("consumptions") or []
+    key = f"entity-{index}-{digest(entity)}"
+    label, icon = entity_title(entity, key)
+    state = states.get(entity["id"])
+    with st.expander(label, icon=icon, expanded=not consumptions or pending_edits(key, entity)):
+        c1, c2 = st.columns([3, 1])
+        name = c1.text_input("Nombre de la entidad", entity["name"], key=f"{key}-name")
+        n_units = c2.number_input(
+            "Nº de unidades iguales",
+            min_value=1,
+            value=int(entity.get("units", 1)),
+            key=f"{key}-units",
+            help="Edificios o viviendas con los mismos consumos y características.",
+        )
+        description = st.text_input(
+            "Descripción", entity.get("description", ""), key=f"{key}-description"
+        )
+        st.markdown("**Consumos** (añade filas al final de la tabla)")
+        table = st.data_editor(
+            consumption_rows(entity),
+            num_rows="dynamic",
+            hide_index=True,
+            width="stretch",
+            key=f"{key}-table",
+            column_order=SHOWN,
+            column_config={
+                "Nombre": st.column_config.TextColumn(required=True),
+                "Vector": st.column_config.SelectboxColumn(
+                    options=api.CARRIERS,
+                    required=True,
+                    default="electricity",
+                    format_func=lambda c: CARRIER_LABELS.get(c, c).capitalize(),
+                ),
+                "Consumo anual por unidad": st.column_config.NumberColumn(
+                    min_value=0.0, format="%.3f", required=True
+                ),
+                "Unidad": st.column_config.SelectboxColumn(
+                    "Unidad", options=list(UNITS), default="MWh", required=True
+                ),
+                "Perfil": st.column_config.SelectboxColumn(
+                    options=profile_names, required=True, default="plano"
+                ),
+            },
+        )
+        if state is not None and state.problems and not pending_edits(key, entity):
+            for problem in state.problems:
+                st.caption(f":orange[:material/error: {problem}]")
+        b1, b2, _ = st.columns([1, 1, 2])
+        if b1.button("Guardar entidad", type="primary", icon=":material/save:", key=f"{key}-save"):
+            rows, problems = rows_to_consumptions(table, consumptions)
+            if not name.strip():
+                problems.insert(0, "Pon un nombre a la entidad.")
+            if problems:
+                for problem in problems:
+                    st.error(problem)
+            else:
+                new = copy.deepcopy(raw_spec)
+                new["entities"][index] = {
+                    **entity,
+                    "name": name.strip(),
+                    "description": description,
+                    "units": int(n_units),
+                    "consumptions": rows,
+                }
+                apply(new, f"Entidad «{name.strip()}»")
+        if b2.button("Eliminar entidad", key=f"{key}-delete", icon=":material/delete:"):
             new = copy.deepcopy(raw_spec)
             del new["entities"][index]
             apply(new, f"Entidad «{entity['name']}» eliminada")
@@ -213,7 +254,7 @@ for i, entity in enumerate(raw_spec.get("entities") or []):
 if not raw_spec.get("entities"):
     st.caption("Todavía no hay entidades. Añade la primera.")
 
-with st.form("new-entity"):
+with st.form("new-entity", clear_on_submit=True):
     st.markdown("**Nueva entidad**")
     c1, c2 = st.columns([3, 1])
     name = c1.text_input("Nombre", placeholder="p. ej. Residencial tipo A")
@@ -223,27 +264,36 @@ with st.form("new-entity"):
             st.error("Pon un nombre a la entidad.")
         else:
             new = copy.deepcopy(raw_spec)
-            taken = {e["id"] for e in new.get("entities") or []}
             new.setdefault("entities", []).append(
                 {
-                    "id": api.unique_slug(name, taken, fallback="entidad"),
+                    "id": api.unique_slug(
+                        name, {e["id"] for e in new["entities"]}, fallback="entidad"
+                    ),
                     "name": name.strip(),
                     "units": int(n_units),
                     "consumptions": [],
                 }
             )
-            apply(new, f"Entidad «{name}»")
+            apply(new, f"Entidad «{name.strip()}»")
 
-st.subheader("Biblioteca de perfiles")
+st.subheader("Perfiles de este escenario")
 st.caption(
-    "Perfiles horarios normalizados (suman 1) compartidos por todos los escenarios del proyecto. "
-    "Los perfiles por defecto son sintéticos: sustitúyelos por perfiles medidos cuando los tengas."
+    "Perfiles horarios normalizados (suman 1) de la biblioteca del proyecto. Quitar un perfil "
+    "solo lo oculta en este escenario (y en las copias que hagas de él); los demás escenarios "
+    "lo siguen viendo. Los perfiles por defecto son sintéticos: sustitúyelos por perfiles "
+    "medidos cuando los tengas."
 )
-usage = api.profile_usage(project)
-tab_view, tab_upload = st.tabs(["Ver perfiles", "Importar perfil (CSV/Excel)"])
+usage = {
+    p: [api.consumption_label(e, c) for e, c in spec.items() if c.profile == p]
+    for p in profiles.columns
+}
+visible = [p for p in profiles.columns if p not in hidden]
+tab_view, tab_upload, tab_hidden = st.tabs(
+    ["Ver perfiles", "Importar perfil (CSV/Excel)", f"Perfiles quitados ({len(hidden)})"]
+)
 with tab_view:
-    if profile_names:
-        chosen = st.selectbox("Perfil", profile_names)
+    if visible:
+        chosen = st.selectbox("Perfil", visible)
         values = profiles[chosen].to_numpy()
         daily = pd.DataFrame(
             {
@@ -252,13 +302,21 @@ with tab_view:
             }
         ).set_index("día")
         st.area_chart(daily, height=220)
+        used = usage.get(chosen, [])
         st.caption(
             f"Suma: {values.sum():.6f} · máximo horario: {values.max():.2e} · "
-            f"usado en: {', '.join(usage.get(chosen, [])) or 'ningún consumo'}"
+            + (f"usado en consumos guardados: {', '.join(used)}" if used else "sin usar")
         )
-        if not usage.get(chosen) and st.button("Eliminar perfil", icon=":material/delete:"):
-            api.delete_profile(project, chosen)
+        if st.button(
+            "Quitar de este escenario",
+            icon=":material/visibility_off:",
+            disabled=bool(used),
+            help="Está en consumos guardados: quítalo antes de esos consumos." if used else None,
+        ):
+            api.set_profile_hidden(scenario, chosen, hidden=True)
             st.rerun()
+    else:
+        st.caption("No hay perfiles visibles en este escenario.")
 with tab_upload, st.form("upload-profile"):
     upload = st.file_uploader("Fichero con 8760 valores horarios", type=["csv", "xlsx"])
     c1, c2, c3 = st.columns(3)
@@ -285,6 +343,17 @@ with tab_upload, st.form("upload-profile"):
             for problem in problems:
                 st.error(problem)
         else:
+            if created in hidden:
+                api.set_profile_hidden(scenario, created, hidden=False)
             st.success(f"Perfil «{created}» importado.")
+with tab_hidden:
+    if not hidden:
+        st.caption("No has quitado ningún perfil en este escenario.")
+    for p in sorted(hidden):
+        c1, c2 = st.columns([3, 1])
+        c1.markdown(f"`{p}`")
+        if c2.button("Volver a mostrar", key=f"show-{p}", icon=":material/visibility:"):
+            api.set_profile_hidden(scenario, p, hidden=False)
+            st.rerun()
 
 nav_footer("consumos")

@@ -1,5 +1,7 @@
-"""Restricciones del escenario: parámetros que lo definen, términos de la función objetivo y
-restricciones que limitan la solución (cada escenario tiene las suyas)."""
+"""Restricciones del escenario: límites a la solución (C-BUDGET, C-SS, C-CO2 y C-CO2-RED) y
+opciones del solver. Los parámetros del escenario y la función objetivo están en «Parámetros
+generales». El paso pide una decisión explícita: al menos una restricción o «Sin
+restricciones» (ADR 0009)."""
 
 from __future__ import annotations
 
@@ -9,7 +11,8 @@ from typing import Any
 
 import streamlit as st
 import yaml
-from forms import digest, parse, put, show, show_save_message
+from forms import digest, put, show_save_message
+from quantity import quantity_input
 from ui_state import (
     fmt,
     nav_footer,
@@ -41,12 +44,10 @@ try:
 except (api.MilpEnergyError, yaml.YAMLError) as exc:
     st.error(f"No se puede leer {path.name}: {exc}")
     st.stop()
-settings = api.read_settings(project)
-economics = dict(raw.get("economics") or {})
 constraints = dict(raw.get("constraints") or {})
 solver = dict(raw.get("solver") or {})
-time_cfg = dict(raw.get("time") or {})
 reference = api.reference_emissions(project)
+unconstrained = api.is_unconstrained(project, entry.id)
 
 
 def save(new: dict[str, Any], what: str) -> None:
@@ -67,60 +68,47 @@ def percent_value(value: Any) -> float:
         return 0.0
 
 
-st.info(
-    f":material/share: Comunes a todo el proyecto (se cambian en «Proyecto»): duración "
-    f"**{settings.lifetime:g} años**."
-    if settings.lifetime
-    else "Define la duración en «Proyecto».",
+st.markdown(
+    "Las restricciones limitan las soluciones admisibles. Fija al menos una o indica "
+    "expresamente que este escenario se optimiza **sin restricciones**."
 )
-key = f"constraints:{path.name}:{digest([economics, constraints, solver, time_cfg])}"
+if unconstrained:
+    st.error(
+        "**Escenario sin restricciones.** Se optimiza solo por coste, sin presupuesto, "
+        "autosuficiencia ni tope de emisiones.",
+        icon=":material/block:",
+    )
+    if st.button("Volver a fijar restricciones", icon=":material/undo:"):
+        api.set_unconstrained(project, entry.id, on=False)
+        st.rerun()
+else:
+    c1, c2 = st.columns([2, 1], vertical_alignment="center")
+    c1.caption(
+        "Si no quieres limitar la solución, márcalo aquí: el paso queda completo y el escenario "
+        "se señala en rojo como «sin restricciones»."
+    )
+    st.html(
+        "<style>.st-key-no-constraints button{background:#c0392b;border-color:#c0392b;"
+        "color:#fff}.st-key-no-constraints button:hover{background:#a93226;"
+        "border-color:#a93226;color:#fff}</style>"
+    )
+    if c2.button(
+        "Sin restricciones", key="no-constraints", icon=":material/block:", width="stretch"
+    ):
+        api.set_unconstrained(project, entry.id, on=True)
+        st.rerun()
+
+key = f"constraints:{path.name}:{digest([constraints, solver, unconstrained])}"
 with st.form(key):
-    st.subheader("1. Parámetros del escenario")
-    st.caption("Definen el escenario; no limitan la solución.")
-    p1, p2, p3 = st.columns(3)
-    discount = p1.number_input(
-        "Tasa de descuento (%)",
-        min_value=0.0,
-        max_value=100.0,
-        value=percent_value(economics.get("discount_rate", defaults.ECONOMICS["discount_rate"])),
-        step=0.5,
-        help="Para anualizar las inversiones (P-ANN-PRJ con la duración del proyecto).",
-    )
-    periods = int(time_cfg.get("periods", defaults.TIME["periods"]))
-    p2.text_input(
-        "Horizonte de operación",
-        f"{periods} h (paso de 1 h)",
-        disabled=True,
-        help="Un año completo de 8760 h. Cambiar el horizonte está fuera del alcance actual.",
-    )
-    scale = p3.selectbox(
-        "Escala",
-        ["district", "building"],
-        index=0 if raw.get("scale", defaults.PROJECT_SCALE) == "district" else 1,
-        format_func={"district": "Distrito", "building": "Edificio"}.__getitem__,
-    )
-
-    st.subheader("2. Función objetivo")
-    st.caption(
-        "Se minimiza el coste total anualizado: inversión + operación + pago por CO₂. Estos "
-        "valores entran en el coste, no son límites."
-    )
-    co2_price = st.text_input(
-        "Precio del CO₂",
-        show(economics.get("co2_price", defaults.ECONOMICS["co2_price"])),
-        help="Con unidad, p. ej. «80 EUR/t». Se suma al coste de cada MWh que emite.",
-    )
-
-    st.subheader("3. Restricciones")
-    st.caption("Limitan las soluciones admisibles. Déjalas vacías para no aplicarlas.")
-    st.markdown("**Económicas**")
-    max_investment = st.text_input(
+    st.subheader("Económicas")
+    max_investment = quantity_input(
         "Presupuesto máximo de inversión (C-BUDGET)",
-        show(constraints.get("max_investment")),
-        help="Inversión inicial total en capacidad nueva, con unidad: p. ej. «2000000 EUR». "
-        "No se anualiza.",
+        constraints.get("max_investment"),
+        "money",
+        key=key + ":budget",
+        help="Inversión inicial total en capacidad nueva. No se anualiza. Vacío = sin límite.",
     )
-    st.markdown("**Energéticas**")
+    st.subheader("Energéticas")
     min_ss = st.number_input(
         "Autosuficiencia eléctrica mínima (%) (C-SS)",
         min_value=0.0,
@@ -130,12 +118,15 @@ with st.form(key):
         help="1 − importación de red / consumo eléctrico (demandas + entradas de conversores), "
         "igual que el KPI de autosuficiencia. 0 = sin restricción.",
     )
-    st.markdown("**Ambientales**")
+    st.subheader("Ambientales")
     e1, e2 = st.columns(2)
-    co2_cap = e1.text_input(
+    co2_cap = quantity_input(
         "Tope anual de emisiones de CO₂ (C-CO2)",
-        show(constraints.get("co2_cap")),
-        help="Con unidad, p. ej. «1500 t». Se prorratea si el horizonte es menor de un año.",
+        constraints.get("co2_cap"),
+        "co2_mass",
+        key=key + ":co2cap",
+        help="Se prorratea si el horizonte es menor de un año. Vacío = sin tope.",
+        container=e1,
     )
     reduction = e2.number_input(
         "Reducción de emisiones frente al escenario actual (%)",
@@ -166,8 +157,12 @@ with st.form(key):
             value=percent_value(solver.get("mip_gap", defaults.SOLVER["mip_gap"])),
             step=0.5,
         )
-        time_limit = s2.text_input(
-            "Límite de tiempo", show(solver.get("time_limit", defaults.SOLVER["time_limit"]))
+        time_limit = quantity_input(
+            "Límite de tiempo",
+            solver.get("time_limit", defaults.SOLVER["time_limit"]),
+            "duration",
+            key=key + ":time",
+            container=s2,
         )
         solver_name = s3.selectbox(
             "Solver",
@@ -182,24 +177,9 @@ with st.form(key):
 
     if st.form_submit_button("Guardar", type="primary", icon=":material/save:"):
         new = copy.deepcopy(raw)
-        new["scale"] = scale
-        new["time"] = {**time_cfg, "periods": int(periods)}
-        new["economics"] = {**economics, "discount_rate": discount / 100.0}
-        put(new["economics"], "co2_price", parse(co2_price))
-        new_constraints = {
-            k: v
-            for k, v in constraints.items()
-            if k
-            not in (
-                "co2_cap",
-                "max_investment",
-                "min_self_sufficiency",
-                "co2_reduction",
-                "co2_reference",
-            )
-        }
-        new_constraints["co2_cap"] = parse(co2_cap)
-        put(new_constraints, "max_investment", parse(max_investment))
+        new_constraints = {k: v for k, v in constraints.items() if k not in api.CONSTRAINT_KEYS}
+        new_constraints["co2_cap"] = co2_cap
+        put(new_constraints, "max_investment", max_investment)
         if min_ss > 0:
             new_constraints["min_self_sufficiency"] = min_ss / 100.0
         if reduction > 0 and not entry.is_reference:
@@ -218,7 +198,10 @@ with st.form(key):
             "mip_gap": mip_gap / 100.0,
             "slack": {**slack, "auto_retry": auto_retry},
         }
-        put(new["solver"], "time_limit", parse(time_limit))
+        put(new["solver"], "time_limit", time_limit)
+        if unconstrained and api.has_constraints(new):
+            api.set_unconstrained(project, entry.id, on=False)
+            new["constraints"] = new_constraints  # the form wins over the restored values
         save(new, "restricciones")
 
 cap = None

@@ -28,7 +28,9 @@ def _button(at: AppTest, label: str) -> Any:
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
-    return api.create_from_reference(tmp_path, "building", name="p")
+    root = api.create_from_reference(tmp_path, "building", name="p")
+    api.set_unconstrained(root, "actual", on=True)  # Restricciones needs an explicit choice
+    return root
 
 
 def test_scenario_page_creates_variant_and_sweep(project: Path) -> None:
@@ -74,8 +76,10 @@ def test_run_page_offers_variants_and_sweeps(project: Path) -> None:
     assert not at.exception, at.exception
     box = next(s for s in at.selectbox if s.label == "Variante o barrido")
     assert box.options == ["v1", "s1"]
+    assert _button(at, "Lanzar optimización").disabled  # validate first (ADR 0009)
     _button(at, "Validar").click().run()
     assert any("Escenario válido" in s.value for s in at.success)
+    assert not _button(at, "Lanzar optimización").disabled
 
 
 @pytest.mark.solver

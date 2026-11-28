@@ -12,12 +12,13 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 import yaml
-from forms import digest, parse, show, show_save_message
+from forms import digest, show, show_save_message
 
 from milp_energy import api
 
 MESSAGE_KEY = "derived_message"
-DEFAULT_VALUES = "0 EUR/t\n50 EUR/t\n100 EUR/t\n150 EUR/t\n200 EUR/t"
+DEFAULT_VALUES = "0\n50\n100\n150\n200"
+UNIT_HELP = "Solo números: la unidad es la que usa ese campo en el escenario base."
 PATH_HELP = (
     "Ruta del campo: `economics.co2_price`, `constraints.co2_cap` o "
     "`components[<id>].<campo>` (p. ej. `components[pv].capacity.max`)."
@@ -58,11 +59,26 @@ def _paths(raw: dict[str, Any], extra: list[str]) -> list[str]:
     return list(dict.fromkeys([*api.override_paths(raw), *extra]))
 
 
+def _unit(raw: dict[str, Any], path: Any) -> str:
+    return (api.path_unit(raw, str(path)) or "—") if isinstance(path, str) and path else ""
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return float(value)
+    text = str(value or "").strip().split(" ")[0]
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
 def _overrides_editor(raw: dict[str, Any], current: dict[str, Any], key: str) -> pd.DataFrame:
-    rows = pd.DataFrame(  # explicit text dtype: an empty table would otherwise be float
+    rows = pd.DataFrame(  # explicit dtypes: an empty table would otherwise be float
         {
             "path": pd.Series(list(current), dtype="string"),
-            "value": pd.Series([show(v) for v in current.values()], dtype="string"),
+            "value": pd.Series([_number(v) for v in current.values()], dtype="float"),
+            "unit": pd.Series([_unit(raw, p) for p in current], dtype="string"),
         }
     )
     edited: pd.DataFrame = st.data_editor(
@@ -75,21 +91,27 @@ def _overrides_editor(raw: dict[str, Any], current: dict[str, Any], key: str) ->
             "path": st.column_config.SelectboxColumn(
                 "Campo", options=_paths(raw, list(current)), required=True, help=PATH_HELP
             ),
-            "value": st.column_config.TextColumn(
-                "Valor", required=True, help="Con unidad, p. ej. «500 t» o «5 MW»."
+            "value": st.column_config.NumberColumn("Valor", required=True, help=UNIT_HELP),
+            "unit": st.column_config.TextColumn(
+                "Unidad", disabled=True, help="La del campo en el escenario base (al guardar)."
             ),
         },
     )
     return edited
 
 
-def _overrides_from(table: pd.DataFrame) -> dict[str, Any]:
-    """Rows with a field and a value; rows left without a value are ignored."""
+def _with_unit(raw: dict[str, Any], path: str, value: float) -> Any:
+    unit = api.path_unit(raw, path)
+    return f"{value:g} {unit}" if unit else value
+
+
+def _overrides_from(raw: dict[str, Any], table: pd.DataFrame) -> dict[str, Any]:
+    """Rows with a field and a value (with the field's unit); rows without a value are ignored."""
     out: dict[str, Any] = {}
     for path, value in zip(table["path"], table["value"], strict=True):
-        parsed = parse(str(value)) if isinstance(value, str) else None
-        if isinstance(path, str) and path.strip() and parsed is not None:
-            out[path.strip()] = parsed
+        number = _number(value) if value is not None and not pd.isna(value) else None
+        if isinstance(path, str) and path.strip() and number is not None:
+            out[path.strip()] = _with_unit(raw, path.strip(), number)
     return out
 
 
@@ -165,7 +187,7 @@ def _save_variant(
             project,
             base,
             name,
-            _overrides_from(table),
+            _overrides_from(api.load_scenario_raw(base), table),
             description=description.strip(),
             overwrite=overwrite,
         )
@@ -180,8 +202,14 @@ def _save_variant(
 # --- sweeps ----------------------------------------------------------------------------------
 
 
-def _values_from(text: str) -> list[Any]:
-    return [parse(line) for line in text.splitlines() if line.strip()]
+def _values_from(raw: dict[str, Any], parameter: str, text: str) -> list[Any] | None:
+    """Numbers of a sweep (one per line) with the parameter's unit; ``None`` if one is not a
+    number (units are not typed)."""
+    numbers = [_number(line) for line in text.splitlines() if line.strip()]
+    if any(n is None for n in numbers):
+        st.error("Escribe solo números, uno por línea: la unidad es la del campo.")
+        return None
+    return [_with_unit(raw, parameter, n) for n in numbers if n is not None]
 
 
 def sweeps_tab(project: Path, base: Path, raw: dict[str, Any]) -> None:
@@ -202,11 +230,13 @@ def sweeps_tab(project: Path, base: Path, raw: dict[str, Any]) -> None:
             with st.form(key + "form", border=False):
                 options = list(dict.fromkeys([parameter, *paths])) if parameter else paths
                 new_param = st.selectbox("Parámetro", options, key=key + "param", help=PATH_HELP)
+                unit = api.path_unit(raw, parameter) or "sin unidad"
                 text = st.text_area(
-                    "Valores (uno por línea)",
-                    "\n".join(show(v) for v in values),
+                    f"Valores (uno por línea, en {unit})",
+                    "\n".join(show(_number(v)) for v in values),
                     key=key + "values",
                     height=140,
+                    help=UNIT_HELP,
                 )
                 description = st.text_input(
                     "Descripción", show(spec.get("description")), key=key + "desc"
@@ -229,7 +259,7 @@ def sweeps_tab(project: Path, base: Path, raw: dict[str, Any]) -> None:
         n1, n2 = st.columns([1, 2])
         name = n1.text_input("Nombre", placeholder="p. ej. precio_co2")
         parameter = n2.selectbox("Parámetro", paths, help=PATH_HELP)
-        text = st.text_area("Valores (uno por línea)", DEFAULT_VALUES, height=140)
+        text = st.text_area("Valores (uno por línea)", DEFAULT_VALUES, height=140, help=UNIT_HELP)
         description = st.text_input("Descripción", key=f"sweep:new:{base.name}:desc")
         if st.form_submit_button("Crear barrido", icon=":material/add:"):
             _save_sweep(
@@ -254,13 +284,16 @@ def _save_sweep(
     overrides: dict[str, Any] | None = None,
     overwrite: bool,
 ) -> None:
+    values = _values_from(api.load_scenario_raw(base), parameter, text)
+    if values is None:
+        return
     try:
         _, report = api.save_sweep(
             project,
             base,
             name,
             parameter,
-            _values_from(text),
+            values,
             overrides=overrides,
             description=description.strip(),
             overwrite=overwrite,

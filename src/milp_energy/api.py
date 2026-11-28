@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
 import logging
+import re
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -71,6 +73,7 @@ from milp_energy.scenarios.overrides import (
     VARIANTS_DIR,
     SweepSpec,
     VariantSpec,
+    parse_path,
     point_label,
     run_label,
     scenario_kind,
@@ -701,17 +704,31 @@ def load_scenario_raw(path: Path) -> dict[str, Any]:
     return raw
 
 
-def save_scenario_raw(path: Path, raw: dict[str, Any]) -> tuple[bool, ValidationReport]:
+def save_scenario_raw(
+    path: Path, raw: dict[str, Any], *, allow_empty_system: bool = False
+) -> tuple[bool, ValidationReport]:
     """Save ``raw`` if it passes the schema (strict units); then run the full validation.
 
     Returns ``(saved, report)``. Schema errors block saving; cross-reference and physical
     problems (unknown bus, missing series...) are reported but the file is still saved, so a
-    scenario can be edited step by step.
+    scenario can be edited step by step. With ``allow_empty_system`` the only schema errors
+    accepted are empty ``buses``/``components`` (Parámetros generales comes before Consumos).
     """
     try:
         Scenario.model_validate(raw, context=STRICT)
     except PydanticValidationError as exc:
-        return False, ValidationReport(errors=format_validation_errors(exc, raw))
+        empty = all(
+            e["type"] == "too_short" and e["loc"][:1] in (("buses",), ("components",))
+            for e in exc.errors()
+        )
+        if not (allow_empty_system and empty):
+            return False, ValidationReport(errors=format_validation_errors(exc, raw))
+        path.write_text(
+            yaml.safe_dump(raw, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+            newline="\n",
+        )
+        return True, ValidationReport()
     path.write_text(
         yaml.safe_dump(raw, sort_keys=False, allow_unicode=True),
         encoding="utf-8",
@@ -1189,6 +1206,51 @@ def override_paths(raw: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(paths))
 
 
+#: Unit of a field when the base scenario does not show one (last segment of the path).
+_FIELD_UNITS: dict[str, str] = {
+    "co2_price": "EUR/t",
+    "co2_cap": "t",
+    "max_investment": "EUR",
+    "price": "EUR/MWh",
+    "emission_factor": "t/MWh",
+    "max_power": "MW",
+    "existing": "MW",
+    "min": "MW",
+    "max": "MW",
+    "existing_energy": "MWh",
+    "min_energy": "MWh",
+    "max_energy": "MWh",
+    "fixed_cost": "EUR",
+    "startup_cost": "EUR",
+    "time_limit": "s",
+}
+_UNIT_RE = re.compile(r"^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*(\S.*)?$")
+
+
+def path_unit(raw: dict[str, Any], path: str) -> str | None:
+    """Unit that values of an override path take: the one the base scenario uses for it, or
+    the usual unit of that field; ``None`` for dimensionless fields (rates, fractions...).
+
+    Lets the variant and sweep forms ask for numbers only (units are never typed, ADR 0009).
+    """
+    node: Any = raw
+    try:
+        for key, item_id in parse_path(path):
+            node = node.get(key) if isinstance(node, dict) else None
+            if item_id is not None:
+                items = node if isinstance(node, list) else []
+                node = next((x for x in items if str(x.get("id")) == item_id), None)
+    except ValueError:
+        node = None
+    if isinstance(node, str):
+        match = _UNIT_RE.match(node)
+        if match is not None and match.group(1):
+            return match.group(1).strip()
+    if isinstance(node, int | float):
+        return None
+    return _FIELD_UNITS.get(path.rsplit(".", 1)[-1])
+
+
 def sweep_points(path: Path) -> list[str]:
     """Labels ``<parameter>=<value>`` of the points of a sweep file."""
     spec = sweep_spec(path)
@@ -1341,7 +1403,6 @@ update_settings = ws.update_settings
 settings_problems = ws.settings_problems
 project_summaries = ws.project_summaries
 create_blank_project = ws.create_blank_project
-migrate_project = ws.migrate_project
 list_scenario_entries = ws.list_scenario_entries
 scenario_file = ws.scenario_file
 create_scenario = ws.create_scenario
@@ -1355,6 +1416,14 @@ profile_usage = ws.profile_usage
 profile_problems = cs.profile_problems
 load_consumptions = ws.load_consumptions
 consumption_problems = ws.consumption_problems
+entity_states = ws.entity_states
+consumption_label = cs.label
+set_unconstrained = ws.set_unconstrained
+is_unconstrained = ws.is_unconstrained
+has_constraints = ws.has_constraints
+CONSTRAINT_KEYS = ws.CONSTRAINT_KEYS
+set_profile_hidden = ws.set_profile_hidden
+EntityState = ws.EntityState
 consumption_table = cs.annual_energy
 slug = cs.slug
 unique_slug = cs.unique_slug
@@ -1378,8 +1447,45 @@ def apply_consumptions(scenario_path: Path, raw_spec: dict[str, Any]) -> list[st
         return problems
     saved, report = save_diagram(scenario_path, diagram)
     if not saved:
-        return [f"escenario: {e}" for e in report.errors]
-    return []
+        return problems + [f"escenario: {e}" for e in report.errors]
+    return problems
+
+
+def migrate_project(root: Path) -> ws.ProjectSettings:
+    """Bring a project to the current layout (idempotent; ADR 0008 and ADR 0009).
+
+    Besides ``workspace.migrate_project``, the consumptions of every scenario are saved again
+    when they still have fields ADR 0009 removed (``group``), ids that no longer match the names
+    or buses of the old one-per-consumption scheme, so the diagram, series and variability
+    move to the new ids and buses. Nothing is written when there is nothing to change.
+    """
+    settings = ws.migrate_project(root)
+    for entry in ws.list_scenario_entries(root):
+        path = ws.consumptions_path(entry.path)
+        if not path.is_file():
+            continue
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        try:
+            spec = ws.load_consumptions(entry.path)
+        except MilpEnergyError:
+            continue
+        _, renames = cs.assign_ids(spec)
+        buses = load_diagram(entry.path).buses()
+        legacy = any(cs.legacy_bus_id(e, c) in buses for e, c in spec.items()) or any(
+            cs.legacy_bus_id(e, c) in m
+            for e, c in spec.items()
+            for m in _group_member_ids(entry.path)
+        )
+        dropped = cs.dump_spec(spec) != raw
+        if renames.demands or renames.entities or renames.consumptions or legacy or dropped:
+            problems = apply_consumptions(entry.path, cs.dump_spec(spec))
+            log.info("migrated consumptions of %s (%s)", entry.path.name, problems or "ok")
+    return settings
+
+
+def _group_member_ids(scenario_path: Path) -> list[set[str]]:
+    diagram = load_diagram(scenario_path)
+    return [set(dg.group_members(diagram, g)) for g in diagram.groups]
 
 
 def ensure_consumptions(scenario_path: Path) -> bool:
@@ -1602,6 +1708,7 @@ OPTIONAL = "opcional"
 STEPS: list[tuple[str, str]] = [
     ("proyecto", "Proyecto"),
     ("escenarios", "Escenarios"),
+    ("parametros", "Parámetros generales"),
     ("consumos", "Consumos"),
     ("diseno", "Diseño del sistema"),
     ("restricciones", "Restricciones"),
@@ -1614,7 +1721,8 @@ STEPS: list[tuple[str, str]] = [
 STEP_REQUIRES: dict[str, str | None] = {
     "proyecto": None,
     "escenarios": "proyecto",
-    "consumos": "escenarios",
+    "parametros": "escenarios",
+    "consumos": "parametros",
     "diseno": "consumos",
     "restricciones": "diseno",
     "variabilidad": "restricciones",
@@ -1624,7 +1732,7 @@ STEP_REQUIRES: dict[str, str | None] = {
 }
 #: Steps that belong to one scenario (the rest belong to the whole project).
 SCENARIO_STEPS = frozenset(
-    {"consumos", "diseno", "restricciones", "variabilidad", "ejecutar", "resultados"}
+    {"parametros", "consumos", "diseno", "restricciones", "variabilidad", "ejecutar", "resultados"}
 )
 STEPS_FILE = ".steps.json"
 _StepResult = tuple[str, list[str], list[Path]]
@@ -1692,9 +1800,39 @@ def _design_step(scenario: Path) -> _StepResult:
     return (INCOMPLETE if missing else COMPLETE), missing, inputs
 
 
-def _constraints_step(scenario: Path) -> _StepResult:
-    errors = validate_scenario_file(scenario).errors
-    return (INCOMPLETE if errors else COMPLETE), errors, [scenario]
+#: Fields of «Parámetros generales» that must be set explicitly in the scenario.
+PARAMETER_FIELDS = {
+    "discount_rate": "define la tasa de descuento",
+    "co2_price": "define el precio del CO₂ (0 si no se paga por emitir)",
+}
+
+
+def _parameters_step(scenario: Path) -> _StepResult:
+    """Complete when the scenario sets its discount rate and CO₂ price (ADR 0009)."""
+    try:
+        raw = load_scenario_raw(scenario)
+    except (MilpEnergyError, yaml.YAMLError) as exc:
+        return INCOMPLETE, [f"no se puede leer el escenario: {exc}"], [scenario]
+    economics = raw.get("economics") or {}
+    missing = [text for key, text in PARAMETER_FIELDS.items() if economics.get(key) is None]
+    return (INCOMPLETE if missing else COMPLETE), missing, [scenario]
+
+
+def _constraints_step(root: Path, scenario: Path) -> _StepResult:
+    """Complete with at least one constraint or with «Sin restricciones» chosen, and no
+    validation errors."""
+    inputs = [scenario, root / PROJECT_FILE]
+    try:
+        raw = load_scenario_raw(scenario)
+    except (MilpEnergyError, yaml.YAMLError) as exc:
+        return INCOMPLETE, [f"no se puede leer el escenario: {exc}"], inputs
+    missing = list(validate_scenario_file(scenario).errors)
+    if not ws.has_constraints(raw) and not ws.is_unconstrained(root, scenario.stem):
+        missing.insert(0, "fija al menos una restricción o pulsa «Sin restricciones»")
+    status = INCOMPLETE if missing else COMPLETE
+    if status == INCOMPLETE and not ws.has_constraints(raw) and len(missing) == 1:
+        status = PENDING
+    return status, missing, inputs
 
 
 def _variability_step(scenario: Path) -> _StepResult:
@@ -1725,6 +1863,30 @@ def _compare_step(root: Path) -> _StepResult:
     return COMPLETE, [], []
 
 
+def scenario_fingerprint(scenario_path: Path) -> str:
+    """Hash of everything a run of the scenario reads (scenario, series, consumptions, diagram,
+    variability, project settings, project catalogue). A validation is only good for the
+    fingerprint it was made on: «Ejecutar» asks to validate again when it changes."""
+    root = find_project_root(scenario_path)
+    files = [
+        scenario_path,
+        ws.consumptions_path(scenario_path),
+        diagram_layout_path(scenario_path),
+        ws.variability_path(scenario_path),
+        root / PROJECT_FILE,
+        root / PROJECT_CATALOG,
+    ]
+    with contextlib.suppress(MilpEnergyError, OSError, yaml.YAMLError):
+        series = load_scenario_raw(scenario_path).get("timeseries")
+        if series:
+            files.append(root / str(series))
+    digest = hashlib.sha1()
+    for path in files:
+        digest.update(str(path.name).encode())
+        digest.update(_file_digest(path).encode())
+    return digest.hexdigest()[:16]
+
+
 def _file_digest(path: Path) -> str:
     return hashlib.sha1(path.read_bytes()).hexdigest()[:12] if path.is_file() else ""
 
@@ -1737,11 +1899,12 @@ def _compute_steps(root: Path | None, scenario: Path | None) -> dict[str, _StepR
     computed["escenarios"] = _scenarios_step(root)
     computed["comparar"] = _compare_step(root)
     if scenario is None or not scenario.is_file():
-        computed["consumos"] = (PENDING, ["elige un escenario en «Escenarios»"], [])
+        computed["parametros"] = (PENDING, ["elige un escenario en «Escenarios»"], [])
         return computed
+    computed["parametros"] = _parameters_step(scenario)
     computed["consumos"] = _consumption_step(root, scenario)
     computed["diseno"] = _design_step(scenario)
-    computed["restricciones"] = _constraints_step(scenario)
+    computed["restricciones"] = _constraints_step(root, scenario)
     computed["variabilidad"] = _variability_step(scenario)
     computed["ejecutar"], computed["resultados"] = _run_steps(root, scenario)
     return computed
@@ -1785,7 +1948,8 @@ def step_states(
             old = history[history_key]
             changed = sorted(f for f in set(old) | set(digests) if old.get(f) != digests.get(f))
         required = STEP_REQUIRES[key]
-        unlocked = required is None or states[required].done
+        # a step after a locked one stays locked, even if the files say it is done
+        unlocked = required is None or (states[required].done and states[required].unlocked)
         if key == "comparar":
             unlocked = states["proyecto"].done and status == COMPLETE
         states[key] = StepState(

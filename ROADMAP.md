@@ -104,6 +104,15 @@ Pendiente de este bloque (próximos pasos sugeridos):
 - Probar a mano el arrastre y el menú contextual del diagrama en otros navegadores (`AppTest` no ejecuta el JS).
 - Los demos de `projects/` siguen en esquema 1: se migran al abrirlos desde la UI.
 
+## Correcciones del flujo guiado  ✅ completado 2026-11-28 (ADR 0009)
+
+- Ids de entidades y consumos derivados de los nombres, con propagación del renombrado (corrige los buses `bus_residencial_unifamiliar_*`).
+- Un bus por entidad y vector; sin «agrupación» en Consumos (la unión se hace en Diseño); migración de proyectos al abrirlos.
+- Guardado visible por entidad (verde / ámbar) y perfiles quitados solo en el escenario y sus copias.
+- Paso «Parámetros generales» antes de Consumos; Restricciones con «Sin restricciones» explícito.
+- Especificaciones obligatorias al añadir una tecnología; unidades nunca escritas; validación obligatoria antes de lanzar.
+- Estado de cada paso al final de la página y plegado.
+
 ## Fase 6+ — Post-MVP (orden por decidir)
 
 - Días tipo con `tsam` y almacenamiento estacional entre periodos.

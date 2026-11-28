@@ -16,7 +16,8 @@ from typing import Any
 import streamlit as st
 import yaml
 from components.flow_editor import flow_editor
-from forms import digest, parse, put, show, show_save_message
+from forms import digest, put, show, show_save_message
+from quantity import number_input, quantity_input, split
 from sections import catalog as catalog_section
 from sections import series as series_section
 from ui_state import (
@@ -39,7 +40,6 @@ MESSAGE_KEY = "scenario_message"
 SELECTED_KEY = "diagram_selected"
 NONCE_KEY = "diagram_nonce"
 BUS_FIELDS = ("bus", "input", "output", "output_el", "output_heat")
-VALUE_FIELDS = ("price", "emission_factor", "max_power", "profile", "cop", "eer")
 #: Value fields that may reference a series of Entradas (``ts:<column>``).
 SERIES_FIELDS = ("price", "emission_factor", "profile", "cop", "eer")
 CONSTANT = "(valor constante)"
@@ -60,7 +60,39 @@ LABELS = {
     "eer": "EER (vacío = catálogo)",
     "curtailable": "Se puede verter (curtailment)",
 }
-VALUE_HELP = "Número con unidad (p. ej. «45 EUR/MWh», «200 kW») o una serie «ts:columna»."
+#: Fields that are a quantity with a unit (see ``quantity.UNITS``).
+QUANTITY_KIND = {"price": "price", "emission_factor": "emission_factor", "max_power": "power"}
+#: Catalogue values a component may change (``overrides``): field -> quantity kind.
+_COSTS = [("capex", "capex"), ("fom", "fom"), ("lifetime", "lifetime")]
+OVERRIDE_FIELDS: dict[str, list[tuple[str, str]]] = {
+    "renewable": _COSTS,
+    "heat_pump": _COSTS,
+    "boiler": [*_COSTS, ("efficiency", "fraction")],
+    "electric_heater": [*_COSTS, ("efficiency", "fraction")],
+    "chiller": _COSTS,
+    "chp": [*_COSTS, ("efficiency_el", "fraction"), ("efficiency_th", "fraction")],
+    "storage": [
+        ("capex_energy", "capex_energy"),
+        ("capex_power", "capex"),
+        ("fom", "fom"),
+        ("lifetime", "lifetime"),
+        ("efficiency_charge", "fraction"),
+        ("efficiency_discharge", "fraction"),
+    ],
+}
+OVERRIDE_LABELS = {
+    "capex": "CAPEX",
+    "capex_energy": "CAPEX de energía",
+    "capex_power": "CAPEX de potencia",
+    "fom": "O&M fijo",
+    "lifetime": "Vida útil",
+    "efficiency": "Rendimiento",
+    "efficiency_el": "Rendimiento eléctrico",
+    "efficiency_th": "Rendimiento térmico",
+    "efficiency_charge": "Rendimiento de carga",
+    "efficiency_discharge": "Rendimiento de descarga",
+}
+PENDING_KEY = "diagram_pending_add"
 
 
 def remember(what: str, saved: bool, report: api.ValidationReport) -> None:
@@ -92,7 +124,7 @@ page_header("diseno", "Diseño del sistema energético", scenario=entry)
 step_banner(steps()["diseno"])
 st.markdown(
     "Añade las tecnologías y redes que abastecen los consumos y conéctalas a los buses de cada "
-    "vector. Cada consumo empieza con su propio bus; **arrastra un bus sobre otro del mismo "
+    "vector. Cada entidad empieza con un bus por vector; **arrastra un bus sobre otro del mismo "
     "vector** para que compartan un sistema de suministro (agrupación) y usa el **clic "
     "derecho** sobre una agrupación para disolverla."
 )
@@ -130,39 +162,45 @@ def capacity_widgets(kind: str, capacity: dict[str, Any], key: str) -> dict[str,
     e_key, mn_key, mx_key = (
         ("existing_energy", "min_energy", "max_energy") if storage else ("existing", "min", "max")
     )
-    unit = "MWh" if storage else "MW"
+    size = "energy" if storage else "power"
     st.markdown("**Capacidad**" + (" (energía)" if storage else ""))
     c1, c2 = st.columns(2)
-    existing = c1.text_input(f"Existente ({unit})", show(capacity.get(e_key)), key=key + e_key)
+    existing = quantity_input("Existente", capacity.get(e_key), size, key=key + e_key, container=c1)
     invest = c2.checkbox(
         "Se puede invertir", value=bool(capacity.get("invest", False)), key=key + "invest"
     )
     c3, c4, c5 = st.columns(3)
-    maximum = c3.text_input(
-        f"Máximo nuevo ({unit})",
-        show(capacity.get(mx_key)),
+    maximum = quantity_input(
+        "Máximo nuevo",
+        capacity.get(mx_key),
+        size,
         key=key + mx_key,
         help="Obligatorio si se puede invertir.",
+        container=c3,
     )
-    minimum = c4.text_input(
-        f"Mínimo si se instala ({unit})",
-        show(capacity.get(mn_key)),
+    minimum = quantity_input(
+        "Mínimo si se instala",
+        capacity.get(mn_key),
+        size,
         key=key + mn_key,
         help="Hace la inversión no convexa (binaria).",
+        container=c4,
     )
-    fixed = c5.text_input(
+    fixed = quantity_input(
         "Coste fijo si se instala",
-        show(capacity.get("fixed_cost")),
+        capacity.get("fixed_cost"),
+        "money",
         key=key + "fixed",
-        help="Con unidad, p. ej. «20000 EUR». Hace la inversión no convexa.",
+        help="Hace la inversión no convexa.",
+        container=c5,
     )
     out: dict[str, Any] = {}
-    put(out, e_key, parse(existing))
+    put(out, e_key, existing)
     if invest:
         out["invest"] = True
-        put(out, mx_key, parse(maximum))
-        put(out, mn_key, parse(minimum))
-        put(out, "fixed_cost", parse(fixed))
+        put(out, mx_key, maximum)
+        put(out, mn_key, minimum)
+        put(out, "fixed_cost", fixed)
     return out
 
 
@@ -173,29 +211,45 @@ def operation_widgets(operation: dict[str, Any], key: str) -> dict[str, Any]:
         "On/off (binaria)", value=bool(operation.get("nonconvex", False)), key=key + "nc"
     )
     min_load = o2.number_input(
-        "Carga mínima", 0.0, 1.0, float(operation.get("min_load", 0.0)), 0.05, key=key + "ml"
+        "Carga mínima (fracción)",
+        0.0,
+        1.0,
+        float(operation.get("min_load", 0.0)),
+        0.05,
+        key=key + "ml",
     )
-    startup = o3.text_input(
-        "Coste de arranque",
-        show(operation.get("startup_cost")),
-        key=key + "sc",
-        help="Con unidad, p. ej. «50 EUR».",
+    startup = quantity_input(
+        "Coste de arranque", operation.get("startup_cost"), "money", key=key + "sc", container=o3
     )
-    max_startups = o4.text_input(
-        "Arranques máx./año", show(operation.get("max_startups")), key=key + "ms"
+    max_startups = number_input(
+        "Arranques máx./año",
+        operation.get("max_startups"),
+        key=key + "ms",
+        integer=True,
+        container=o4,
     )
     if not nonconvex:
         return {}
     out: dict[str, Any] = {"nonconvex": True}
     if min_load > 0:
         out["min_load"] = min_load
-    put(out, "startup_cost", parse(startup))
-    put(out, "max_startups", parse(max_startups))
+    put(out, "startup_cost", startup)
+    put(out, "max_startups", max_startups)
     return out
 
 
-def series_widget(field: str, comp: dict[str, Any], key: str) -> tuple[str, str]:
-    """A series of Entradas (``ts:<column>``) or a constant value: (choice, constant text)."""
+def constant_widget(field: str, current: Any, key: str, container: Any = None) -> Any:
+    """Constant value of a field: a quantity with its unit, or a plain number."""
+    label = LABELS.get(field, field)
+    if field in QUANTITY_KIND:
+        return quantity_input(
+            label, current, QUANTITY_KIND[field], key=key, container=container, min_value=None
+        )
+    return number_input(label, current, key=key, container=container)
+
+
+def series_widget(field: str, comp: dict[str, Any], key: str) -> Any:
+    """A supply series (``ts:<column>``) or a constant value; returns the value to save."""
     label = LABELS.get(field, field)
     current = comp.get(field)
     options = [CONSTANT, *(f"ts:{c}" for c in series_columns)]
@@ -203,12 +257,35 @@ def series_widget(field: str, comp: dict[str, Any], key: str) -> tuple[str, str]
         options.append(current)
     index = options.index(current) if current in options else 0
     c1, c2 = st.columns(2)
-    choice = c1.selectbox(f"{label}: serie de Entradas", options, index=index, key=key + field)
-    constant = "" if index else show(current)
-    text = c2.text_input(
-        f"{label}: valor constante", constant, help=VALUE_HELP, key=key + field + ":const"
-    )
-    return choice, text
+    choice = c1.selectbox(f"{label}: origen", options, index=index, key=key + field)
+    if choice != CONSTANT:
+        c2.caption(f"Serie horaria «{choice[3:]}» de «Series de suministro».")
+        return choice
+    return constant_widget(field, None if index else current, key + field + ":const", c2)
+
+
+def overrides_widget(kind: str, overrides: dict[str, Any], key: str) -> dict[str, Any]:
+    """Catalogue values this component changes (empty = the catalogue's)."""
+    fields = OVERRIDE_FIELDS.get(kind, [])
+    out = {k: v for k, v in overrides.items() if k not in dict(fields)}
+    if not fields:
+        return out
+    with st.expander("Ajustar valores del catálogo (opcional)", icon=":material/tune:"):
+        st.caption("Vacío = el valor del catálogo para esta tecnología.")
+        cols = st.columns(3)
+        for n, (name, quantity) in enumerate(fields):
+            container = cols[n % 3]
+            label = OVERRIDE_LABELS.get(name, name)
+            if quantity == "fraction":
+                value: Any = number_input(
+                    f"{label} (fracción)", overrides.get(name), key=key + name, container=container
+                )
+            else:
+                value = quantity_input(
+                    label, overrides.get(name), quantity, key=key + name, container=container
+                )
+            put(out, name, value)
+    return out
 
 
 def group_widget(field: str, kind: str, comp: dict[str, Any], key: str) -> Any:
@@ -227,18 +304,11 @@ def group_widget(field: str, kind: str, comp: dict[str, Any], key: str) -> Any:
         return capacity_widgets(kind, comp.get("capacity") or {}, key + "cap.")
     if field == "operation":
         return operation_widgets(comp.get("operation") or {}, key + "op.")
-    overrides = comp.get("overrides")
-    return st.text_area(
-        "Ajustes sobre el catálogo (YAML)",
-        yaml.safe_dump(overrides, allow_unicode=True).strip() if overrides else "",
-        help="Mapa de parámetros con unidad, p. ej. «capex: 900 EUR/kW».",
-        key=key + field,
-        height=80,
-    )
+    return overrides_widget(kind, dict(comp.get("overrides") or {}), key + "ovr.")
 
 
 def field_widget(field: str, kind: str, comp: dict[str, Any], key: str) -> Any:
-    """One form widget for ``field`` of a component; returns the widget's raw value."""
+    """One form widget for ``field`` of a component; returns the value to save."""
     label = LABELS.get(field, field)
     if field in ("technology", "overrides", "capacity", "operation"):
         return group_widget(field, kind, comp, key)
@@ -246,32 +316,46 @@ def field_widget(field: str, kind: str, comp: dict[str, Any], key: str) -> Any:
         return st.checkbox(label, bool(comp.get(field, True)), key=key + field)
     if field in SERIES_FIELDS:
         return series_widget(field, comp, key)
-    help_text = VALUE_HELP if field in VALUE_FIELDS else None
-    return st.text_input(label, show(comp.get(field)), help=help_text, key=key + field)
+    if field in QUANTITY_KIND:
+        return quantity_input(label, comp.get(field), QUANTITY_KIND[field], key=key + field)
+    return st.text_input(label, show(comp.get(field)), key=key + field)
 
 
-def build_component(kind: str, values: dict[str, Any]) -> dict[str, Any] | None:
-    """Component dict from the widget values; ``None`` (with an error shown) if invalid."""
+def build_component(kind: str, values: dict[str, Any]) -> dict[str, Any]:
+    """Component dict from the widget values (empty values are left out)."""
     new: dict[str, Any] = {"type": kind}
     for field, value in values.items():
-        if field in SERIES_FIELDS:
-            choice, text = value
-            put(new, field, parse(text) if choice == CONSTANT else choice)
-        elif field in VALUE_FIELDS:
-            put(new, field, parse(value))
-        elif field == "overrides":
-            try:
-                mapping = yaml.safe_load(value) if value.strip() else {}
-            except yaml.YAMLError as exc:
-                st.error(f"Ajustes: YAML no válido ({exc}).")
-                return None
-            if not isinstance(mapping, dict):
-                st.error("Ajustes: debe ser un mapa «parámetro: valor».")
-                return None
-            put(new, field, mapping)
-        else:
-            put(new, field, value.strip() if isinstance(value, str) else value)
+        put(new, field, value.strip() if isinstance(value, str) else value)
     return {"id": new.pop("id", None), **new}
+
+
+def missing_specs(kind: str, component: dict[str, Any]) -> list[str]:
+    """Specifications a new technology must have before it is added to the diagram."""
+    problems: list[str] = []
+    capacity = component.get("capacity") or {}
+    if "capacity" in api.COMPONENT_FIELDS.get(kind, []):
+        e_key, mx_key = (
+            ("existing_energy", "max_energy")
+            if kind == "storage"
+            else (
+                "existing",
+                "max",
+            )
+        )
+        if not (split(capacity.get(e_key))[0] or 0) and not capacity.get("invest"):
+            problems.append("indica una capacidad existente o permite invertir")
+        if capacity.get("invest") and not capacity.get(mx_key):
+            problems.append("indica el máximo nuevo (obligatorio al invertir)")
+    fields = api.COMPONENT_FIELDS.get(kind, [])
+    if "price" in fields and kind != "demand" and component.get("price") is None:
+        problems.append("indica el precio")
+    if "emission_factor" in fields and component.get("emission_factor") is None:
+        problems.append("indica el factor de emisión")
+    if kind == "renewable" and "profile" in fields and component.get("profile") is None:
+        problems.append("indica el perfil de producción")
+    probe = {k: v for k, v in component.items() if k != "id"}
+    problems += [f"esquema: {p}" for p in api.dg.schema_problems({"id": "nuevo", **probe})]
+    return problems
 
 
 def apply(diagram: api.Diagram, edit: Any, what: str, *args: Any) -> None:
@@ -327,13 +411,90 @@ def block_form(diagram: api.Diagram, block_id: str) -> None:
     if block_id in diagram.managed:
         st.caption("Este consumo se edita o elimina en el paso «Consumos».")
     elif api.dg.is_group(diagram, block_id):
-        st.caption("Agrupa: " + ", ".join(api.dg.group_members(diagram, block_id)))
+        members = api.dg.group_members(diagram, block_id)
+        st.caption("Agrupa: " + ", ".join(diagram.labels.get(m, m) for m in members))
         if st.button("Disolver agrupación", icon=":material/call_split:", key=key + "split"):
             st.session_state.pop(SELECTED_KEY, None)
             apply(diagram, api.dg.split_group, f"disolver {block_id}", block_id)
     elif st.button("Eliminar bloque", icon=":material/delete:", key=key + "delete"):
         st.session_state.pop(SELECTED_KEY, None)
         apply(diagram, api.dg.delete_block, f"eliminar {block_id}", block_id)
+
+
+def _cancel_add() -> None:
+    st.session_state.pop(PENDING_KEY, None)
+
+
+@st.dialog("Nueva tecnología", width="large", on_dismiss=_cancel_add)
+def add_dialog(diagram: api.Diagram, preset: str, index: int | None) -> None:
+    """Specifications of a new block; it reaches the diagram only when they are complete."""
+    spec = defaults.BLOCK_PRESETS[preset]
+    st.markdown(f"**{spec['group']} · {spec['label']}**")
+    key = f"add:{path.name}:{preset}:"
+    if "bus" in spec:
+        carriers = api.CARRIERS
+        current = str(spec["bus"].get("carrier", carriers[0]))
+        carrier = st.selectbox(
+            "Vector energético",
+            carriers,
+            index=carriers.index(current) if current in carriers else 0,
+            format_func=lambda c: CARRIER_LABELS.get(c, c),
+            key=key + "carrier",
+        )
+        data: dict[str, Any] = {"carrier": carrier}
+        problems: list[str] = []
+    else:
+        kind = str(spec["component"]["type"])
+        base = {"type": kind, **dict(spec["component"])}
+        description = st.text_input("Nombre", placeholder=spec["label"], key=key + "description")
+        values = {
+            f: field_widget(f, kind, base, key)
+            for f in api.COMPONENT_FIELDS.get(kind, [])
+            if f not in BUS_FIELDS and f not in ("id", "description")
+        }
+        data = {k: v for k, v in build_component(kind, values).items() if k != "id"}
+        put(data, "description", description.strip())
+        st.markdown("**Conexiones** (opcional: también se hacen después en el diagrama)")
+        buses = diagram.buses()
+        for port in [f for f in api.COMPONENT_FIELDS.get(kind, []) if f in BUS_FIELDS]:
+            expected = api.dg.EXPECTED_CARRIER.get((kind, port))
+            options = [b for b, c in buses.items() if expected is None or c == expected]
+            choice = st.selectbox(
+                LABELS.get(port, port),
+                options,
+                index=None,
+                placeholder="Conectar después",
+                format_func=lambda b: diagram.labels.get(b, b),
+                key=key + port,
+            )
+            put(data, port, choice)
+        problems = missing_specs(kind, data)
+    if problems:
+        st.warning(
+            "Para añadirla falta:\n" + "\n".join(f"- {p}" for p in problems),
+            icon=":material/rule:",
+        )
+    c1, c2 = st.columns(2)
+    if c1.button(
+        "Añadir al diagrama",
+        type="primary",
+        icon=":material/add:",
+        disabled=bool(problems),
+        key=key + "ok",
+    ):
+        try:
+            new, block_id = api.dg.add_block(diagram, preset, index=index)
+            block = new.block(block_id)
+            block.data = {"id": block_id, **({} if block.is_bus else {"type": block.kind}), **data}
+        except api.DiagramError as exc:
+            st.error(f"No se puede añadir: {exc}")
+            return
+        st.session_state.pop(PENDING_KEY, None)
+        st.session_state[SELECTED_KEY] = block_id
+        persist(path, new, f"bloque {block_id} añadido")
+    if c2.button("Cancelar", key=key + "cancel"):
+        st.session_state.pop(PENDING_KEY, None)
+        st.rerun()
 
 
 def handle_action(diagram: api.Diagram, action: dict[str, Any]) -> None:
@@ -346,15 +507,12 @@ def handle_action(diagram: api.Diagram, action: dict[str, Any]) -> None:
         st.session_state[SELECTED_KEY] = action.get("id")
         st.rerun()
     elif op == "add":
-        try:
-            new, block_id = api.dg.add_block(
-                diagram, str(action.get("preset")), index=action.get("index")
-            )
-        except api.DiagramError as exc:
-            st.error(f"No se puede añadir el bloque: {exc}")
-            return
-        st.session_state[SELECTED_KEY] = block_id
-        persist(path, new, f"bloque {block_id} añadido")
+        # Nothing is added yet: the dialog asks for the specifications first.
+        st.session_state[PENDING_KEY] = {
+            "preset": str(action.get("preset")),
+            "index": action.get("index"),
+        }
+        st.rerun()
     elif op == "move":
         apply(diagram, api.dg.move_block, "mover", action["id"], int(action["index"]))
     elif op == "connect":
@@ -434,6 +592,10 @@ def group_controls(diagram: api.Diagram) -> None:
             handle_action(diagram, {"op": "split", "id": group, "nonce": f"s:{group}"})
 
 
+def names(diagram: api.Diagram, group: str) -> list[str]:
+    return [diagram.labels.get(m, m) for m in api.dg.group_members(diagram, group)]
+
+
 def diagram_tab() -> None:
     diagram = api.load_diagram(path)
     report = api.diagram_report(path, diagram)
@@ -449,7 +611,7 @@ def diagram_tab() -> None:
     if groups:
         st.caption(
             "Agrupaciones de vectores: "
-            + " · ".join(f"**{g}** ({', '.join(api.dg.group_members(diagram, g))})" for g in groups)
+            + " · ".join(f"**{g}** ({', '.join(names(diagram, g))})" for g in groups)
         )
     view = viz.diagram_view(
         diagram, report, selected=selected, dark=dark, exclude_kinds=frozenset({"demand"})
@@ -457,6 +619,9 @@ def diagram_tab() -> None:
     action = flow_editor(view, key=f"flow:{path.name}")
     if action is not None:
         handle_action(diagram, action)
+    pending = st.session_state.get(PENDING_KEY)
+    if isinstance(pending, dict) and pending.get("preset") in defaults.BLOCK_PRESETS:
+        add_dialog(diagram, str(pending["preset"]), pending.get("index"))
     manual_controls(diagram)
     if report.ok:
         st.success("Diagrama completo: todos los bloques están configurados y conectados.")

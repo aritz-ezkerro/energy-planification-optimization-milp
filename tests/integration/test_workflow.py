@@ -21,13 +21,12 @@ def _spec(*, units: int = UNITS) -> dict[str, Any]:
         "entities": [
             {
                 "id": "residencial_a",
-                "name": "Residencial tipo A",
+                "name": "Residencial A",
                 "units": units,
                 "consumptions": [
                     {
                         "id": "electricidad",
                         "name": "Electricidad",
-                        "group": "consumo_residencial",
                         "carrier": "electricity",
                         "annual": f"{ANNUAL_EL} MWh",
                         "profile": "electricidad_residencial",
@@ -35,7 +34,6 @@ def _spec(*, units: int = UNITS) -> dict[str, Any]:
                     {
                         "id": "calefaccion",
                         "name": "Calefacción",
-                        "group": "consumo_residencial",
                         "carrier": "heat_lt",
                         "annual": f"{ANNUAL_HEAT} MWh",
                         "profile": "calefaccion",
@@ -219,24 +217,26 @@ def test_legacy_scenario_imports_its_demands(tmp_path: Path) -> None:
     api.update_settings(root, name="legacy", description="", lifetime_years=25)
     scenario = root / "scenarios" / "base.yaml"
     before = api.load_timeseries(root / "timeseries" / "base.parquet").data
+    # old demand name -> the series column it read
     old = {
-        c["id"]: c["profile"][3:]
+        str(c.get("description") or c["id"]): c["profile"][3:]
         for c in api.load_scenario_raw(scenario)["components"]
         if c["type"] == "demand"
     }
     assert api.ensure_consumptions(scenario)
     spec = api.load_consumptions(scenario)
-    assert {api.demand_id(e, c) for e, c in spec.items()} == set(old)
+    # ids follow the names (ADR 0009): one consumption per old demand
+    assert sorted(c.name for _, c in spec.items()) == sorted(old)
     raw_spec = yaml.safe_load(yaml.safe_dump(api.dump_consumptions(spec)))
     assert api.apply_consumptions(scenario, raw_spec) == []
     after = api.load_timeseries(root / "timeseries" / "base.parquet").data
-    for comp in api.load_scenario_raw(scenario)["components"]:
-        if comp["type"] == "demand":
-            # same demand id and the same hourly values as before the import
-            assert comp["profile"] == f"ts:{comp['id']}"
-            assert after[comp["id"]].to_numpy() == pytest.approx(
-                before[old[comp["id"]]].to_numpy(), rel=1e-9
-            )
+    demands = [c for c in api.load_scenario_raw(scenario)["components"] if c["type"] == "demand"]
+    assert len(demands) == len(old)
+    for comp in demands:
+        # the same hourly values as before the import, under the new id
+        assert comp["profile"] == f"ts:{comp['id']}"
+        name = str(comp["description"]).split(" · ", 1)[1]
+        assert after[comp["id"]].to_numpy() == pytest.approx(before[old[name]].to_numpy(), rel=1e-9)
     assert api.step_states(root, scenario)["diseno"].done
 
 
@@ -246,6 +246,7 @@ def test_run_variability_and_compare(tmp_path: Path) -> None:
     root, scenario = _project(tmp_path)
     assert api.apply_consumptions(scenario, _spec()) == []
     _design(scenario)
+    api.set_unconstrained(root, "actual", on=True)  # the explicit choice of Restricciones
     states = api.step_states(root, scenario)
     assert states["diseno"].done and states["restricciones"].done, states["diseno"].missing
     assert states["ejecutar"].unlocked and not states["comparar"].unlocked

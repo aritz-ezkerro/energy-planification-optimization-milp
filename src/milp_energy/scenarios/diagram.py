@@ -141,6 +141,8 @@ class Diagram:
     groups: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Demand blocks generated from the consumptions (``scenarios.consumptions.sync_diagram``).
     managed: list[str] = field(default_factory=list)
+    #: Display name of generated buses (``bus id -> «Servicios · electricidad»``).
+    labels: dict[str, str] = field(default_factory=dict)
 
     def block(self, block_id: str) -> Block:
         for b in self.blocks:
@@ -210,7 +212,8 @@ def from_scenario(raw: dict[str, Any], layout: dict[str, Any] | None = None) -> 
         if isinstance(g, dict) and str(gid) in buses
     }
     managed = [str(i) for i in layout.get("consumptions") or []]
-    return Diagram(blocks=blocks, order=order, groups=groups, managed=managed)
+    labels = {str(k): str(v) for k, v in (layout.get("labels") or {}).items()}
+    return Diagram(blocks=blocks, order=order, groups=groups, managed=managed, labels=labels)
 
 
 def is_draft(block: Block, buses: dict[str, str]) -> bool:
@@ -239,6 +242,8 @@ def to_scenario(raw: dict[str, Any], diagram: Diagram) -> tuple[dict[str, Any], 
         layout["groups"] = copy.deepcopy(groups)
     if diagram.managed:
         layout["consumptions"] = list(diagram.managed)
+    if diagram.labels:
+        layout["labels"] = dict(diagram.labels)
     return new, layout
 
 
@@ -396,6 +401,65 @@ def _rename_references(diagram: Diagram, old: str, new: str, *, bus: bool) -> No
             for port in PORTS.get(b.kind, ()):
                 if b.data.get(port) == old:
                     b.data[port] = new
+
+
+def rename_ids(diagram: Diagram, components: dict[str, str], buses: dict[str, str]) -> Diagram:
+    """Rename components and buses everywhere (ports, order, groups, managed, labels).
+
+    Both mappings apply at once (old ids of the diagram as it is). A component that reads its
+    own series column (``profile: ts:<old id>``) reads the renamed one. When several buses end
+    with the same id they become one bus: their connections are joined, and inside a vector
+    group the duplicated members are kept once. Ids missing from the diagram are ignored.
+    """
+    new = diagram.copy()
+
+    def comp(i: str) -> str:
+        return components.get(i, i)
+
+    def bus(i: str) -> str:
+        return buses.get(i, i)
+
+    kept: list[Block] = []
+    seen: set[str] = set()
+    for b in new.blocks:
+        if b.is_bus:
+            b.id = bus(b.id)
+        else:
+            old = b.id
+            b.id = comp(old)
+            if b.data.get("profile") == f"ts:{old}":
+                b.data["profile"] = f"ts:{b.id}"
+            for port in PORTS.get(b.kind, ()):
+                value = b.data.get(port)
+                if isinstance(value, str):
+                    b.data[port] = bus(value)
+        b.data["id"] = b.id
+        if b.id in seen:
+            continue  # two buses renamed to one: keep the first
+        seen.add(b.id)
+        kept.append(b)
+    new.blocks = kept
+    new.order = {
+        col: list(dict.fromkeys(bus(i) if col == "bus" else comp(i) for i in ids))
+        for col, ids in new.order.items()
+    }
+    groups: dict[str, dict[str, Any]] = {}
+    for gid, group in new.groups.items():
+        members: list[dict[str, Any]] = []
+        for m in group.get("members") or []:
+            if isinstance(m, dict):
+                member = {**m, "id": bus(str(m.get("id")))}
+                if all(x["id"] != member["id"] for x in members):
+                    members.append(member)
+        links = {
+            comp(str(c)): {p: bus(str(v)) for p, v in (ports or {}).items()}
+            for c, ports in (group.get("links") or {}).items()
+        }
+        groups[bus(gid)] = {**group, "members": members, "links": links}
+    new.groups = groups
+    new.managed = list(dict.fromkeys(comp(i) for i in new.managed))
+    new.labels = {bus(k): v for k, v in new.labels.items()}
+    return new
 
 
 # --- vector groups -------------------------------------------------------------------------

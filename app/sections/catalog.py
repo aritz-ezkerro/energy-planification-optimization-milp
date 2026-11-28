@@ -12,7 +12,8 @@ from typing import Any
 
 import streamlit as st
 import yaml
-from forms import digest, parse, put, show, show_save_message
+from forms import digest, put, show, show_save_message
+from quantity import number_input, quantity_input
 
 from milp_energy import api
 
@@ -33,29 +34,46 @@ CATEGORY_LABELS = {
 }
 FIELD_LABELS = {
     "name": "Nombre",
-    "lifetime": "Vida útil (p. ej. «25 a»)",
-    "capex": "CAPEX (p. ej. «900 EUR/kW»)",
-    "capex_energy": "CAPEX de energía (p. ej. «300 EUR/kWh»)",
-    "capex_power": "CAPEX de potencia (p. ej. «0 EUR/kW»)",
-    "fom": "O&M fijo (p. ej. «2 %/a»)",
-    "vom": "O&M variable (p. ej. «10 EUR/MWh»)",
-    "fixed_cost": "Coste fijo de inversión (p. ej. «5000 EUR»)",
-    "min_size": "Tamaño mínimo (p. ej. «50 kW»)",
+    "lifetime": "Vida útil",
+    "capex": "CAPEX",
+    "capex_energy": "CAPEX de energía",
+    "capex_power": "CAPEX de potencia",
+    "fom": "O&M fijo",
+    "vom": "O&M variable",
+    "fixed_cost": "Coste fijo de inversión",
+    "min_size": "Tamaño mínimo",
     "efficiency": "Rendimiento (0-1)",
     "efficiency_el": "Rendimiento eléctrico (0-1)",
     "efficiency_th": "Rendimiento térmico (0-1)",
     "eer": "EER",
     "carnot_efficiency": "Fracción del COP de Carnot (0-1)",
-    "sink_temperature": "Temperatura de impulsión (p. ej. «55 degC»)",
+    "sink_temperature": "Temperatura de impulsión",
     "cop_max": "COP máximo",
     "efficiency_charge": "Rendimiento de carga (0-1)",
     "efficiency_discharge": "Rendimiento de descarga (0-1)",
-    "self_discharge": "Autodescarga (p. ej. «0.0001 1/h»)",
-    "c_rate_charge": "Tasa C de carga (p. ej. «0.5 1/h»)",
-    "c_rate_discharge": "Tasa C de descarga (p. ej. «0.5 1/h»)",
+    "self_discharge": "Autodescarga",
+    "c_rate_charge": "Tasa C de carga",
+    "c_rate_discharge": "Tasa C de descarga",
     "min_soc": "Estado de carga mínimo (0-1)",
     "source": "Fuente de los valores (obligatoria)",
 }
+#: Fields that are a quantity with a unit (``quantity.UNITS`` kind); the rest are numbers,
+#: except the free texts ``name`` and ``source``.
+FIELD_KIND = {
+    "lifetime": "lifetime",
+    "capex": "capex",
+    "capex_energy": "capex_energy",
+    "capex_power": "capex",
+    "fom": "fom",
+    "vom": "vom",
+    "fixed_cost": "money",
+    "min_size": "power",
+    "sink_temperature": "temperature",
+    "self_discharge": "per_hour",
+    "c_rate_charge": "per_hour",
+    "c_rate_discharge": "per_hour",
+}
+TEXT_FIELDS = ("name", "source")
 
 
 # Module state of the section, set by render() (the helpers below read it).
@@ -143,6 +161,16 @@ def technologies_tab(raw: dict[str, Any], usage: dict[str, list[str]]) -> None:
     )
 
 
+def field_input(field: str, current: Any, key: str, container: Any) -> Any:
+    """Widget of one technology field: free text, a quantity with its unit or a number."""
+    label = FIELD_LABELS.get(field, field)
+    if field in TEXT_FIELDS:
+        return container.text_input(label, show(current), key=key)
+    if field in FIELD_KIND:
+        return quantity_input(label, current, FIELD_KIND[field], key=key, container=container)
+    return number_input(label, current, key=key, container=container)
+
+
 def tech_form(tech_id: str, tech: dict[str, Any], used_by: list[str]) -> None:
     category = str(tech.get("category"))
     key = f"tech:{name}:{tech_id}:{digest(tech)}:"
@@ -157,15 +185,13 @@ def tech_form(tech_id: str, tech: dict[str, Any], used_by: list[str]) -> None:
         fields = api.TECH_FIELDS.get(category, [])
         columns = st.columns(2)
         values = {
-            field: columns[i % 2].text_input(
-                FIELD_LABELS.get(field, field), show(tech.get(field)), key=key + field
-            )
+            field: field_input(field, tech.get(field), key + field, columns[i % 2])
             for i, field in enumerate(fields)
         }
         if st.form_submit_button("Guardar tecnología", type="primary", icon=":material/save:"):
             new: dict[str, Any] = {"category": category}
-            for field, text in values.items():
-                put(new, field, text.strip() if field in ("name", "source") else parse(text))
+            for field, value in values.items():
+                put(new, field, value.strip() if isinstance(value, str) else value)
             new_id = new_id.strip()
             if new_id != tech_id and new_id in technologies:
                 st.error(f"Ya existe una tecnología con id «{new_id}».")
