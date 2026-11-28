@@ -6,6 +6,7 @@ connections coloured by the bus they touch.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from milp_energy import defaults
@@ -49,6 +50,32 @@ def _preset_kind(spec: dict[str, Any]) -> str:
     return "bus" if "bus" in spec else str(spec["component"]["type"])
 
 
+_SUFFIX = re.compile(r"_(\d+)$")
+
+
+def block_label(diagram: Diagram, block_id: str) -> str:
+    """Name a block is shown with (UI text), so that ids stay out of sight.
+
+    A component shows its name (``description``); a generated bus its label («Servicios ·
+    electricidad»); a vector group «Grupo calor (2)»; any other bus «Bus de <vector>» (with the
+    number of its id, if any). The id is only the last resort.
+    """
+    if not diagram.has(block_id):
+        return block_id
+    block = diagram.block(block_id)
+    if not block.is_bus:
+        return str(block.data.get("description") or diagram.labels.get(block_id) or block_id)
+    carrier = str(block.data.get("carrier", ""))
+    vector = CARRIER_LABELS.get(carrier, carrier)
+    members = group_members(diagram, block_id)
+    if members:
+        return f"Grupo {vector} ({len(members)})"
+    if block_id in diagram.labels:
+        return diagram.labels[block_id]
+    match = _SUFFIX.search(block_id)
+    return f"Bus de {vector}" + (f" {match.group(1)}" if match else "")
+
+
 def diagram_view(
     diagram: Diagram,
     report: DiagramReport | None = None,
@@ -72,17 +99,14 @@ def diagram_view(
     for column in COLUMNS:
         for b in diagram.column(column):
             members = group_members(diagram, b.id) if b.is_bus else []
-            label = diagram.labels.get(b.id, b.id)
+            label = block_label(diagram, b.id)
             if b.is_bus:
                 carrier = str(b.data.get("carrier", ""))
                 subtitle = CARRIER_LABELS.get(carrier, carrier)
                 if members:
-                    label = f"Grupo {subtitle} ({len(members)})"
                     subtitle += " · " + ", ".join(diagram.labels.get(m, m) for m in members)
             else:
                 carrier = ""
-                if b.id in diagram.managed and b.data.get("description"):
-                    label = str(b.data["description"])
                 subtitle = TYPE_LABELS.get(b.kind, b.kind)
                 if b.data.get("technology"):
                     subtitle += f" · {b.data['technology']}"

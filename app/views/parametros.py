@@ -27,9 +27,9 @@ defaults = api.defaults
 MESSAGE_KEY = "parameters_message"
 
 project = require_project()
+page_header("parametros", "Lo que define el escenario antes de recoger consumos y diseñar.")
 require_step("parametros")
 path, entry = require_scenario(project)
-page_header("parametros", "Parámetros generales del escenario", scenario=entry)
 step_banner(steps()["parametros"])
 
 message = st.session_state.pop(MESSAGE_KEY, None)
@@ -46,11 +46,12 @@ economics = dict(raw.get("economics") or {})
 time_cfg = dict(raw.get("time") or {})
 
 
-def percent_value(value: Any) -> float:
+def percent_value(value: Any) -> float | None:
+    """Saved fraction as a percentage; ``None`` when nothing is saved (shown empty)."""
     try:
         return 100.0 * float(value)
     except (TypeError, ValueError):
-        return 0.0
+        return None
 
 
 st.markdown(
@@ -65,8 +66,9 @@ with st.form(key):
         "Tasa de descuento (%)",
         min_value=0.0,
         max_value=100.0,
-        value=percent_value(economics.get("discount_rate", defaults.ECONOMICS["discount_rate"])),
+        value=percent_value(economics.get("discount_rate")),
         step=0.5,
+        placeholder=f"p. ej. {100 * float(defaults.ECONOMICS['discount_rate']):g}",
         help="Para anualizar las inversiones (P-ANN-PRJ con la duración del proyecto).",
     )
     scale = p2.selectbox(
@@ -104,7 +106,8 @@ with st.form(key):
     if st.form_submit_button("Guardar", type="primary", icon=":material/save:"):
         new = copy.deepcopy(raw)
         new["scale"] = scale
-        new["economics"] = {**economics, "discount_rate": discount / 100.0}
+        new["economics"] = dict(economics)
+        put(new["economics"], "discount_rate", None if discount is None else discount / 100.0)
         put(new["economics"], "co2_price", co2_price)
         saved, report = api.save_scenario_raw(path, new, allow_empty_system=True)
         st.session_state[MESSAGE_KEY] = {

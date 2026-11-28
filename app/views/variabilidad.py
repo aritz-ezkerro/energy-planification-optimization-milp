@@ -20,9 +20,9 @@ from ui_state import (
 from milp_energy import api
 
 project = require_project()
+page_header("variabilidad", "Análisis de sensibilidad: un parámetro cada vez (opcional).")
 require_step("variabilidad")
 path, entry = require_scenario(project)
-page_header("variabilidad", "Análisis de variabilidad", scenario=entry)
 step_banner(steps()["variabilidad"])
 st.markdown(
     "¿Cómo cambiaría la solución si un supuesto fuera distinto? Elige **un parámetro** y un "
@@ -57,7 +57,7 @@ with st.form("new-case"):
             except api.MilpEnergyError as exc:
                 st.error(str(exc))
             else:
-                st.toast(f"Caso «{view.name}» añadido", icon=":material/check:")
+                st.toast(f"Caso «{view.title}» añadido", icon=":material/check:")
                 st.rerun()
 
 st.subheader("Casos de variabilidad")
@@ -68,9 +68,9 @@ for view in cases:
     with st.container(border=True):
         left, right = st.columns([4, 1], vertical_alignment="center")
         last = runs.get(view.name)
-        left.markdown(f"**{view.title}**  \n`{view.name}`")
+        left.markdown(f"**{view.title}**")
         left.caption(
-            f"Parámetro: `{view.case.parameter}` × {view.case.factor:g} · "
+            f"{view.label}: {view.case.percent:+g} % (× {view.case.factor:g}) · "
             + (f"última ejecución: {status_label(str(last.status))}" if last else "sin ejecutar")
         )
         if right.button("Eliminar", key=f"del-{view.name}", icon=":material/delete:"):

@@ -40,6 +40,9 @@ ROWS: list[tuple[str, str, dict[str, Any]]] = [
     ("Autoconsumo", "self_consumption", {"percent": True}),
     ("Autosuficiencia", "self_sufficiency", {"percent": True}),
     ("Vertido renovable (MWh/a)", "curtailment_MWh", {"digits": 2}),
+]
+#: Rows about how the solver did, folded under «Detalles del solver».
+SOLVER_ROWS: list[tuple[str, str, dict[str, Any]]] = [
     ("Holgura (MWh/a)", "slack_MWh", {"digits": 2}),
     ("Gap MIP", "gap", {"percent": True}),
     ("Tiempo de resolución (s)", "solve_s", {}),
@@ -110,26 +113,36 @@ def sweep_runs(records: list[Any]) -> dict[str, list[str]]:
     return out
 
 
-def kpi_table(kpis: pd.DataFrame, labels: dict[str, str]) -> pd.DataFrame:
+def kpi_table(
+    kpis: pd.DataFrame,
+    labels: dict[str, str],
+    rows: list[tuple[str, str, dict[str, Any]]] = ROWS,
+    *,
+    head: bool = True,
+) -> pd.DataFrame:
     """KPIs as rows and runs as columns, formatted as text (mixed units per row)."""
     table: dict[str, list[str]] = {}
     for run_id in kpis.index:
         row = kpis.loc[run_id]
-        column = [
-            str(row["scenario"]),
-            str(row["variant"] or "—"),
-            status_label(str(row["status"])),
-        ]
-        column += [fmt(row[col], **options) for _, col, options in ROWS]
+        column = (
+            [
+                str(row["scenario"]),
+                str(row["variant"] or "—"),
+                status_label(str(row["status"])),
+            ]
+            if head
+            else []
+        )
+        column += [fmt(row[col], **options) for _, col, options in rows]
         table[labels[run_id]] = column
-    index = ["Escenario", "Variante", "Estado", *(label for label, _, _ in ROWS)]
+    index = (["Escenario", "Variante", "Estado"] if head else []) + [label for label, _, _ in rows]
     return pd.DataFrame(table, index=index)
 
 
 project = require_project()
+page_header("comparar", "Escenarios simulados del proyecto, lado a lado.")
 require_step("comparar")
 dark = is_dark()
-page_header("comparar", "Comparar escenarios")
 st.markdown(
     "Compara los escenarios simulados del proyecto sin abrir sus resultados uno a uno. Solo "
     "aparecen ejecuciones completadas y válidas; por defecto, la última de cada escenario."
@@ -203,6 +216,8 @@ if non_physical:
     )
 
 st.dataframe(kpi_table(kpis, labels), width="stretch")
+with st.expander("Detalles del solver", icon=":material/settings:"):
+    st.dataframe(kpi_table(kpis, labels, SOLVER_ROWS, head=False), width="stretch")
 st.caption(
     "El coste de abatimiento queda vacío para la referencia y para las ejecuciones que no "
     "reducen emisiones respecto a ella."

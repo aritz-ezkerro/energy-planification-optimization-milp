@@ -14,6 +14,8 @@ import yaml
 from forms import digest, put, show_save_message
 from quantity import quantity_input
 from ui_state import (
+    PAGE_FILES,
+    SOLVER_OPEN_KEY,
     fmt,
     nav_footer,
     page_header,
@@ -30,9 +32,9 @@ defaults = api.defaults
 MESSAGE_KEY = "constraints_message"
 
 project = require_project()
+page_header("restricciones", "Límites que debe cumplir la solución, y opciones del solver.")
 require_step("restricciones")
 path, entry = require_scenario(project)
-page_header("restricciones", "Restricciones del escenario", scenario=entry)
 step_banner(steps()["restricciones"])
 
 message = st.session_state.pop(MESSAGE_KEY, None)
@@ -68,35 +70,48 @@ def percent_value(value: Any) -> float:
         return 0.0
 
 
+LIMIT, FREE = "limit", "free"
 st.markdown(
     "Las restricciones limitan las soluciones admisibles. Fija al menos una o indica "
     "expresamente que este escenario se optimiza **sin restricciones**."
 )
+choice = st.radio(
+    "¿Limitar la solución?",
+    [LIMIT, FREE],
+    index=1 if unconstrained else 0,
+    format_func={
+        LIMIT: "Sí, con una o más restricciones",
+        FREE: "Sin restricciones (optimizar solo por coste)",
+    }.__getitem__,
+    horizontal=True,
+    key=f"limit:{entry.id}:{unconstrained}",
+)
+if (choice == FREE) != unconstrained:
+    api.set_unconstrained(project, entry.id, on=choice == FREE)
+    st.rerun()
 if unconstrained:
-    st.error(
+    st.info(
         "**Escenario sin restricciones.** Se optimiza solo por coste, sin presupuesto, "
-        "autosuficiencia ni tope de emisiones.",
-        icon=":material/block:",
+        "autosuficiencia ni tope de emisiones. Si guardas una restricción abajo, dejará de serlo.",
+        icon=":material/info:",
     )
-    if st.button("Volver a fijar restricciones", icon=":material/undo:"):
-        api.set_unconstrained(project, entry.id, on=False)
-        st.rerun()
-else:
-    c1, c2 = st.columns([2, 1], vertical_alignment="center")
-    c1.caption(
-        "Si no quieres limitar la solución, márcalo aquí: el paso queda completo y el escenario "
-        "se señala en rojo como «sin restricciones»."
-    )
-    st.html(
-        "<style>.st-key-no-constraints button{background:#c0392b;border-color:#c0392b;"
-        "color:#fff}.st-key-no-constraints button:hover{background:#a93226;"
-        "border-color:#a93226;color:#fff}</style>"
-    )
-    if c2.button(
-        "Sin restricciones", key="no-constraints", icon=":material/block:", width="stretch"
-    ):
-        api.set_unconstrained(project, entry.id, on=True)
-        st.rerun()
+
+# Errors of other steps (design, series...) also keep this step incomplete: send the user there.
+state = steps()["restricciones"]
+foreign = [
+    m
+    for m in state.missing
+    if not any(word in m for word in ("constraints", "solver", "restricci"))
+]
+if foreign:
+    with st.container(border=True):
+        st.warning(
+            "El escenario tiene errores que no son de este paso; corrígelos en «Diseño del "
+            "sistema»:\n" + "\n".join(f"- {m}" for m in foreign),
+            icon=":material/build:",
+        )
+        if st.button("Ir a «Diseño del sistema»", icon=":material/undo:"):
+            st.switch_page(PAGE_FILES["diseno"])
 
 key = f"constraints:{path.name}:{digest([constraints, solver, unconstrained])}"
 with st.form(key):
@@ -148,7 +163,11 @@ with st.form(key):
         else:
             st.caption(":orange[Para fijar una reducción, ejecuta antes el escenario actual.]")
 
-    with st.expander("Opciones del solver", icon=":material/settings:"):
+    with st.expander(
+        "Opciones del solver",
+        icon=":material/settings:",
+        expanded=bool(st.session_state.pop(SOLVER_OPEN_KEY, False)),  # set by «Ejecutar»
+    ):
         s1, s2, s3 = st.columns(3)
         mip_gap = s1.number_input(
             "Gap MIP (%)",

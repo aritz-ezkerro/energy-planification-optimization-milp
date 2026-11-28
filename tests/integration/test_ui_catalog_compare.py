@@ -257,4 +257,7 @@ def test_compare_page_without_runs(project: Path) -> None:
     at = _page("comparar.py", project)
     assert not at.exception, at.exception
     # without a finished run the step is locked (gating)
-    assert any("Completa «Ejecutar» para continuar" in w.value for w in at.warning)
+    # the lock points at the first step left to complete, not just the previous one (F-03)
+    assert any("para llegar a «Comparar escenarios»" in w.value for w in at.warning), [
+        w.value for w in at.warning
+    ]

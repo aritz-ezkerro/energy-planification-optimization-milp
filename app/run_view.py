@@ -6,10 +6,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import streamlit as st
 from ui_state import fmt, is_dark, load_run, status_label
 
 from milp_energy import api, viz
+from milp_energy.viz import CARRIER_LABELS, TYPE_LABELS
 
 GRID_TYPES = {"grid_import", "grid_export"}
 
@@ -21,8 +23,40 @@ def week_start(container: Any, days: int, *, key: str) -> int:
     return int(container.slider("Primer día de la semana mostrada", 1, days - 6, 1, key=key))
 
 
-def render_run(project: Path, run_id: str, *, key: str = "run") -> None:  # noqa: PLR0915
-    """Everything about ``run_id``; widget keys are prefixed with ``key``."""
+def block_names(scenario: Path) -> dict[str, str]:
+    """Display name of each component and bus of a scenario (ids stay out of sight)."""
+    try:
+        diagram = api.load_diagram(scenario)
+    except (api.MilpEnergyError, OSError, ValueError):
+        return {}
+    names = {b.id: viz.block_label(diagram, b.id) for b in diagram.blocks}
+    taken = list(names.values())
+    # two blocks with the same name keep apart with their id
+    return {i: (f"{n} ({i})" if taken.count(n) > 1 else n) for i, n in names.items()}
+
+
+def flow_name(flow: object, names: dict[str, str]) -> object:
+    """``"pv->bus_el"`` -> «Fotovoltaica → Bus de electricidad» (None stays None)."""
+    if not isinstance(flow, str):
+        return flow
+    return " → ".join(names.get(part, part) for part in flow.split("->"))
+
+
+def _named(table: pd.DataFrame, names: dict[str, str], types: dict[str, str]) -> pd.DataFrame:
+    """Result table with «Componente» (name) and «Tipo» instead of ``component_id``."""
+    out = table.copy()
+    ids = out.pop("component_id")
+    out.insert(0, "Tipo", ids.map(lambda i: TYPE_LABELS.get(types.get(i, ""), "")))
+    out.insert(0, "Componente", ids.map(lambda i: names.get(i, i)))
+    return out
+
+
+def render_run(  # noqa: PLR0915
+    project: Path, run_id: str, *, key: str = "run", names: dict[str, str] | None = None
+) -> None:
+    """Everything about ``run_id``; widget keys are prefixed with ``key``. ``names`` maps
+    component and bus ids to the names shown (see :func:`block_names`)."""
+    names = names or {}
     run = load_run(str(project), run_id)
     status = str(run.manifest.get("status", ""))
     message = run.manifest.get("message") or ""
@@ -105,26 +139,67 @@ def render_run(project: Path, run_id: str, *, key: str = "run") -> None:  # noqa
     with tabs[1]:
         caps = tables["capacities"]
         real = caps[~caps["component_id"].map(run.component_types).isin(GRID_TYPES)]
-        st.plotly_chart(viz.capacities_figure(real, unit="MW", dark=dark), width="stretch")
+        shown = real.assign(
+            component_id=real["component_id"].map(lambda i: names.get(i, i)),
+            flow_id=real["flow_id"].map(lambda f: flow_name(f, names)),
+        )
+        st.plotly_chart(viz.capacities_figure(shown, unit="MW", dark=dark), width="stretch")
         if (real["unit"] == "MWh").any():
-            st.plotly_chart(viz.capacities_figure(real, unit="MWh", dark=dark), width="stretch")
-        st.dataframe(caps, hide_index=True, width="stretch")
+            st.plotly_chart(viz.capacities_figure(shown, unit="MWh", dark=dark), width="stretch")
+        st.dataframe(
+            _named(caps.drop(columns=["flow_id"], errors="ignore"), names, run.component_types),
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "unit": st.column_config.TextColumn("Unidad"),
+                "existing": st.column_config.NumberColumn("Existente", format="%.3f"),
+                "new": st.column_config.NumberColumn("Nueva", format="%.3f"),
+                "total": st.column_config.NumberColumn("Total", format="%.3f"),
+                "installed": st.column_config.CheckboxColumn("Instalada"),
+            },
+        )
         st.caption("Los límites de importación y exportación de red figuran solo en la tabla.")
 
     with tabs[2]:
-        st.plotly_chart(viz.costs_figure(tables["costs"], dark=dark), width="stretch")
+        costs = tables["costs"]
+        st.plotly_chart(
+            viz.costs_figure(
+                costs.assign(component_id=costs["component_id"].map(lambda i: names.get(i, i))),
+                dark=dark,
+            ),
+            width="stretch",
+        )
         by_type = cost.get("by_type_EUR", {})
         st.caption(
             "EUR en el horizonte optimizado; la exportación aparece como coste negativo. "
-            + " · ".join(f"{k}: {fmt(v, 'EUR')}" for k, v in by_type.items() if v)
+            + " · ".join(
+                f"{viz.COST_TYPES_ES.get(k, k)}: {fmt(v, 'EUR')}" for k, v in by_type.items() if v
+            )
         )
-        st.dataframe(tables["costs"], hide_index=True, width="stretch")
+        named_costs = _named(costs, names, run.component_types)
+        named_costs["cost_type"] = named_costs["cost_type"].map(
+            lambda c: viz.COST_TYPES_ES.get(c, c)
+        )
+        st.dataframe(
+            named_costs,
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "cost_type": st.column_config.TextColumn("Concepto"),
+                "value_EUR": st.column_config.NumberColumn("Importe (EUR)", format="%.0f"),
+            },
+        )
 
     with tabs[3]:
         bus_ids = list(run.buses) or sorted(set(flows["target"]) & set(flows["source"]))
         col_bus, col_day = st.columns([1, 3])
         bus = col_bus.selectbox(
-            "Bus", bus_ids, format_func=lambda b: f"{b} ({run.buses.get(b, '')})", key=f"{key}-bus"
+            "Bus",
+            bus_ids,
+            format_func=lambda b: (
+                f"{names.get(b, b)} ({CARRIER_LABELS.get(run.buses.get(b, ''), '')})"
+            ).replace(" ()", ""),
+            key=f"{key}-bus",
         )
         day = week_start(col_day, days, key=f"{key}-dispatch_day")
         start = (day - 1) * 24
@@ -161,7 +236,7 @@ def render_run(project: Path, run_id: str, *, key: str = "run") -> None:  # noqa
             energy = slack.groupby(["bus", "kind"])["value_MW"].sum().reset_index()
             st.warning(
                 "Hay horas con déficit o exceso no físico. Indican qué bus y qué horas hacen "
-                "infactible el escenario (UC-8)."
+                "infactible el escenario."
             )
             st.plotly_chart(viz.slack_figure(slack, dark=dark), width="stretch")
             st.dataframe(energy.rename(columns={"value_MW": "energía (MWh)"}), hide_index=True)

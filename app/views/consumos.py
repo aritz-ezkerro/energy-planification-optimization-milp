@@ -18,6 +18,7 @@ from ui_state import (
     fmt,
     nav_footer,
     page_header,
+    plural,
     require_project,
     require_scenario,
     require_step,
@@ -34,10 +35,10 @@ COLUMNS = ["id", "Nombre", "Vector", "Consumo anual por unidad", "Unidad", "Perf
 SHOWN = COLUMNS[1:]
 
 project = require_project()
+page_header("consumos")
 require_step("consumos")
 scenario, entry = require_scenario(project)
 api.ensure_consumptions(scenario)
-page_header("consumos", "Consumos", scenario=entry)
 step_banner(steps()["consumos"])
 st.markdown(
     "Primero se recogen las demandas y después se diseña cómo abastecerlas. Agrupa en una "
@@ -48,7 +49,9 @@ st.markdown(
 
 message = st.session_state.pop(MESSAGE_KEY, None)
 if message:
-    if message["problems"]:
+    if message.get("deleted") and not message["problems"]:
+        st.success(f"{message['what']}.", icon=":material/check:")
+    elif message["problems"]:
         st.warning(
             f"{message['what']}: guardado, pero no se ha aplicado al escenario:\n"
             + "\n".join(f"- {p}" for p in message["problems"]),
@@ -154,8 +157,8 @@ def entity_title(entity: dict[str, Any], key: str) -> tuple[str, str]:
         for c in consumptions
     )
     text = (
-        f"{entity['name']} · {units} unidad(es) · {len(consumptions)} consumo(s) · "
-        f"{fmt(total * units, 'MWh/a')}"
+        f"{entity['name']} · {plural(units, 'unidad', 'unidades')} · "
+        f"{plural(len(consumptions), 'consumo')} · {fmt(total * units, 'MWh/a')}"
     )
     state = states.get(entity["id"])
     if pending_edits(key, entity):
@@ -214,7 +217,13 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
             for problem in state.problems:
                 st.caption(f":orange[:material/error: {problem}]")
         b1, b2, _ = st.columns([1, 1, 2])
-        if b1.button("Guardar entidad", type="primary", icon=":material/save:", key=f"{key}-save"):
+        if b1.button(
+            "Guardar entidad",
+            # one primary action per page: only the entity with unsaved changes is highlighted
+            type="primary" if pending_edits(key, entity) else "secondary",
+            icon=":material/save:",
+            key=f"{key}-save",
+        ):
             rows, problems = rows_to_consumptions(table, consumptions)
             if not name.strip():
                 problems.insert(0, "Pon un nombre a la entidad.")
@@ -232,9 +241,30 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
                 }
                 apply(new, f"Entidad «{name.strip()}»")
         if b2.button("Eliminar entidad", key=f"{key}-delete", icon=":material/delete:"):
-            new = copy.deepcopy(raw_spec)
-            del new["entities"][index]
-            apply(new, f"Entidad «{entity['name']}» eliminada")
+            confirm_delete(index, entity)
+
+
+@st.dialog("Eliminar entidad")
+def confirm_delete(index: int, entity: dict[str, Any]) -> None:
+    count = len(entity.get("consumptions") or [])
+    st.markdown(
+        f"Se eliminará la entidad «{entity['name']}»"
+        + (f" con sus {plural(count, 'consumo')}." if count else ".")
+    )
+    st.caption("Sus demandas desaparecen también del diagrama de «Diseño del sistema».")
+    c1, c2 = st.columns(2)
+    if c1.button("Eliminar", type="primary", icon=":material/delete:", width="stretch"):
+        new = copy.deepcopy(raw_spec)
+        del new["entities"][index]
+        problems = api.apply_consumptions(scenario, new)
+        st.session_state[MESSAGE_KEY] = {
+            "what": f"Entidad «{entity['name']}» eliminada",
+            "problems": problems,
+            "deleted": True,
+        }
+        st.rerun()
+    if c2.button("Cancelar", width="stretch"):
+        st.rerun()
 
 
 def summary() -> None:
@@ -322,13 +352,20 @@ with tab_upload, st.form("upload-profile"):
     c1, c2, c3 = st.columns(3)
     profile_name = c1.text_input("Nombre del perfil", placeholder="p. ej. acs_medido")
     column = c2.text_input("Columna (vacío = la última numérica)")
-    sep = c3.selectbox("Separador CSV", [",", ";", "\t"], format_func=repr)
+    sep = c3.selectbox(
+        "Separador CSV",
+        [",", ";", "\t"],
+        format_func={",": "Coma", ";": "Punto y coma", "\t": "Tabulador"}.__getitem__,
+    )
     normalise = st.checkbox(
         "Normalizar (dividir por la suma)",
         value=True,
         help="Desmárcalo si el fichero ya está normalizado: se comprobará que suma 1.",
     )
-    if st.form_submit_button("Importar perfil", icon=":material/upload:") and upload:
+    submitted = st.form_submit_button("Importar perfil", icon=":material/upload:")
+    if submitted and upload is None:
+        st.error("Elige antes un fichero CSV o Excel.")
+    elif submitted and upload is not None:
         created, problems = api.import_profile_upload(
             project,
             upload.getvalue(),

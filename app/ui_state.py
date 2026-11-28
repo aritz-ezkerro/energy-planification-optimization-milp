@@ -20,6 +20,8 @@ PROJECTS_DIR = Path(__file__).resolve().parents[1] / "projects"
 PROJECT_KEY = "project"
 RUN_KEY = "run_id"
 SCENARIO_KEY = "scenario"
+#: Set before switching to «Restricciones» to open its «Opciones del solver».
+SOLVER_OPEN_KEY = "open_solver_options"
 PROJECT_QUERY = "proyecto"
 SCENARIO_QUERY = "escenario"
 STATUS_ICONS = {
@@ -181,19 +183,69 @@ def steps() -> dict[str, api.StepState]:
     )
 
 
+def plural(count: int, singular: str, plural_form: str | None = None) -> str:
+    """``"1 error"`` / ``"3 errores"``: Spanish count with the right noun form."""
+    return f"{count} {singular if count == 1 else (plural_form or singular + 's')}"
+
+
+def first_incomplete(key: str, states: dict[str, api.StepState]) -> api.StepState | None:
+    """First step of the workflow, before ``key``, that is not done (the one to complete)."""
+    before = FLOW[: FLOW.index(key)]
+    if key == "comparar":  # it needs a valid run of any scenario, not this scenario's steps
+        before = ["proyecto", "escenarios", "ejecutar"]
+    for step in before:
+        state = states.get(step)
+        if state is not None and not state.done:
+            return state
+    return None
+
+
 def require_step(key: str) -> api.StepState:
-    """Stop the page when the step is locked, saying which step to complete first."""
+    """Stop the page when the step is locked, pointing at the first step left to complete
+    (not just the previous one) and at what it is missing."""
     states = steps()
     state = states[key]
     if not state.unlocked:
-        blocker = next((s for s in states.values() if s.label == state.blocked_by), None)
-        st.warning(f"Completa «{state.blocked_by}» para continuar.", icon=":material/lock:")
+        blocker = first_incomplete(key, states)
+        if blocker is None:  # «Comparar» waits for a valid run, not for a step
+            blocker = next((s for s in states.values() if s.label == state.blocked_by), None)
+        name = blocker.label if blocker is not None else state.blocked_by
+        st.warning(
+            f"Completa «{name}» para llegar a «{state.label}»"
+            + (":" if blocker is not None and blocker.missing else "."),
+            icon=":material/lock:",
+        )
         for item in blocker.missing if blocker else []:
             st.markdown(f"- {item}")
         if blocker is not None and st.button(f"Ir a «{blocker.label}»", icon=":material/undo:"):
             st.switch_page(PAGE_FILES[blocker.key])
         st.stop()
     return state
+
+
+def _changed_steps(changed: list[str]) -> list[str]:
+    """Step names behind the changed input files (``project.yaml`` -> «Proyecto»...)."""
+    names: list[str] = []
+    for path in changed:
+        parts = path.split("/")
+        name = parts[-1]
+        if name == "project.yaml":
+            step = "Proyecto"
+        elif "consumptions" in parts or name == "profiles.parquet":
+            step = "Consumos"
+        elif "diagrams" in parts:
+            step = "Diseño del sistema"
+        elif "variability" in parts:
+            step = "Variabilidad"
+        elif "timeseries" in parts:
+            step = "Series de suministro"
+        elif name == "catalog.yaml":
+            step = "Catálogo de tecnologías"
+        else:
+            step = "Parámetros, diseño o restricciones del escenario"
+        if step not in names:
+            names.append(step)
+    return names
 
 
 def step_banner(state: api.StepState) -> None:
@@ -203,8 +255,8 @@ def step_banner(state: api.StepState) -> None:
     if state.status in (api.COMPLETE, api.OPTIONAL) or not state.changed:
         return
     st.warning(
-        "Este paso ha dejado de estar completo porque ha cambiado: "
-        + ", ".join(f"`{c}`" for c in state.changed),
+        "Este paso ha dejado de estar completo por cambios en: "
+        + ", ".join(f"«{c}»" for c in _changed_steps(state.changed)),
         icon=":material/history:",
     )
 
@@ -218,8 +270,10 @@ def step_status(state: api.StepState) -> None:
         st.caption(":material/info: Paso opcional: puedes continuar sin añadir nada.")
         return
     label = "pendiente" if state.status == api.PENDING else "incompleto"
+    count = len(state.missing)
+    what = f": falta {plural(count, 'cosa')}" if count else ""
     with st.expander(
-        f":orange[Paso {label}: falta {len(state.missing)} cosa(s)]",
+        f"Paso {label}{what}",
         icon=":material/pending_actions:",
         expanded=False,
     ):
@@ -227,8 +281,10 @@ def step_status(state: api.StepState) -> None:
             st.markdown(f"- {item}")
 
 
-def page_header(key: str, title: str, *, scenario: api.ScenarioEntry | None = None) -> None:
-    """Title of a step page with the breadcrumb project › scenario."""
+def page_header(key: str, subtitle: str | None = None) -> None:
+    """Title of a step page (the step's name, as in the sidebar), its place in the workflow
+    and the breadcrumb project › scenario. Called before :func:`require_step`, so a locked
+    page still says where the user is."""
     project = current_project()
     crumbs = []
     if project is not None:
@@ -236,12 +292,19 @@ def page_header(key: str, title: str, *, scenario: api.ScenarioEntry | None = No
             crumbs.append(f":material/folder: {api.read_settings(project).name}")
         except api.MilpEnergyError:
             crumbs.append(project.name)
-    if scenario is not None:
-        badge = " · :blue-badge[actual]" if scenario.is_reference else ""
-        crumbs.append(f":material/layers: {scenario.title}{badge}")
+        scenario = current_entry(project) if key in api.SCENARIO_STEPS else None
+        if scenario is not None:
+            badge = " · :blue-badge[actual]" if scenario.is_reference else ""
+            crumbs.append(f":material/layers: {scenario.title}{badge}")
+    labels = dict(api.STEPS)
+    keys = list(labels)
+    if key in labels:
+        crumbs.append(f"Paso {keys.index(key) + 1} de {len(keys)}")
     if crumbs:
         st.caption("  ›  ".join(crumbs))
-    st.title(title)
+    st.title(labels.get(key, key.capitalize()))
+    if subtitle:
+        st.caption(subtitle)
 
 
 def nav_footer(key: str, *, next_label: str | None = None) -> None:
@@ -253,7 +316,7 @@ def nav_footer(key: str, *, next_label: str | None = None) -> None:
     st.divider()
     if key in states:
         step_status(states[key])
-    left, middle, right = st.columns([1, 2, 1])
+    left, right = st.columns([1, 1])
     if (
         previous is not None
         and previous != "inicio"
@@ -267,17 +330,26 @@ def nav_footer(key: str, *, next_label: str | None = None) -> None:
     target = states.get(following)
     locked = target is not None and not target.unlocked
     label = next_label or f"Siguiente: {target.label if target else following.capitalize()}"
+    reason = None
     if blocked and state is not None and state.missing:
-        middle.caption("Para continuar: " + "; ".join(state.missing[:2]))
-    if right.button(
-        label,
-        type="primary",
-        icon=":material/arrow_forward:",
-        disabled=blocked or locked,
-        key=f"nav-next-{key}",
-        width="stretch",
-    ):
-        st.switch_page(PAGE_FILES[following])
+        reason = f"Para continuar: {state.missing[0]}" + (
+            f" (y {plural(len(state.missing) - 1, 'cosa')} más)" if len(state.missing) > 1 else ""
+        )
+    elif locked and target is not None:
+        blocker = first_incomplete(following, states)
+        reason = f"Completa antes «{blocker.label}»" if blocker else None
+    with right.container(horizontal_alignment="right"):
+        if st.button(
+            label,
+            type="secondary" if blocked or locked else "primary",
+            icon=":material/arrow_forward:",
+            disabled=blocked or locked,
+            key=f"nav-next-{key}",
+            help=reason,
+        ):
+            st.switch_page(PAGE_FILES[following])
+        if reason:
+            st.caption(reason)
 
 
 # --- sidebar -------------------------------------------------------------------------------------
@@ -304,6 +376,8 @@ def sidebar(pages: dict[str, Any]) -> None:
     """Project context, scenario switcher, the steps with their status and the save status."""
     project = current_project()
     sync_url()
+    close = False
+    switch: tuple[str, str, str] | None = None
     with st.sidebar:
         logo = symbol("dark" if is_dark() else "light")
         if logo.is_file():
@@ -318,7 +392,7 @@ def sidebar(pages: dict[str, Any]) -> None:
             st.error(str(exc))
             return
         st.markdown(f"**{settings.name}**")
-        _scenario_switcher(project)
+        switch = _scenario_switcher(project)
         states = steps()
         for group, keys in _GROUPS:
             entry = current_entry(project) if group == "Escenario" else None
@@ -330,7 +404,8 @@ def sidebar(pages: dict[str, Any]) -> None:
                     help_text = "; ".join(state.missing[:3]) or None
                 else:
                     icon = ":material/lock:"
-                    help_text = f"Completa {state.blocked_by} para continuar"
+                    blocker = first_incomplete(key, states)
+                    help_text = f"Completa antes «{blocker.label if blocker else state.blocked_by}»"
                 st.page_link(
                     pages[key],
                     label=state.label,
@@ -339,39 +414,83 @@ def sidebar(pages: dict[str, Any]) -> None:
                     help=help_text,
                 )
         _save_status(project)
-        if st.button("Cerrar proyecto", icon=":material/logout:", width="stretch"):
-            close_project()
-            st.switch_page(PAGE_FILES["proyectos"])
+        close = st.button("Cerrar proyecto", icon=":material/logout:", width="stretch")
+    # Dialogs open outside the sidebar, in the main area.
+    if close:
+        _confirm_close(settings.name)
+    if switch is not None:
+        _confirm_switch(*switch)
 
 
-def _scenario_switcher(project: Path) -> None:
+_UNSAVED = (
+    "Lo que no hayas guardado en esta página (formularios sin pulsar «Guardar») se perderá. "
+    "Lo guardado sigue en los ficheros del proyecto."
+)
+
+
+@st.dialog("Cerrar el proyecto")
+def _confirm_close(name: str) -> None:
+    st.markdown(f"¿Cerrar «{name}» y volver a «Mis proyectos»?")
+    st.caption(_UNSAVED)
+    c1, c2 = st.columns(2)
+    if c1.button("Cerrar proyecto", type="primary", icon=":material/logout:", width="stretch"):
+        close_project()
+        st.switch_page(PAGE_FILES["proyectos"])
+    if c2.button("Cancelar", width="stretch"):
+        st.rerun()
+
+
+def _reset_switcher(widget: str) -> None:
+    st.session_state.pop(widget, None)
+
+
+def _confirm_switch(choice: str, title: str, widget: str) -> None:
+    @st.dialog("Cambiar de escenario", on_dismiss=lambda: _reset_switcher(widget))
+    def dialog() -> None:
+        st.markdown(f"¿Pasar a trabajar en «{title}»?")
+        st.caption(_UNSAVED)
+        c1, c2 = st.columns(2)
+        if c1.button("Cambiar", type="primary", icon=":material/swap_horiz:", width="stretch"):
+            st.session_state[SCENARIO_KEY] = choice
+            st.session_state.pop(RUN_KEY, None)
+            st.rerun()
+        if c2.button("Cancelar", width="stretch"):
+            _reset_switcher(widget)
+            st.rerun()
+
+    dialog()
+
+
+def _scenario_switcher(project: Path) -> tuple[str, str, str] | None:
+    """Scenario selector; returns (scenario id, title, widget key) when the user picked
+    another scenario, which is only applied after a confirmation (:func:`_confirm_switch`)."""
     entries = scenario_entries(project)
     if not entries:
-        return
+        return None
     ids = [e.id for e in entries]
     titles = {e.id: e.title + (" (actual)" if e.is_reference else "") for e in entries}
     current = current_scenario_id(project)
+    widget = f"sidebar-scenario-{current}"
     choice = st.selectbox(
         "Escenario de trabajo",
         ids,
         index=ids.index(current) if current in ids else 0,
         format_func=titles.__getitem__,
-        key=f"sidebar-scenario-{current}",
+        key=widget,
     )
     if choice != current:
-        st.session_state[SCENARIO_KEY] = choice
-        st.session_state.pop(RUN_KEY, None)
-        st.rerun()
+        return str(choice), titles[str(choice)], widget
+    return None
 
 
 def _save_status(project: Path) -> None:
     stamp = api.save_status(project)
-    text = stamp.strftime("%d/%m %H:%M:%S") if stamp else "—"
+    text = stamp.strftime("%d/%m %H:%M") if stamp else "—"
     st.caption(
-        f":material/cloud_done: Guardado automático · último cambio {text}",
+        f":material/save: Último guardado: {text}",
         help=(
-            "Cada formulario se guarda en los ficheros del proyecto al pulsar su botón "
-            "«Guardar» o «Aplicar». Puedes cerrar la aplicación y continuar más tarde."
+            "Los cambios se guardan en los ficheros del proyecto al pulsar el botón «Guardar» "
+            "de cada formulario. Lo guardado se conserva al cerrar la aplicación."
         ),
     )
 

@@ -30,6 +30,24 @@ UNITS: dict[str, list[str]] = {
     "temperature": ["degC"],
     "per_hour": ["1/h", "%/h"],
 }
+#: How a unit is shown (the value saved keeps the unit code on the left).
+UNIT_DISPLAY: dict[str, str] = {
+    "degC": "°C",
+    "a": "años",
+    "%/a": "% al año",
+    "t": "tCO₂",
+    "kt": "ktCO₂",
+    "EUR/t": "EUR/tCO₂",
+    "t/MWh": "tCO₂/MWh",
+    "kg/MWh": "kgCO₂/MWh",
+    "kg/kWh": "kgCO₂/kWh",
+}
+
+
+def unit_label(unit: str) -> str:
+    return UNIT_DISPLAY.get(unit, unit)
+
+
 _NUMBER = re.compile(r"^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*(.*)$")
 
 
@@ -54,12 +72,13 @@ def quantity_input(
     help: str | None = None,
     min_value: float | None = 0.0,
     container: Any = None,
+    disabled: bool = False,
 ) -> str | None:
     """Number and unit for a quantity of ``kind`` (see :data:`UNITS`); ``None`` when empty.
 
-    With one possible unit it goes in the label («Precio del CO₂ (EUR/t)»); with several, a
-    closed list next to the number. A unit found in the file but not in the list is offered
-    too, so opening a form never changes a value.
+    With one possible unit it goes in the label («Precio del CO₂ (EUR/tCO₂)»); with several,
+    a closed list next to the number. A unit found in the file but not in the list is offered
+    too, so opening a form never changes a value. Units are shown with :func:`unit_label`.
     """
     target = container if container is not None else st
     value, unit = split(current)
@@ -69,13 +88,14 @@ def quantity_input(
     unit = unit or choices[0]
     if len(choices) == 1:
         number = target.number_input(
-            f"{label} ({unit})",
+            f"{label} ({unit_label(unit)})",
             value=value,
             min_value=min_value,
             format="%g",
             placeholder="vacío",
             key=key,
             help=help,
+            disabled=disabled,
         )
         chosen = unit
     else:
@@ -88,13 +108,16 @@ def quantity_input(
             placeholder="vacío",
             key=key,
             help=help,
+            disabled=disabled,
         )
         chosen = c2.selectbox(
             "Unidad",
             choices,
             index=choices.index(unit),
+            format_func=unit_label,
             key=f"{key}:unit",
             label_visibility="collapsed",
+            disabled=disabled,
         )
     if number is None:
         return None
@@ -110,8 +133,14 @@ def number_input(
     min_value: float | None = 0.0,
     integer: bool = False,
     container: Any = None,
+    disabled: bool = False,
+    percent: bool = False,
 ) -> float | int | None:
-    """A dimensionless number (COP, fraction, count); ``None`` when empty."""
+    """A dimensionless number (COP, fraction, count); ``None`` when empty.
+
+    With ``percent`` a fraction is shown and typed as a percentage («Rendimiento (%)») and
+    returned as the fraction again, so the saved value does not change.
+    """
     target = container if container is not None else st
     value, _ = split(current)
     if integer:
@@ -123,15 +152,20 @@ def number_input(
             placeholder="vacío",
             key=key,
             help=help,
+            disabled=disabled,
         )
         return None if number is None else int(number)
+    scale = 100.0 if percent else 1.0
     number = target.number_input(
-        label,
-        value=value,
+        f"{label} (%)" if percent else label,
+        value=None if value is None else round(value * scale, 10),
         min_value=min_value,
         format="%g",
         placeholder="vacío",
         key=key,
         help=help,
+        disabled=disabled,
     )
-    return None if number is None else float(number)
+    if number is None:
+        return None
+    return round(float(number) / scale, 12) if percent else float(number)

@@ -116,7 +116,7 @@ def test_series_tab_shows_columns(tmp_path: Path) -> None:
     root = api.create_from_reference(tmp_path, "building", name="p")
     at = ui_page("diseno.py", root)
     assert not at.exception, at.exception
-    assert at.title[0].value == "Diseño del sistema energético"
+    assert at.title[0].value == "Diseño del sistema"  # page title = step label (F-16)
     assert any("8760 pasos horarios" in c.value for c in at.caption)
     column = next(s for s in at.selectbox if s.label == "Columna")
     column.set_value("price_import").run()

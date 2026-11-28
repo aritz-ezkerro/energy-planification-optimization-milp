@@ -12,8 +12,15 @@ from milp_energy import api
 
 defaults = api.defaults
 
-st.title("Mis proyectos")
-st.caption(f"Carpeta de proyectos: `{PROJECTS_DIR}`")
+st.title("Mis proyectos", help=f"Los proyectos se guardan en la carpeta {PROJECTS_DIR}.")
+DESCRIPTION_CHARS = 160
+
+
+def short(text: str) -> str:
+    """Long descriptions are cut; the whole text stays in a popover."""
+    text = " ".join((text or "").split())
+    return text if len(text) <= DESCRIPTION_CHARS else text[: DESCRIPTION_CHARS - 1] + "…"
+
 
 current = current_project()
 if current is not None:
@@ -40,10 +47,16 @@ with tab_open:
         with st.container(border=True):
             left, right = st.columns([4, 1], vertical_alignment="center")
             lifetime = f"{summary.lifetime:g} años" if summary.lifetime else "duración sin definir"
-            left.markdown(f"**{summary.name}**  \n{summary.description or ''}")
+            description = summary.description or ""
+            left.markdown(f"**{summary.name}**  \n{short(description)}")
+            if len(description) > DESCRIPTION_CHARS:
+                with left.popover("Descripción completa", icon=":material/notes:"):
+                    st.markdown(description)
+            scenarios = f"{summary.scenarios} escenario" + ("" if summary.scenarios == 1 else "s")
             left.caption(
-                f"{summary.scenarios} escenario(s) · {lifetime} · modificado "
-                f"{datetime.fromtimestamp(summary.modified):%d/%m/%Y %H:%M} · `{summary.root.name}`"
+                f"{scenarios} · {lifetime} · modificado "
+                f"{datetime.fromtimestamp(summary.modified):%d/%m/%Y %H:%M}",
+                help=f"Carpeta: {summary.root}",
             )
             if right.button(
                 "Abrir",
@@ -86,16 +99,28 @@ with tab_reference:
         "Se crea una **copia independiente**: puedes modificarla sin alterar el original. "
         "No se copian los resultados ni el historial de ejecuciones."
     )
-    options: dict[str, str] = {key: title for key, title, _ in api.REFERENCE_PROJECTS}
+    templates: dict[str, str] = {key: title for key, title, _ in api.REFERENCE_PROJECTS}
+    existing: dict[str, str] = {}
     descriptions = {key: text for key, _, text in api.REFERENCE_PROJECTS}
     for summary in api.project_summaries(PROJECTS_DIR):
-        options[str(summary.root)] = f"Proyecto existente: {summary.name}"
+        existing[str(summary.root)] = summary.name
         descriptions[str(summary.root)] = summary.description
+    options = {**templates, **existing}
+    origin = st.radio(
+        "Partir de",
+        ["template", "existing"],
+        format_func={"template": "Una plantilla", "existing": "Uno de mis proyectos"}.__getitem__,
+        horizontal=True,
+        disabled=not existing,
+    )
     with st.form("reference-project"):
+        choices = templates if origin == "template" or not existing else existing
         reference = st.selectbox(
-            "Proyecto de referencia", list(options), format_func=options.__getitem__
+            "Plantilla" if choices is templates else "Proyecto",
+            list(choices),
+            format_func=choices.__getitem__,
         )
-        st.caption(descriptions.get(reference, ""))
+        st.caption(short(descriptions.get(reference, "")))
         name = st.text_input("Nombre de la copia", placeholder="p. ej. Comunidad Sur")
         lifetime = st.number_input(
             "Duración del proyecto (años)",

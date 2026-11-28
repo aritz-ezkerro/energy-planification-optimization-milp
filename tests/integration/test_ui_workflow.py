@@ -114,7 +114,7 @@ def test_home_has_only_the_start_button() -> None:
     at = _app()
     assert not at.exception, at.exception
     assert [b.label for b in at.button] == ["Empezar"]
-    assert f"v.{api.app_version()}" in _texts(at)
+    assert f"v{api.app_version()}" in _texts(at)
     assert api.app_version() == ".".join(api.__version__.split(".")[:2])
     assert not at.sidebar.markdown  # no project context, tabs or settings on the home page
 
@@ -218,7 +218,7 @@ def test_design_page_merges_and_dissolves_buses(tmp_path: Path) -> None:
 def test_constraints_page_saves_budget(tmp_path: Path) -> None:
     root, scenario = designed_project(tmp_path)
     at = _app(root, "restricciones")
-    assert any("sin restricciones" in e.value.lower() for e in at.error)
+    assert any("sin restricciones" in i.value.lower() for i in at.info)
     budget = next(t for t in at.number_input if t.label.startswith("Presupuesto"))
     assert budget.label.endswith("(EUR)")  # the unit is imposed, not typed
     budget.set_value(2000000.0)

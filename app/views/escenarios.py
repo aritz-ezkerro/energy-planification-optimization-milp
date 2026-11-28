@@ -21,8 +21,8 @@ from ui_state import (
 from milp_energy import api
 
 project = require_project()
+page_header("escenarios")
 require_step("escenarios")
-page_header("escenarios", "Escenarios")
 step_banner(steps()["escenarios"])
 st.markdown(
     "Cada escenario es una configuración del sistema energético (consumos, tecnologías y "
@@ -49,7 +49,7 @@ for entry in entries:
         head.markdown(f"#### {entry.title}{badges}")
         head.caption(
             (entry.description or "Sin descripción")
-            + f" · `{entry.id}` · "
+            + " · "
             + (f"última ejecución: {status_label(str(last.status))}" if last else "sin ejecutar")
         )
         if entry.id != active and actions.button(
@@ -72,6 +72,7 @@ for entry in entries:
                     project, f"{entry.title} (copia)", entry.description, copy_from=entry.id
                 )
                 select(new_id)
+                st.toast(f"Creada «{entry.title} (copia)»", icon=":material/content_copy:")
                 st.rerun()
             if not entry.is_reference and c2.button(
                 "Marcar como actual", key=f"ref-{entry.id}", icon=":material/flag:"

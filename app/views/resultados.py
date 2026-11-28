@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
-from run_view import render_run
+from run_view import block_names, render_run
 from ui_state import (
     RUN_KEY,
     fmt,
@@ -33,9 +33,10 @@ ROWS = [
 ]
 
 project = require_project()
+page_header("resultados")
 require_step("resultados")
 path, entry = require_scenario(project)
-page_header("resultados", "Resultados", scenario=entry)
+names = block_names(path)
 if steps()["resultados"].status != api.COMPLETE:
     st.warning(
         "Este escenario aún no tiene una ejecución válida: "
@@ -75,10 +76,11 @@ if section == "Resultados del escenario":
             "Ejecución",
             ids,
             index=ids.index(current) if current in ids else 0,
-            format_func=lambda i: f"{labels[i]} · {i}",
+            format_func=labels.__getitem__,
+            help=f"Identificador de la ejecución elegida: {current or ids[0]}",
         )
         st.session_state[RUN_KEY] = run_id
-        render_run(project, run_id, key="base")
+        render_run(project, run_id, key="base", names=names)
 else:
     latest: dict[str, str] = {}
     for r in var_runs:  # newest first
@@ -120,8 +122,8 @@ else:
     choice = st.selectbox(
         "Ver el detalle de",
         list(latest),
-        format_func=lambda n: f"{titles.get(n, n)} · {n}",
+        format_func=lambda n: titles.get(n, n),
     )
-    render_run(project, latest[choice], key=f"var-{choice}")
+    render_run(project, latest[choice], key=f"var-{choice}", names=names)
 
 nav_footer("resultados")

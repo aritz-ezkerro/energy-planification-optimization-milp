@@ -10,7 +10,7 @@ from milp_energy import api
 defaults = api.defaults
 
 project = require_project()
-page_header("proyecto", "Configuración general del proyecto")
+page_header("proyecto", "Configuración general, común a todos los escenarios.")
 step_banner(steps()["proyecto"])
 settings = api.read_settings(project)
 
@@ -21,13 +21,15 @@ st.markdown(
 with st.form("project-settings"):
     name = st.text_input("Nombre del proyecto", settings.name)
     description = st.text_area("Descripción", settings.description, height=90)
+    # Only what is saved is shown: an unsaved duration stays empty (no silent default).
     lifetime = st.number_input(
         "Duración del proyecto (años)",
         min_value=1.0,
         max_value=100.0,
-        value=float(settings.lifetime or defaults.PROJECT_LIFETIME),
+        value=float(settings.lifetime) if settings.lifetime else None,
         step=1.0,
         format="%.0f",
+        placeholder=f"p. ej. {defaults.PROJECT_LIFETIME:g}",
         help=(
             "Vida económica del proyecto N. Las inversiones se anualizan sobre N años con "
             "reposiciones y valor residual según la vida útil de cada tecnología (P-ANN-PRJ). "
@@ -35,10 +37,15 @@ with st.form("project-settings"):
         ),
     )
     if settings.lifetime is None:
-        st.caption(":orange[La duración aún no está guardada: pulsa «Guardar».]")
+        st.caption(
+            ":orange-badge[:material/warning: Sin guardar] Indica la duración y pulsa «Guardar» "
+            "para continuar."
+        )
     if st.form_submit_button("Guardar", type="primary", icon=":material/save:"):
         if not name.strip():
             st.error("El proyecto necesita un nombre.")
+        elif lifetime is None:
+            st.error("Indica la duración del proyecto en años.")
         else:
             api.update_settings(
                 project, name=name, description=description, lifetime_years=float(lifetime)

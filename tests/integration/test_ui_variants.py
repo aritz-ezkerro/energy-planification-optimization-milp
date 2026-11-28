@@ -76,9 +76,8 @@ def test_run_page_offers_variants_and_sweeps(project: Path) -> None:
     assert not at.exception, at.exception
     box = next(s for s in at.selectbox if s.label == "Variante o barrido")
     assert box.options == ["v1", "s1"]
-    assert _button(at, "Lanzar optimización").disabled  # validate first (ADR 0009)
-    _button(at, "Validar").click().run()
-    assert any("Escenario válido" in s.value for s in at.success)
+    # validated on entering the page (ADR 0009 §11): launching is enabled only when valid
+    assert any("es válido" in s.value for s in at.success)
     assert not _button(at, "Lanzar optimización").disabled
 
 

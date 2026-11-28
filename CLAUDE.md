@@ -169,5 +169,7 @@ docs/
 - `.claude/agents/milp-formulation-reviewer.md`: revisa (sin editar) cambios en la formulación contra `MATH_FORMULATION.md`, unidades y semántica de solph. Úsalo tras tocar `compiler/`.
 - `.claude/agents/validation-engineer.md`: diseña casos de referencia analíticos y escribe tests de validación física.
 - `.claude/agents/docs-sync.md`: comprueba que los documentos de `docs/` siguen reflejando el código y los actualiza.
+- `.claude/agents/ui-critic.md`: crítico de interfaz; recorre la app en el navegador y en `app/` y propone mejoras priorizadas (sin editar). Úsalo tras cambiar una vista o antes de cerrar un bloque del ROADMAP.
+- `.claude/agents/ui-implementer.md`: aplica en `app/` los hallazgos de `ui-critic` (bloqueantes, importantes y menores pequeños), los verifica en el navegador y deja pendiente, con motivo, lo que exige tocar `src/` o un ADR. Úsalo justo después de una revisión de `ui-critic`.
 - `.claude/skills/add-component-type/`: lista de pasos para añadir un nuevo tipo de componente o tecnología de principio a fin.
 - `.claude/skills/resumen/` (`/resumen`): reconstruye la metodología en `docs/resumen.md` y actualiza el bloque «Metodología del proyecto» de este fichero.

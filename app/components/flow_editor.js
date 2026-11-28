@@ -720,7 +720,8 @@ export default function (component) {
       }
       return;
     }
-    if (ev.key !== "Delete" && ev.key !== "Backspace") return;
+    // Only Supr deletes (Backspace is too easy to press by mistake); the app asks to confirm.
+    if (ev.key !== "Delete") return;
     const t = ev.target;
     if (t instanceof Element && t.closest("input, textarea, [contenteditable='true']")) return;
     if (ui.selectedEdge) {

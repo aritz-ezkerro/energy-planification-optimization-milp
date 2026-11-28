@@ -32,14 +32,6 @@ st.html(
       .milp-home .milp-lead {{
         opacity: 0.75; max-width: 34rem; margin: 0 auto; line-height: 1.55;
       }}
-      .st-key-start button {{
-        background-color: {TURQUOISE}; border-color: {TURQUOISE}; color: {WHITE};
-      }}
-      .st-key-start button:hover, .st-key-start button:focus-visible {{
-        background-color: light-dark({NAVY}, {WHITE});
-        border-color: light-dark({NAVY}, {WHITE});
-        color: light-dark({WHITE}, {NAVY});
-      }}
     </style>
     """
 )
@@ -51,7 +43,7 @@ with st.container(horizontal_alignment="center", gap="small"):
     st.markdown(
         '<div class="milp-home">'
         '<p class="milp-name" role="heading" aria-level="1">MILP Energy</p>'
-        f'<p class="milp-version">v.{api.app_version()}</p>'
+        f'<p class="milp-version">v{api.app_version()}</p>'
         '<p class="milp-lead">Planificación y optimización de la descarbonización de '
         "edificios y distritos: define el proyecto y sus escenarios, recoge los consumos, "
         "diseña el sistema energético y compara las soluciones óptimas.</p>"
@@ -59,5 +51,8 @@ with st.container(horizontal_alignment="center", gap="small"):
         unsafe_allow_html=True,
     )
     st.space("small")
-    if st.button("Empezar", key="start", icon=":material/arrow_forward:", width=240):
+    # Primary colour = brand turquoise (.streamlit/config.toml), no page-specific CSS.
+    if st.button(
+        "Empezar", key="start", type="primary", icon=":material/arrow_forward:", width=240
+    ):
         st.switch_page(PAGE_FILES["proyectos"])

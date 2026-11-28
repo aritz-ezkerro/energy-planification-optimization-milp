@@ -6,6 +6,7 @@ written through ``api.save_variant`` / ``api.save_sweep``; the forms only collec
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -13,16 +14,69 @@ import pandas as pd
 import streamlit as st
 import yaml
 from forms import digest, show, show_save_message
+from quantity import unit_label
 
 from milp_energy import api
 
 MESSAGE_KEY = "derived_message"
 DEFAULT_VALUES = "0\n50\n100\n150\n200"
 UNIT_HELP = "Solo números: la unidad es la que usa ese campo en el escenario base."
-PATH_HELP = (
-    "Ruta del campo: `economics.co2_price`, `constraints.co2_cap` o "
-    "`components[<id>].<campo>` (p. ej. `components[pv].capacity.max`)."
-)
+PATH_HELP = "Parámetro del escenario base que cambia (entre paréntesis, su unidad)."
+#: Spanish names of the fields that variability does not name (``api.variability_parameters``).
+SECTION_FIELDS = {
+    "economics.co2_price": "Precio del CO₂",
+    "economics.discount_rate": "Tasa de descuento",
+    "constraints.co2_cap": "Tope anual de emisiones de CO₂",
+    "constraints.max_investment": "Presupuesto máximo de inversión",
+    "constraints.min_self_sufficiency": "Autosuficiencia eléctrica mínima",
+    "constraints.co2_reduction": "Reducción de emisiones frente al escenario actual",
+}
+COMPONENT_FIELDS = {
+    "price": "Precio",
+    "emission_factor": "Factor de emisión",
+    "max_power": "Potencia máxima",
+    "profile": "Perfil",
+    "cop": "COP",
+    "eer": "EER",
+    "capacity.max": "Capacidad máxima nueva",
+    "capacity.min": "Capacidad mínima si se instala",
+    "capacity.existing": "Capacidad existente",
+    "capacity.max_energy": "Energía máxima nueva",
+    "capacity.min_energy": "Energía mínima si se instala",
+    "capacity.existing_energy": "Energía existente",
+    "capacity.fixed_cost": "Coste fijo si se instala",
+    "operation.min_load": "Carga mínima",
+    "operation.startup_cost": "Coste de arranque",
+    "operation.max_startups": "Arranques máximos al año",
+}
+_COMPONENT_PATH = re.compile(r"^components\[(?P<id>[^\]]+)\]\.(?P<field>.+)$")
+
+
+def field_labels(base: Path) -> dict[str, str]:
+    """Spanish names of the parameters of ``base`` (those variability already names)."""
+    try:
+        return api.variability_parameters(base)
+    except (api.MilpEnergyError, OSError, yaml.YAMLError):
+        return {}
+
+
+def field_label(raw: dict[str, Any], labels: dict[str, str], path: Any) -> str:
+    """«Precio · Red eléctrica (EUR/MWh)» for ``components[grid].price``: never the path when
+    a name can be given."""
+    if not isinstance(path, str) or not path:
+        return ""
+    text = labels.get(path) or SECTION_FIELDS.get(path)
+    match = _COMPONENT_PATH.match(path)
+    if text is None and match is not None:
+        cid, sub = match.group("id"), match.group("field")
+        comp = next(
+            (c for c in raw.get("components") or [] if isinstance(c, dict) and c.get("id") == cid),
+            {},
+        )
+        name = str(comp.get("description") or cid)
+        text = f"{COMPONENT_FIELDS.get(sub, sub.replace('_', ' '))} · {name}"
+    unit = api.path_unit(raw, path)
+    return f"{text or path} ({unit_label(unit)})" if unit else (text or path)
 
 
 def _remember(subject: str, what: str, report: api.ValidationReport) -> None:
@@ -73,7 +127,9 @@ def _number(value: Any) -> float | None:
         return None
 
 
-def _overrides_editor(raw: dict[str, Any], current: dict[str, Any], key: str) -> pd.DataFrame:
+def _overrides_editor(
+    raw: dict[str, Any], current: dict[str, Any], key: str, labels: dict[str, str]
+) -> pd.DataFrame:
     rows = pd.DataFrame(  # explicit dtypes: an empty table would otherwise be float
         {
             "path": pd.Series(list(current), dtype="string"),
@@ -89,7 +145,11 @@ def _overrides_editor(raw: dict[str, Any], current: dict[str, Any], key: str) ->
         key=key,
         column_config={
             "path": st.column_config.SelectboxColumn(
-                "Campo", options=_paths(raw, list(current)), required=True, help=PATH_HELP
+                "Parámetro",
+                options=_paths(raw, list(current)),
+                required=True,
+                help=PATH_HELP,
+                format_func=lambda p: field_label(raw, labels, p),
             ),
             "value": st.column_config.NumberColumn("Valor", required=True, help=UNIT_HELP),
             "unit": st.column_config.TextColumn(
@@ -130,12 +190,16 @@ def _delete_form(project: Path, path: Path, key: str, subject: str) -> None:
             st.rerun()
 
 
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
 def _status(path: Path) -> None:
     report = api.validate_scenario_file(path)
     if report.ok:
-        st.caption(f":green[Válido] ({len(report.warnings)} aviso(s)).")
+        st.caption(f":green[Válido] ({_count(len(report.warnings), 'aviso', 'avisos')}).")
     else:
-        st.caption(f":red[NO válido]: {len(report.errors)} error(es).")
+        st.caption(f":red[NO válido]: {_count(len(report.errors), 'error', 'errores')}.")
         for error in report.errors:
             st.markdown(f"- {error}")
 
@@ -150,17 +214,18 @@ def variants_tab(project: Path, base: Path, raw: dict[str, Any]) -> None:
         "Una variante cambia algunos campos del escenario base y hereda el resto: si editas "
         "el base, la variante sigue sus cambios. Se lanza desde «Ejecutar»."
     )
+    labels = field_labels(base)
     for path in _derived_from(api.list_variants(project), base):
         spec = _read(path)
         overrides = dict(spec.get("overrides") or {})
         key = f"variant:{path.stem}:{digest(spec)}:"
-        with st.expander(f"**{path.stem}** · {len(overrides)} cambio(s)"):
+        with st.expander(f"**{path.stem}** · {_count(len(overrides), 'cambio', 'cambios')}"):
             _status(path)
             with st.form(key + "form", border=False):
                 description = st.text_input(
                     "Descripción", show(spec.get("description")), key=key + "desc"
                 )
-                table = _overrides_editor(raw, overrides, key + "table")
+                table = _overrides_editor(raw, overrides, key + "table", labels)
                 if st.form_submit_button(
                     "Guardar variante", type="primary", icon=":material/save:"
                 ):
@@ -173,7 +238,7 @@ def variants_tab(project: Path, base: Path, raw: dict[str, Any]) -> None:
         name = n1.text_input("Nombre", placeholder="p. ej. tope_co2_500")
         description = n2.text_input("Descripción")
         table = _overrides_editor(
-            raw, {"constraints.co2_cap": ""}, f"variant:new:{base.name}:table"
+            raw, {"constraints.co2_cap": ""}, f"variant:new:{base.name}:table", labels
         )
         if st.form_submit_button("Crear variante", icon=":material/add:"):
             _save_variant(project, base, name.strip(), table, description, overwrite=False)
@@ -220,17 +285,24 @@ def sweeps_tab(project: Path, base: Path, raw: dict[str, Any]) -> None:
         "CO₂). Se lanza desde «Ejecutar» y se compara en «Comparar»."
     )
     paths = api.override_paths(raw)
+    labels = field_labels(base)
+
+    def label_of(p: str) -> str:
+        return field_label(raw, labels, p)
+
     for path in _derived_from(api.list_sweeps(project), base):
         spec = _read(path)
         values = list(spec.get("values") or [])
         parameter = str(spec.get("parameter", ""))
         key = f"sweep:{path.stem}:{digest(spec)}:"
-        with st.expander(f"**{path.stem}** · {parameter} · {len(values)} puntos"):
+        with st.expander(f"**{path.stem}** · {label_of(parameter)} · {len(values)} puntos"):
             _status(path)
             with st.form(key + "form", border=False):
                 options = list(dict.fromkeys([parameter, *paths])) if parameter else paths
-                new_param = st.selectbox("Parámetro", options, key=key + "param", help=PATH_HELP)
-                unit = api.path_unit(raw, parameter) or "sin unidad"
+                new_param = st.selectbox(
+                    "Parámetro", options, format_func=label_of, key=key + "param", help=PATH_HELP
+                )
+                unit = unit_label(api.path_unit(raw, parameter) or "") or "sin unidad"
                 text = st.text_area(
                     f"Valores (uno por línea, en {unit})",
                     "\n".join(show(_number(v)) for v in values),
@@ -258,7 +330,7 @@ def sweeps_tab(project: Path, base: Path, raw: dict[str, Any]) -> None:
         st.markdown("**Nuevo barrido**")
         n1, n2 = st.columns([1, 2])
         name = n1.text_input("Nombre", placeholder="p. ej. precio_co2")
-        parameter = n2.selectbox("Parámetro", paths, help=PATH_HELP)
+        parameter = n2.selectbox("Parámetro", paths, format_func=label_of, help=PATH_HELP)
         text = st.text_area("Valores (uno por línea)", DEFAULT_VALUES, height=140, help=UNIT_HELP)
         description = st.text_input("Descripción", key=f"sweep:new:{base.name}:desc")
         if st.form_submit_button("Crear barrido", icon=":material/add:"):

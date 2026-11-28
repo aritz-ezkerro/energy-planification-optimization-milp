@@ -3,3 +3,19 @@ gatherUsageStats = false
 
 [server]
 headless = true
+
+[client]
+# No «Deploy» button or developer menu: this is a local desktop tool.
+toolbarMode = "minimal"
+
+# Brand colours (app/branding.py): turquoise #16A085 on navy #163247.
+[theme]
+primaryColor = "#16A085"
+
+[theme.light]
+primaryColor = "#16A085"
+linkColor = "#0E7C66"
+
+[theme.dark]
+primaryColor = "#16A085"
+linkColor = "#48C9B0"
