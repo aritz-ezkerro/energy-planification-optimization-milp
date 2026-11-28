@@ -16,7 +16,8 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ui_state import LOGO, PAGE_FILES, sidebar
+from branding import page_icon
+from ui_state import PAGE_FILES, sidebar
 
 TITLES = {
     "inicio": "Inicio",
@@ -34,7 +35,7 @@ TITLES = {
 
 st.set_page_config(
     page_title="MILP Energy",
-    page_icon=str(LOGO) if LOGO.is_file() else "⚡",
+    page_icon=page_icon(),
     layout="wide",
 )
 

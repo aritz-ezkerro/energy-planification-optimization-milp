@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+from branding import BACKGROUND
 from ui_state import (
     PAGE_FILES,
     RUN_KEY,
@@ -24,6 +25,7 @@ from ui_state import (
 from milp_energy import api
 
 ACTIVE_KEY = "active_runs"
+BATCH_KEY = "run_batch"
 INFEASIBLE_HELP = (
     "El modelo no tiene solución con estas condiciones. La ejecución se ha repetido con "
     "holguras para localizar el problema: en Resultados › Holguras verás qué bus y qué horas "
@@ -51,6 +53,7 @@ def show_report(report: api.ValidationReport) -> None:
 
 def launch(run_ids: list[str], what: str) -> None:
     st.session_state[RUN_KEY] = run_ids[-1]
+    st.session_state[BATCH_KEY] = run_ids
     st.success(f"{what}: {len(run_ids)} ejecución(es) en cola; se resuelven una tras otra.")
 
 
@@ -115,6 +118,21 @@ with st.expander("Avanzado: variantes y barridos", icon=":material/science:"):
                     st.markdown(f"- {problem}")
 
 
+def waiting_banner(active: list[str]) -> None:
+    """Brand background while the solver works, with the progress of the batch launched here."""
+    with st.container(horizontal_alignment="center"):
+        if BACKGROUND.is_file():
+            st.image(str(BACKGROUND), width=560, alt="MILP Energy: optimización en curso")
+        batch = [r for r in st.session_state.get(BATCH_KEY, []) if isinstance(r, str)]
+        if len(batch) > 1 and any(r in active for r in batch):
+            done = sum(r not in active for r in batch)
+            st.progress(
+                done / len(batch), text=f"{done} de {len(batch)} ejecuciones terminadas", width=560
+            )
+        else:
+            st.caption(f"Optimizando… {len(active)} ejecución(es) en curso o en cola.")
+
+
 @st.fragment(run_every=3)
 def live_runs() -> None:
     """Refreshes every 3 s: reaps finished children, shows active runs and the log tail."""
@@ -128,6 +146,7 @@ def live_runs() -> None:
     if not active:
         st.caption("No hay ejecuciones en curso.")
         return
+    waiting_banner(active)
     records = {r.run_id: r for r in api.list_runs(project, limit=200)}
     for run_id in active:
         record = records.get(run_id)

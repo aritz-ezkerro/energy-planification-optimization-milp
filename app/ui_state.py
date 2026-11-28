@@ -12,11 +12,11 @@ from pathlib import Path
 from typing import Any
 
 import streamlit as st
+from branding import symbol
 
 from milp_energy import api
 
 PROJECTS_DIR = Path(__file__).resolve().parents[1] / "projects"
-LOGO = Path(__file__).resolve().parent / "assets" / "logo.svg"
 PROJECT_KEY = "project"
 RUN_KEY = "run_id"
 SCENARIO_KEY = "scenario"
@@ -283,8 +283,9 @@ def sidebar(pages: dict[str, Any]) -> None:
     project = current_project()
     sync_url()
     with st.sidebar:
-        if LOGO.is_file():
-            st.logo(str(LOGO), size="large")
+        logo = symbol("dark" if is_dark() else "light")
+        if logo.is_file():
+            st.logo(str(logo), size="large")
         st.page_link(pages["proyectos"], label="Mis proyectos", icon=":material/folder:")
         if project is None:
             st.caption("Abre o crea un proyecto para ver sus pasos.")

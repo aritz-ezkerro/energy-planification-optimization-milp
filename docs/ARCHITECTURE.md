@@ -98,7 +98,7 @@ Los YAML y las series se pueden versionar con git; `results/` y `runs.sqlite` no
 
 Asistente por etapas (ADR 0008): **Inicio → Mis proyectos → Proyecto → Escenarios → Consumos → Diseño del sistema → Restricciones → Variabilidad → Ejecutar → Resultados → Comparar escenarios**. Cada paso se desbloquea cuando está hecho el que necesita (`api.STEP_REQUIRES`).
 
-1. **Inicio** (`views/inicio.py`): logo, nombre, versión (`api.app_version()`, de `pyproject.toml`) y el botón «Empezar». Sin barra lateral.
+1. **Inicio** (`views/inicio.py`): símbolo de la marca, nombre y versión como texto (`api.app_version()`, de `pyproject.toml`) y el botón «Empezar» como única acción. Sin barra lateral.
 2. **Mis proyectos:** abrir un proyecto (lista con fecha de modificación), crear uno nuevo (con su «Escenario actual») o copiar uno de referencia (plantillas o proyectos existentes, `api.create_from_reference`; nunca se modifica el original).
 3. **Proyecto:** nombre, descripción y duración (años), comunes a todos los escenarios. Completo con nombre y duración.
 4. **Escenarios:** tarjetas con el escenario actual marcado; crear (desde cero o duplicando), editar título y descripción, marcar como actual, elegir el escenario de trabajo y eliminar (el actual no se puede eliminar mientras haya otros).
@@ -106,7 +106,7 @@ Asistente por etapas (ADR 0008): **Inicio → Mis proyectos → Proyecto → Esc
 6. **Diseño del sistema:** el editor de diagrama de ADR 0007 sin las demandas en la paleta (vienen de Consumos y están bloqueadas), con agrupación de vectores (arrastrar un bus sobre otro; clic derecho para disolver; también sin arrastrar) y las pestañas «Series de suministro» y «Catálogo de tecnologías» (las antiguas secciones de Entradas) y «YAML (avanzado)».
 7. **Restricciones:** separa (1) parámetros del escenario (tasa de descuento, escala; horizonte y duración solo informativos), (2) función objetivo (precio del CO₂) y (3) restricciones económicas (C-BUDGET), energéticas (C-SS) y ambientales (C-CO2 y C-CO2-RED con las emisiones del escenario actual), más las opciones del solver.
 8. **Variabilidad:** casos de un parámetro × porcentaje (opcional); variantes y barridos por ruta como opción avanzada.
-9. **Ejecutar:** valida y lanza el escenario de trabajo y sus casos de variabilidad en la cola de `jobs`; en curso con log y cancelación, historial del escenario y aviso comprensible si es infactible.
+9. **Ejecutar:** valida y lanza el escenario de trabajo y sus casos de variabilidad en la cola de `jobs`; en curso con el fondo de la marca (y una barra de progreso si se lanzó un lote de varias ejecuciones), log y cancelación, historial del escenario y aviso comprensible si es infactible.
 10. **Resultados:** «Resultados del escenario» (KPIs, inversión inicial, Sankey, capacidades, costes, despacho, almacenamiento, holguras, descargas; `app/run_view.py`) y, si hay casos ejecutados, «Resultados de variabilidad» (tabla con las diferencias frente al resultado base y detalle de cada caso).
 11. **Comparar escenarios** (del proyecto): por defecto la última ejecución válida de cada escenario, con el escenario actual como referencia de K-ABAT; solo ejecuciones completadas y válidas.
 
@@ -120,6 +120,20 @@ Implementación:
 - `app/sections/series.py` y `app/sections/catalog.py` son las antiguas páginas de Entradas como funciones `render(project)`; `app/derived_ui.py`, las pestañas de variantes y barridos.
 - Las figuras salen de `viz/` (paleta validada, claro u oscuro según `st.context.theme`). `viz/diagram.py::diagram_view` marca los grupos (`group`, `members`) y bloquea las demandas generadas (`locked`).
 - `tests/unit/test_architecture.py` comprueba que `app/` solo importa `milp_energy.api` y `milp_energy.viz`.
+
+### Identidad visual
+
+Los recursos gráficos están en `app/assets/branding/` y se usan sin modificar. `app/branding.py` es el único sitio que conoce sus rutas (`pathlib`, relativas a `app/`) y los colores de la marca (azul marino `#163247`, turquesa `#16A085`, blanco `#FFFFFF`); las vistas piden el logo con `branding.symbol(fondo)`.
+
+| Fichero | Uso |
+|---|---|
+| `milp-energy-symbol.png` | Símbolo principal (color, fondo transparente): pantalla de Inicio y barra lateral con el tema claro (`symbol("light")`). |
+| `milp-energy-symbol-white.png` | Versión blanca (fondo transparente): Inicio y barra lateral con el tema oscuro (`symbol("dark")`). |
+| `milp-energy-symbol-black.png` | Versión negra sobre blanco, sin transparencia: impresión y documentos monocromos (`symbol("monochrome")`); no se usa en la interfaz. |
+| `milp-energy-fondo.png` | Fondo con símbolo y nombre: espera mientras hay ejecuciones en curso en «Ejecutar» (`branding.BACKGROUND`). No se usa en Inicio, que debe ser sobria y sin degradados. |
+| `favicon.png` | Icono de la pestaña (`branding.page_icon()`): el símbolo principal reducido a 128 × 128 px con Pillow (LANCZOS), mismo diseño. |
+
+El nombre y la versión nunca forman parte de una imagen: se escriben como texto. Las versiones negra y de fondo se recibieron en WebP y se guardaron como PNG sin pérdida (píxeles idénticos). Para regenerar el favicon tras cambiar el símbolo: `uv run python -c "from PIL import Image; Image.open('app/assets/branding/milp-energy-symbol.png').resize((128, 128), Image.Resampling.LANCZOS).save('app/assets/branding/favicon.png', optimize=True)"`.
 
 ## 6. Puntos de extensión
 
