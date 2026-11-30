@@ -93,11 +93,11 @@ uv run ruff check . ; uv run ruff format .
 uv run mypy src
 uv run pytest -m benchmark               # demos de 8760 h (< 10 min, gap <= 1 %)
 uv run milp-energy init projects/mi_proyecto --template district   # o building
-uv run milp-energy validate projects/demo_district/scenarios/base.yaml
-uv run milp-energy run projects/demo_district/scenarios/base.yaml
-uv run milp-energy sweep projects/demo_district/scenarios/sweeps/precio_co2.yaml   # todos los puntos
-uv run milp-energy list-runs projects/demo_district
-uv run milp-energy export <run_id> salida/ --project projects/demo_district --format xlsx
+uv run milp-energy validate projects/mi_proyecto/scenarios/base.yaml
+uv run milp-energy run projects/mi_proyecto/scenarios/base.yaml
+uv run milp-energy sweep projects/mi_proyecto/scenarios/sweeps/precio_co2.yaml   # todos los puntos
+uv run milp-energy list-runs projects/mi_proyecto
+uv run milp-energy export <run_id> salida/ --project projects/mi_proyecto --format xlsx
 uv run streamlit run app/streamlit_app.py
 ```
 

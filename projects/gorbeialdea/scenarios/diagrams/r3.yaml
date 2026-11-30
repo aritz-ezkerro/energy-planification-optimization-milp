@@ -1,0 +1,78 @@
+order:
+  tech:
+  - red_compra
+  - suministro_gasoleo_a
+  - suministro_hvo
+  - fv_suelo
+  - eolica
+  - bdc_domestico
+  - bdc_servicios
+  - bdc_industria
+  - resistencia_industria
+  - suministro_biogas
+  - caldera_biogas
+  - cogeneracion_biogas
+  - bateria_grande
+  bus:
+  - grupo_electricity_2
+  - bus_domestico_heat_lt
+  - bus_servicios_heat_lt
+  - bus_industria_heat_lt
+  - bus_transporte_pesado_natural_gas
+  - bus_biogas
+  load:
+  - dem_domestico_electricidad
+  - dem_domestico_calefaccion
+  - dem_domestico_acs
+  - dem_servicios_electricidad
+  - dem_servicios_calefaccion
+  - dem_servicios_acs
+  - dem_industria_electricidad
+  - dem_industria_calor_de_proceso
+  - dem_transporte_ligero_electricidad
+  - dem_transporte_pesado_electricidad
+  - dem_transporte_pesado_combustible
+  - red_venta
+groups:
+  grupo_electricity_2:
+    members:
+    - id: bus_domestico_electricity
+      carrier: electricity
+    - id: bus_servicios_electricity
+      carrier: electricity
+    - id: bus_industria_electricity
+      carrier: electricity
+    - id: bus_transporte_ligero_electricity
+      carrier: electricity
+    - id: bus_transporte_pesado_electricity
+      carrier: electricity
+    links:
+      dem_domestico_electricidad:
+        bus: bus_domestico_electricity
+      dem_servicios_electricidad:
+        bus: bus_servicios_electricity
+      dem_industria_electricidad:
+        bus: bus_industria_electricity
+      dem_transporte_ligero_electricidad:
+        bus: bus_transporte_ligero_electricity
+      dem_transporte_pesado_electricidad:
+        bus: bus_transporte_pesado_electricity
+consumptions:
+- dem_domestico_electricidad
+- dem_domestico_calefaccion
+- dem_domestico_acs
+- dem_servicios_electricidad
+- dem_servicios_calefaccion
+- dem_servicios_acs
+- dem_industria_electricidad
+- dem_industria_calor_de_proceso
+- dem_transporte_ligero_electricidad
+- dem_transporte_pesado_electricidad
+- dem_transporte_pesado_combustible
+labels:
+  bus_domestico_heat_lt: Doméstico · calor
+  bus_servicios_heat_lt: Servicios · calor
+  bus_industria_heat_lt: Industria · calor
+  bus_transporte_pesado_natural_gas: Gasóleo A / HVO
+  grupo_electricity_2: Electricidad
+  bus_biogas: Biogás

@@ -6,11 +6,13 @@ and as benchmarks, not as real data. Every column states its source as "syntheti
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+import yaml
 
 from milp_energy import defaults
 from milp_energy.domain import ColumnMeta, TimeSeriesMeta, TimeSeriesTable
@@ -18,6 +20,8 @@ from milp_energy.domain import ColumnMeta, TimeSeriesMeta, TimeSeriesTable
 Template = Literal["community", "building", "district"]
 TEMPLATES: tuple[Template, ...] = ("community", "building", "district")
 TIMESERIES_FILE = "timeseries/base.parquet"
+DATA_DIR = Path(__file__).parent / "data"
+COOLING_PROFILE = "refrigeracion"
 SOURCE = "synthetic (milp_energy.scenarios.templates, seed {seed})"
 
 SERIES_UNITS = {
@@ -368,20 +372,19 @@ def _demand(column: str, bus: str, component_id: str | None = None) -> dict[str,
 def default_profiles(*, seed: int = 42) -> dict[str, npt.NDArray[np.float64]]:
     """Normalised hourly profiles (8760 values summing to 1) for the project library.
 
-    Shapes of the synthetic template series (same seed, Mediterranean climate), plus domestic
-    hot water and a flat profile. Synthetic: replace them with measured profiles when known.
+    The ``SECTOR_USE`` curves shipped in ``data/consumption_profiles.parquet`` plus a synthetic
+    cooling curve (district template, ``seed``), as there is no measured one yet.
     """
-    community = synthetic_timeseries("community", seed=seed).data
-    district = synthetic_timeseries("district", seed=seed).data
-    hod = np.arange(8760) % 24
-    dhw = 0.4 + np.exp(-(((hod - 7.5) / 1.5) ** 2)) + 0.8 * np.exp(-(((hod - 20.5) / 2.0) ** 2))
-    shapes = {
-        "electricidad_residencial": community["demand_el_res"].to_numpy(),
-        "electricidad_servicios": community["demand_el_serv"].to_numpy(),
-        "electricidad_terciario": district["demand_el"].to_numpy(),
-        "calefaccion": district["demand_heat"].to_numpy(),
-        "refrigeracion": district["demand_cold"].to_numpy(),
-        "acs": dhw,
-        "plano": np.ones(8760),
-    }
-    return {name: np.asarray(v, dtype=np.float64) / float(np.sum(v)) for name, v in shapes.items()}
+    table = pd.read_parquet(DATA_DIR / "consumption_profiles.parquet")
+    shapes = {str(name): table[name].to_numpy(dtype=np.float64) for name in table.columns}
+    cooling = synthetic_timeseries("district", seed=seed).data["demand_cold"].to_numpy()
+    shapes[COOLING_PROFILE] = np.asarray(cooling, dtype=np.float64)
+    return {name: v / float(np.sum(v)) for name, v in shapes.items()}
+
+
+def default_profile_sources() -> dict[str, str]:
+    """Profile name -> origin of the data of every profile of :func:`default_profiles`."""
+    text = (DATA_DIR / "consumption_profiles.yaml").read_text(encoding="utf-8")
+    sources = {str(k): str(v) for k, v in yaml.safe_load(text).items()}
+    sources[COOLING_PROFILE] = "sintético (plantilla district, semilla 42): sin curva medida"
+    return sources

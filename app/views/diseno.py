@@ -583,8 +583,6 @@ def handle_action(diagram: api.Diagram, action: dict[str, Any]) -> None:
             "index": action.get("index"),
         }
         st.rerun()
-    elif op == "move":
-        apply(diagram, api.dg.move_block, "mover", action["id"], int(action["index"]))
     elif op == "connect":
         apply(diagram, api.dg.connect, "conectar", action["source"], action["target"])
     elif op == "delete_block":
@@ -602,7 +600,8 @@ def handle_action(diagram: api.Diagram, action: dict[str, Any]) -> None:
         st.session_state[SELECTED_KEY] = group
         persist(path, new, f"agrupación «{name_of(new, group)}»")
     elif op == "split":
-        st.session_state.pop(SELECTED_KEY, None)
+        # None, not pop: the selector would keep showing the dissolved group in the browser.
+        st.session_state[SELECTED_KEY] = None
         name = name_of(diagram, action["id"])
         apply(diagram, api.dg.split_group, f"disolver «{name}»", action["id"])
     elif op == "delete_edge":
@@ -710,9 +709,10 @@ def diagram_tab() -> None:
         st.session_state.pop(SELECTED_KEY, None)
     selected = st.session_state.get(SELECTED_KEY)
     st.caption(
-        "Arrastra tecnologías de la paleta a su columna, conéctalas desde el círculo de su "
-        "borde y pulsa Supr para borrar (se pide confirmación). Los consumos vienen del paso "
-        "«Consumos»."
+        "Arrastra tecnologías de la paleta al lienzo y colócalas donde quieras; conéctalas "
+        "arrastrando desde un puerto (su forma y color indican el vector) y pulsa Supr para "
+        "borrar (se pide confirmación). Los consumos vienen del paso «Consumos». La posición "
+        "de los bloques se recuerda en este navegador."
     )
     groups = [b.id for b in diagram.column("bus") if api.dg.is_group(diagram, b.id)]
     if groups:
@@ -725,7 +725,7 @@ def diagram_tab() -> None:
     view = viz.diagram_view(
         diagram, report, selected=selected, dark=dark, exclude_kinds=frozenset({"demand"})
     )
-    action = flow_editor(view, key=f"flow:{path.name}")
+    action = flow_editor(view, key=f"flow:{path.name}", storage_key=f"{project.name}/{path.stem}")
     if action is not None:
         handle_action(diagram, action)
     pending = st.session_state.get(PENDING_KEY)

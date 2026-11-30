@@ -1,0 +1,251 @@
+schema_version: 1
+name: actual
+description: Estado energético de partida del proyecto
+scale: district
+catalog: catalog.yaml
+time:
+  year: 2025
+  periods: 8760
+  timestep: 1 h
+  timezone: Europe/Madrid
+economics:
+  discount_rate: 0.05
+  co2_price: 0 EUR/t
+constraints:
+  co2_cap: null
+solver:
+  name: highs
+  mip_gap: 0.01
+  time_limit: 1800 s
+  threads: 0
+timeseries: timeseries/actual.parquet
+buses:
+- id: bus_domestico_gas_natural_heat_lt
+  carrier: heat_lt
+- id: bus_domestico_gasoleo_c_heat_lt
+  carrier: heat_lt
+- id: bus_domestico_glp_heat_lt
+  carrier: heat_lt
+- id: bus_domestico_lena_heat_lt
+  carrier: heat_lt
+- id: bus_servicios_gas_natural_heat_lt
+  carrier: heat_lt
+- id: bus_servicios_gasoleo_c_heat_lt
+  carrier: heat_lt
+- id: bus_servicios_glp_heat_lt
+  carrier: heat_lt
+- id: bus_industria_gas_natural_heat_lt
+  carrier: heat_lt
+- id: bus_turismos_y_motos_gasolina_natural_gas
+  carrier: natural_gas
+- id: grupo_electricity_2
+  carrier: electricity
+- carrier: natural_gas
+  id: bus_gas_natural
+- carrier: natural_gas
+  id: bus_gasoleo_c
+- carrier: natural_gas
+  id: bus_glp
+- carrier: natural_gas
+  id: bus_lena
+- id: grupo_natural_gas_1
+  carrier: natural_gas
+components:
+- id: dem_domestico_electricidad
+  type: demand
+  description: Doméstico · Electricidad
+  profile: ts:dem_domestico_electricidad
+  bus: grupo_electricity_2
+- id: dem_servicios_electricidad
+  type: demand
+  description: Servicios · Electricidad
+  profile: ts:dem_servicios_electricidad
+  bus: grupo_electricity_2
+- id: dem_industria_electricidad
+  type: demand
+  description: Industria · Electricidad
+  profile: ts:dem_industria_electricidad
+  bus: grupo_electricity_2
+- id: dem_domestico_gas_natural_calefaccion
+  type: demand
+  description: Doméstico Gas natural · Calefacción
+  profile: ts:dem_domestico_gas_natural_calefaccion
+  bus: bus_domestico_gas_natural_heat_lt
+- id: dem_domestico_gas_natural_acs
+  type: demand
+  description: Doméstico Gas natural · ACS
+  profile: ts:dem_domestico_gas_natural_acs
+  bus: bus_domestico_gas_natural_heat_lt
+- id: dem_domestico_gasoleo_c_calefaccion
+  type: demand
+  description: Doméstico Gasóleo C · Calefacción
+  profile: ts:dem_domestico_gasoleo_c_calefaccion
+  bus: bus_domestico_gasoleo_c_heat_lt
+- id: dem_domestico_gasoleo_c_acs
+  type: demand
+  description: Doméstico Gasóleo C · ACS
+  profile: ts:dem_domestico_gasoleo_c_acs
+  bus: bus_domestico_gasoleo_c_heat_lt
+- id: dem_domestico_glp_calefaccion
+  type: demand
+  description: Doméstico GLP · Calefacción
+  profile: ts:dem_domestico_glp_calefaccion
+  bus: bus_domestico_glp_heat_lt
+- id: dem_domestico_glp_acs
+  type: demand
+  description: Doméstico GLP · ACS
+  profile: ts:dem_domestico_glp_acs
+  bus: bus_domestico_glp_heat_lt
+- id: dem_domestico_lena_calefaccion
+  type: demand
+  description: Doméstico Leña · Calefacción
+  profile: ts:dem_domestico_lena_calefaccion
+  bus: bus_domestico_lena_heat_lt
+- id: dem_servicios_gas_natural_calefaccion
+  type: demand
+  description: Servicios Gas natural · Calefacción
+  profile: ts:dem_servicios_gas_natural_calefaccion
+  bus: bus_servicios_gas_natural_heat_lt
+- id: dem_servicios_gas_natural_acs
+  type: demand
+  description: Servicios Gas natural · ACS
+  profile: ts:dem_servicios_gas_natural_acs
+  bus: bus_servicios_gas_natural_heat_lt
+- id: dem_servicios_gasoleo_c_calefaccion
+  type: demand
+  description: Servicios Gasóleo C · Calefacción
+  profile: ts:dem_servicios_gasoleo_c_calefaccion
+  bus: bus_servicios_gasoleo_c_heat_lt
+- id: dem_servicios_gasoleo_c_acs
+  type: demand
+  description: Servicios Gasóleo C · ACS
+  profile: ts:dem_servicios_gasoleo_c_acs
+  bus: bus_servicios_gasoleo_c_heat_lt
+- id: dem_servicios_glp_calefaccion
+  type: demand
+  description: Servicios GLP · Calefacción
+  profile: ts:dem_servicios_glp_calefaccion
+  bus: bus_servicios_glp_heat_lt
+- id: dem_servicios_glp_acs
+  type: demand
+  description: Servicios GLP · ACS
+  profile: ts:dem_servicios_glp_acs
+  bus: bus_servicios_glp_heat_lt
+- id: dem_industria_gas_natural_calor_de_proceso
+  type: demand
+  description: Industria Gas natural · Calor de proceso
+  profile: ts:dem_industria_gas_natural_calor_de_proceso
+  bus: bus_industria_gas_natural_heat_lt
+- id: dem_turismos_diesel_combustible
+  type: demand
+  description: Turismos diésel · Combustible
+  profile: ts:dem_turismos_diesel_combustible
+  bus: grupo_natural_gas_1
+- id: dem_turismos_y_motos_gasolina_combustible
+  type: demand
+  description: Turismos y motos gasolina · Combustible
+  profile: ts:dem_turismos_y_motos_gasolina_combustible
+  bus: bus_turismos_y_motos_gasolina_natural_gas
+- id: dem_furgonetas_y_camiones_diesel_combustible
+  type: demand
+  description: Furgonetas y camiones diésel · Combustible
+  profile: ts:dem_furgonetas_y_camiones_diesel_combustible
+  bus: grupo_natural_gas_1
+- price: ts:price_import
+  emission_factor: ts:ef_grid
+  max_power: 200 MW
+  id: red_compra
+  type: grid_import
+  bus: grupo_electricity_2
+- description: Gas natural
+  price: 75 EUR/MWh
+  emission_factor: 0.202 t/MWh
+  id: suministro_gas_natural
+  type: commodity
+  bus: bus_gas_natural
+- technology: gas_boiler
+  capacity:
+    existing: 2.342 MW
+  id: caldera_domestico_gas_natural
+  type: boiler
+  input: bus_gas_natural
+  output: bus_domestico_gas_natural_heat_lt
+- description: Gasóleo C
+  price: 95 EUR/MWh
+  emission_factor: 0.267 t/MWh
+  id: suministro_gasoleo_c
+  type: commodity
+  bus: bus_gasoleo_c
+- technology: diesel_boiler
+  capacity:
+    existing: 6.950 MW
+  id: caldera_domestico_gasoleo_c
+  type: boiler
+  input: bus_gasoleo_c
+  output: bus_domestico_gasoleo_c_heat_lt
+- description: GLP
+  price: 110 EUR/MWh
+  emission_factor: 0.227 t/MWh
+  id: suministro_glp
+  type: commodity
+  bus: bus_glp
+- technology: lpg_boiler
+  capacity:
+    existing: 5.688 MW
+  id: caldera_domestico_glp
+  type: boiler
+  input: bus_glp
+  output: bus_domestico_glp_heat_lt
+- description: Leña
+  price: 45 EUR/MWh
+  emission_factor: 0.0 t/MWh
+  id: suministro_lena
+  type: commodity
+  bus: bus_lena
+- technology: wood_stove
+  capacity:
+    existing: 1.577 MW
+  id: caldera_domestico_lena
+  type: boiler
+  input: bus_lena
+  output: bus_domestico_lena_heat_lt
+- technology: gas_boiler
+  capacity:
+    existing: 21.249 MW
+  id: caldera_servicios_gas_natural
+  type: boiler
+  input: bus_gas_natural
+  output: bus_servicios_gas_natural_heat_lt
+- technology: diesel_boiler
+  capacity:
+    existing: 5.115 MW
+  id: caldera_servicios_gasoleo_c
+  type: boiler
+  input: bus_gasoleo_c
+  output: bus_servicios_gasoleo_c_heat_lt
+- technology: lpg_boiler
+  capacity:
+    existing: 1.372 MW
+  id: caldera_servicios_glp
+  type: boiler
+  input: bus_glp
+  output: bus_servicios_glp_heat_lt
+- technology: gas_boiler
+  capacity:
+    existing: 10.685 MW
+  id: caldera_industria_gas_natural
+  type: boiler
+  input: bus_gas_natural
+  output: bus_industria_gas_natural_heat_lt
+- description: Gasóleo A
+  price: 150 EUR/MWh
+  emission_factor: 0.267 t/MWh
+  id: suministro_gasoleo_a
+  type: commodity
+  bus: grupo_natural_gas_1
+- description: Gasolina
+  price: 170 EUR/MWh
+  emission_factor: 0.249 t/MWh
+  id: suministro_gasolina
+  type: commodity
+  bus: bus_turismos_y_motos_gasolina_natural_gas

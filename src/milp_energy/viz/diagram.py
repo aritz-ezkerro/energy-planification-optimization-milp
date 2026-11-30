@@ -7,12 +7,19 @@ connections coloured by the bus they touch.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from milp_energy import defaults
 from milp_energy.scenarios.diagram import (
     COLUMN_LABELS,
     COLUMNS,
+    EXPECTED_CARRIER,
+    LOAD_TYPES,
+    PORTS,
+    STORAGE_TYPE,
+    SUPPLY_TYPES,
+    Block,
     Diagram,
     DiagramReport,
     column_of,
@@ -76,6 +83,135 @@ def block_label(diagram: Diagram, block_id: str) -> str:
     return f"Bus de {vector}" + (f" {match.group(1)}" if match else "")
 
 
+def _words(*texts: object) -> str:
+    """Lower-case ASCII words of ids and names, for keyword matching."""
+    joined = " ".join(str(t) for t in texts if t)
+    ascii_text = unicodedata.normalize("NFKD", joined).encode("ascii", "ignore").decode()
+    return ascii_text.replace("_", " ").replace("-", " ").lower()
+
+
+#: Component types drawn with one logo whatever their name (any boiler, biomass included, is a
+#: converter: design/iconos/README.md).
+_TYPE_ICONS = {
+    "boiler": "boiler",
+    "grid_import": "grid",
+    "grid_export": "export",
+    "heat_pump": "heat_pump",
+    "electric_heater": "resistance",
+    "chiller": "chiller",
+    "chp": "chp",
+}
+
+
+#: Transport demands, and the words that make one heavy (lorries, coaches, machinery).
+_TRANSPORT = (
+    r"transport|vehic|movilidad|coche|turismo|\bmotos?\b|furgonet|recarga"
+    r"|camion|autobus|tractor|truck"
+)
+_HEAVY = r"pesad|heavy|camion|autobus|\bbuses\b|tractor|truck|mercanc"
+
+
+#: Use of a demand by its name, in order; without a match, the vector decides.
+_USES = (
+    (r"\bacs\b|agua caliente|\bdhw\b", "dhw"),
+    (r"calefacc", "heating"),
+    (r"industri|proceso|fabrica", "industry"),
+)
+_CARRIER_USES = {"heat_lt": "heating", "natural_gas": "natural_gas"}
+
+
+def _demand_icon(words: str, carrier: str) -> str:
+    use = next((icon for pattern, icon in _USES if re.search(pattern, words)), None)
+    if carrier == "cold" or (not carrier and re.search(r"frio|cold|refriger", words)):
+        icon = "cooling"
+    elif re.search(_TRANSPORT, words):
+        icon = "transport_heavy" if re.search(_HEAVY, words) else "transport_light"
+    elif use is not None:
+        icon = use
+    elif not carrier and re.search(r"calor|heat", words):
+        icon = "heating"
+    else:
+        icon = _CARRIER_USES.get(carrier, "electricity_demand")
+    return icon
+
+
+#: Fuel of a commodity by its name or technology, in order: a fuel wins over the bus vector.
+#: Fuels without a logo of their own (hydrogen, coal) are a generic ``supply``.
+_FUELS = (
+    (r"biog|biometan", "biogas"),
+    (r"biomas|pellet|astilla|\blena\b|wood", "biomass"),
+    (r"\bglp\b|\blpg\b|propan|butan", "lpg"),
+    (r"gasolina|gasoline|petrol\b", "gasoline"),
+    (r"gasoleo|gasoil|diesel|fuel ?oil|\bhvo\b", "diesel"),
+    (r"hidrogen|hydrogen|\bh2\b|carbon\b|\bcoal\b", "supply"),
+)
+
+
+def _commodity_icon(words: str, carrier: str) -> str:
+    for pattern, icon in _FUELS:
+        if re.search(pattern, words):
+            return icon
+    if carrier == "natural_gas" or re.search(r"\bgas\b", words):
+        return "natural_gas"
+    return "supply"
+
+
+def _renewable_icon(technology: str, words: str) -> str:
+    """Wind (small or large) or PV (rooftop or ground); the technology wins over the name."""
+    if re.search(r"wind|eolic", words):
+        return "wind_small" if re.search(r"small|mini|pequen|micro", words) else "wind"
+    for text in (technology, words):
+        if re.search(r"roof|cubierta|tejado", text):
+            return "pv_rooftop"
+        if re.search(r"ground|suelo|huerta|parque solar|utility", text):
+            return "pv_ground"
+    return "pv_rooftop"
+
+
+def icon_key(kind: str, data: dict[str, Any], carrier: str = "", name: str = "") -> str:
+    """Logo of a component (file name in ``app/assets/icons``); empty for buses.
+
+    ``carrier`` is the vector of the bus the component is connected to (if any) and ``name`` the
+    name it is shown with; both only pick among the logos of one component type.
+    """
+    words = _words(data.get("id"), name, data.get("description"), data.get("technology"))
+    if kind == "commodity":
+        icon = _commodity_icon(words, carrier)
+    elif kind == "demand":
+        icon = _demand_icon(words, carrier)
+    elif kind == "renewable":
+        icon = _renewable_icon(_words(data.get("technology")), words)
+    elif kind == STORAGE_TYPE:
+        tank = not carrier and re.search(r"tank|water|termic|deposito", words) is not None
+        if carrier == "cold" or (tank and re.search(r"cold|frio", words)):
+            icon = "thermal_tank_cold"
+        else:
+            icon = "thermal_tank" if carrier == "heat_lt" or tank else "battery"
+    else:
+        icon = "" if kind == "bus" else _TYPE_ICONS.get(kind, "supply")
+    return icon
+
+
+def _ports(block: Block, buses: dict[str, str]) -> list[dict[str, str]]:
+    """Connection points of a block: side (``in``, ``out`` or ``both``) and vector."""
+    if block.is_bus:
+        carrier = str(block.data.get("carrier", ""))
+        return [{"side": side, "carrier": carrier} for side in ("in", "out")]
+    ports = []
+    for port in PORTS.get(block.kind, ()):
+        carrier = EXPECTED_CARRIER.get((block.kind, port)) or buses.get(
+            str(block.data.get(port)), ""
+        )
+        if block.kind == STORAGE_TYPE:
+            side = "both"
+        elif block.kind in LOAD_TYPES or (port == "input" and block.kind not in SUPPLY_TYPES):
+            side = "in"
+        else:
+            side = "out"
+        ports.append({"side": side, "carrier": carrier})
+    return ports
+
+
 def diagram_view(
     diagram: Diagram,
     report: DiagramReport | None = None,
@@ -88,7 +224,9 @@ def diagram_view(
 
     Vector groups are flagged (``group``, ``members``); demands generated from the consumptions
     (``diagram.managed``) show their name and are ``locked`` (edited in Consumos). Palette
-    presets of ``exclude_kinds`` are left out.
+    presets of ``exclude_kinds`` are left out. Every block carries its logo (``icon``, see
+    :func:`icon_key`) and its connection points (``ports``); ``carriers`` gives the colour and
+    name of each vector.
     """
     palette = CATEGORICAL_DARK if dark else CATEGORICAL
     carrier_color = {c: palette[i] for i, c in enumerate(CARRIER_ORDER)}
@@ -106,7 +244,8 @@ def diagram_view(
                 if members:
                     subtitle += " · " + ", ".join(diagram.labels.get(m, m) for m in members)
             else:
-                carrier = ""
+                connected = [str(b.data.get(p)) for p in PORTS.get(b.kind, ())]
+                carrier = next((buses[c] for c in connected if c in buses), "")
                 subtitle = TYPE_LABELS.get(b.kind, b.kind)
                 if b.data.get("technology"):
                     subtitle += f" · {b.data['technology']}"
@@ -120,7 +259,9 @@ def diagram_view(
                     "ok": not problems.get(b.id),
                     "problems": list(problems.get(b.id, [])),
                     "kind": b.kind,
-                    "carrier": carrier,
+                    "carrier": carrier if b.is_bus else "",
+                    "icon": icon_key(b.kind, b.data, carrier, label),
+                    "ports": _ports(b, buses),
                     "group": bool(members),
                     "members": members,
                     "locked": b.id in diagram.managed,
@@ -132,6 +273,7 @@ def diagram_view(
             "target": e.target,
             "bidirectional": e.bidirectional,
             "color": bus_color.get(e.source if e.source in buses else e.target, _MUTED),
+            "carrier": buses.get(e.source) or buses.get(e.target, ""),
         }
         for e in diagram.edges()
     ]
@@ -141,6 +283,16 @@ def diagram_view(
             "label": str(spec["label"]),
             "group": str(spec["group"]),
             "column": column_of(_preset_kind(spec)),
+            "carrier": str(spec["bus"].get("carrier", "")) if "bus" in spec else "",
+            "icon": (
+                ""
+                if "bus" in spec
+                else icon_key(
+                    _preset_kind(spec),
+                    {"id": spec["id"], **spec["component"]},
+                    name=str(spec["label"]),
+                )
+            ),
         }
         for key, spec in defaults.BLOCK_PRESETS.items()
         if _preset_kind(spec) not in exclude_kinds
@@ -150,6 +302,9 @@ def diagram_view(
         "blocks": blocks,
         "edges": edges,
         "library": library,
+        "carriers": {
+            c: {"color": carrier_color[c], "label": CARRIER_LABELS.get(c, c)} for c in CARRIER_ORDER
+        },
         "selected": selected if selected is not None and diagram.has(selected) else None,
         "dark": dark,
     }

@@ -1,0 +1,197 @@
+schema_version: 1
+name: r3
+description: FV en suelo, eólica grande, industria electrificada, biogás y batería
+  grande
+scale: district
+catalog: catalog.yaml
+time:
+  year: 2025
+  periods: 8760
+  timestep: 1 h
+  timezone: Europe/Madrid
+economics:
+  discount_rate: 0.05
+  co2_price: 200 EUR/t
+constraints:
+  co2_cap: null
+  min_self_sufficiency: 0.5
+solver:
+  name: highs
+  mip_gap: 0.01
+  time_limit: 1800 s
+  threads: 0
+timeseries: timeseries/r3.parquet
+buses:
+- id: bus_domestico_heat_lt
+  carrier: heat_lt
+- id: bus_servicios_heat_lt
+  carrier: heat_lt
+- id: bus_industria_heat_lt
+  carrier: heat_lt
+- id: bus_transporte_pesado_natural_gas
+  carrier: natural_gas
+- id: grupo_electricity_2
+  carrier: electricity
+- carrier: natural_gas
+  id: bus_biogas
+components:
+- id: dem_domestico_electricidad
+  type: demand
+  description: Doméstico · Electricidad
+  profile: ts:dem_domestico_electricidad
+  bus: grupo_electricity_2
+- id: dem_domestico_calefaccion
+  type: demand
+  description: Doméstico · Calefacción
+  profile: ts:dem_domestico_calefaccion
+  bus: bus_domestico_heat_lt
+- id: dem_domestico_acs
+  type: demand
+  description: Doméstico · ACS
+  profile: ts:dem_domestico_acs
+  bus: bus_domestico_heat_lt
+- id: dem_servicios_electricidad
+  type: demand
+  description: Servicios · Electricidad
+  profile: ts:dem_servicios_electricidad
+  bus: grupo_electricity_2
+- id: dem_servicios_calefaccion
+  type: demand
+  description: Servicios · Calefacción
+  profile: ts:dem_servicios_calefaccion
+  bus: bus_servicios_heat_lt
+- id: dem_servicios_acs
+  type: demand
+  description: Servicios · ACS
+  profile: ts:dem_servicios_acs
+  bus: bus_servicios_heat_lt
+- id: dem_industria_electricidad
+  type: demand
+  description: Industria · Electricidad
+  profile: ts:dem_industria_electricidad
+  bus: grupo_electricity_2
+- id: dem_industria_calor_de_proceso
+  type: demand
+  description: Industria · Calor de proceso
+  profile: ts:dem_industria_calor_de_proceso
+  bus: bus_industria_heat_lt
+- id: dem_transporte_ligero_electricidad
+  type: demand
+  description: Transporte ligero · Electricidad
+  profile: ts:dem_transporte_ligero_electricidad
+  bus: grupo_electricity_2
+- id: dem_transporte_pesado_electricidad
+  type: demand
+  description: Transporte pesado · Electricidad
+  profile: ts:dem_transporte_pesado_electricidad
+  bus: grupo_electricity_2
+- id: dem_transporte_pesado_combustible
+  type: demand
+  description: Transporte pesado · Combustible
+  profile: ts:dem_transporte_pesado_combustible
+  bus: bus_transporte_pesado_natural_gas
+- price: ts:price_import
+  emission_factor: ts:ef_grid
+  max_power: 200 MW
+  id: red_compra
+  type: grid_import
+  bus: grupo_electricity_2
+- price: ts:price_export
+  max_power: 100 MW
+  id: red_venta
+  type: grid_export
+  bus: grupo_electricity_2
+- description: Gasóleo A
+  price: 150 EUR/MWh
+  emission_factor: 0.267 t/MWh
+  id: suministro_gasoleo_a
+  type: commodity
+  bus: bus_transporte_pesado_natural_gas
+- description: HVO
+  price: 180 EUR/MWh
+  emission_factor: 0.0 t/MWh
+  id: suministro_hvo
+  type: commodity
+  bus: bus_transporte_pesado_natural_gas
+- technology: pv_ground
+  profile: ts:pv_cf
+  capacity:
+    invest: true
+    max: 120 MW
+  id: fv_suelo
+  type: renewable
+  bus: grupo_electricity_2
+- technology: wind_large
+  profile: ts:wind_cf
+  capacity:
+    invest: true
+    max: 15 MW
+  id: eolica
+  type: renewable
+  bus: grupo_electricity_2
+- technology: heat_pump_air_water
+  cop: 3.0
+  capacity:
+    invest: true
+    max: 60 MW
+  id: bdc_domestico
+  type: heat_pump
+  input: grupo_electricity_2
+  output: bus_domestico_heat_lt
+- technology: heat_pump_air_water
+  cop: 3.0
+  capacity:
+    invest: true
+    max: 60 MW
+  id: bdc_servicios
+  type: heat_pump
+  input: grupo_electricity_2
+  output: bus_servicios_heat_lt
+- technology: hp_industrial
+  cop: 2.5
+  capacity:
+    invest: true
+    max: 60 MW
+  id: bdc_industria
+  type: heat_pump
+  input: grupo_electricity_2
+  output: bus_industria_heat_lt
+- technology: electric_heater
+  capacity:
+    invest: true
+    max: 60 MW
+  id: resistencia_industria
+  type: electric_heater
+  input: grupo_electricity_2
+  output: bus_industria_heat_lt
+- description: Biogás local
+  price: 60 EUR/MWh
+  emission_factor: 0.0 t/MWh
+  max_power: 3 MW
+  id: suministro_biogas
+  type: commodity
+  bus: bus_biogas
+- technology: biogas_boiler
+  capacity:
+    invest: true
+    max: 100 MW
+  id: caldera_biogas
+  type: boiler
+  input: bus_biogas
+  output: bus_domestico_heat_lt
+- technology: chp_gas_engine
+  capacity:
+    invest: true
+    max: 10 MW
+  id: cogeneracion_biogas
+  type: chp
+  input: bus_biogas
+  output_el: grupo_electricity_2
+  output_heat: bus_domestico_heat_lt
+- technology: li_ion_grande
+  capacity:
+    invest: true
+    max_energy: 1000 MWh
+  id: bateria_grande
+  type: storage
+  bus: grupo_electricity_2

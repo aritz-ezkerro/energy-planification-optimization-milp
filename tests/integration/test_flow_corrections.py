@@ -29,15 +29,31 @@ def _two_entities() -> dict[str, Any]:
                 "residencial_unifamiliar",
                 "Residencial unifamiliar",
                 [
-                    _consumption("electricidad", "electricidad", "electricity", "6 MWh", "plano"),
-                    _consumption("calefaccion", "calefaccion", "heat_lt", "8 MWh", "calefaccion"),
-                    _consumption("acs", "acs", "heat_lt", "2 MWh", "acs"),
+                    _consumption(
+                        "electricidad",
+                        "electricidad",
+                        "electricity",
+                        "6 MWh",
+                        "oficina_electricidad",
+                    ),
+                    _consumption(
+                        "calefaccion", "calefaccion", "heat_lt", "8 MWh", "unifamiliar_calefaccion"
+                    ),
+                    _consumption("acs", "acs", "heat_lt", "2 MWh", "unifamiliar_acs"),
                 ],
             ),
             _entity(
                 "residencial_unifamiliar_2",
                 "Residencial unifamiliar",
-                [_consumption("electricidad", "electricidad", "electricity", "12 MWh", "plano")],
+                [
+                    _consumption(
+                        "electricidad",
+                        "electricidad",
+                        "electricity",
+                        "12 MWh",
+                        "oficina_electricidad",
+                    )
+                ],
             ),
         ]
     }
@@ -112,7 +128,7 @@ def test_new_consumption_joins_the_group_of_its_entity_bus(tmp_path: Path) -> No
             "name": "Refrigeración",
             "carrier": "electricity",
             "annual": "1 MWh",
-            "profile": "plano",
+            "profile": "oficina_electricidad",
             "id": "nuevo",
         }
     )
@@ -173,9 +189,11 @@ def test_profiles_are_hidden_per_scenario_and_copied(tmp_path: Path) -> None:
     root, scenario = _project(tmp_path)
     assert api.apply_consumptions(scenario, _two_entities()) == []
     with pytest.raises(api.MilpEnergyError, match="se usa en"):
-        api.set_profile_hidden(scenario, "plano", hidden=True)
+        api.set_profile_hidden(scenario, "oficina_electricidad", hidden=True)
     spare = next(
-        p for p in api.load_profiles(root).columns if p not in ("plano", "calefaccion", "acs")
+        p
+        for p in api.load_profiles(root).columns
+        if p not in ("oficina_electricidad", "unifamiliar_calefaccion", "unifamiliar_acs")
     )
     api.set_profile_hidden(scenario, spare, hidden=True)
     assert api.load_consumptions(scenario).hidden_profiles == [spare]

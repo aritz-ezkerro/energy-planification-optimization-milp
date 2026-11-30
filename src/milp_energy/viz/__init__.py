@@ -6,7 +6,13 @@ from milp_energy.viz.compare import (
     comparison_costs_figure,
     tradeoff_figure,
 )
-from milp_energy.viz.diagram import CARRIER_LABELS, TYPE_LABELS, block_label, diagram_view
+from milp_energy.viz.diagram import (
+    CARRIER_LABELS,
+    TYPE_LABELS,
+    block_label,
+    diagram_view,
+    icon_key,
+)
 from milp_energy.viz.figures import (
     CATEGORICAL,
     COST_TYPES_ES,
@@ -37,6 +43,7 @@ __all__ = [
     "diagram_view",
     "dispatch_figure",
     "heatmap_figure",
+    "icon_key",
     "sankey_figure",
     "slack_figure",
     "storage_figure",

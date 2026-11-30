@@ -1,0 +1,88 @@
+schema_version: 1
+entities:
+- id: domestico
+  name: Doméstico
+  description: ''
+  units: 1
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 13380.0 MWh
+    profile: unifamiliar_electricidad
+  - id: calefaccion
+    name: Calefacción
+    carrier: heat_lt
+    annual: 24585.5 MWh
+    profile: unifamiliar_calefaccion
+  - id: acs
+    name: ACS
+    carrier: heat_lt
+    annual: 7314.5 MWh
+    profile: unifamiliar_acs
+- id: servicios
+  name: Servicios
+  description: ''
+  units: 1
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 47707.0 MWh
+    profile: oficina_electricidad
+  - id: calefaccion
+    name: Calefacción
+    carrier: heat_lt
+    annual: 25234.4 MWh
+    profile: oficina_calefaccion
+  - id: acs
+    name: ACS
+    carrier: heat_lt
+    annual: 6308.6 MWh
+    profile: hotel_acs
+- id: industria
+  name: Industria
+  description: ''
+  units: 1
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 109579.0 MWh
+    profile: industria
+  - id: calor_de_proceso
+    name: Calor de proceso
+    carrier: heat_lt
+    annual: 54283.0 MWh
+    profile: industria
+- id: transporte_ligero
+  name: Transporte ligero
+  description: ''
+  units: 1
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 21623.448 MWh
+    profile: transporte_ligero
+  - id: combustible
+    name: Combustible
+    carrier: natural_gas
+    annual: 28082.4 MWh
+    profile: transporte_ligero
+- id: transporte_pesado
+  name: Transporte pesado
+  description: ''
+  units: 1
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 8150.49 MWh
+    profile: transporte_pesado
+  - id: combustible
+    name: Combustible
+    carrier: natural_gas
+    annual: 42261.8 MWh
+    profile: transporte_pesado
+hidden_profiles: []

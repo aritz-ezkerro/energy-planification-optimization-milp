@@ -1,29 +1,36 @@
-"""Interactive flow editor (Streamlit ``st.components.v2`` custom component).
+"""Interactive system canvas (Streamlit ``st.components.v2`` custom component).
 
-The component draws a three-column diagram (technologies, buses, loads) and
-emits one ``action`` trigger per user gesture. It holds no model state: the
-caller applies each action to its own model and passes the new ``view`` on the
-next rerun.
+The component draws the diagram on a free canvas: one card per component (logo
+and name) and per bus (shape of its vector), curved links from port to port,
+free dragging, pan and zoom. It emits one ``action`` trigger per gesture that
+changes the model and holds no model state: the caller applies each action and
+passes the new ``view`` on the next rerun.
+
+Where each card sits is purely visual and is not part of the project files: the
+browser keeps it (``localStorage``) under ``storage_key``, so moving a card does
+not rerun the app and the layout survives a reload.
 
 ``view`` keys (JSON-serialisable)::
 
-    columns:  [{"id": str, "label": str}]               # left to right
+    columns:  [{"id": str, "label": str}]
     blocks:   [{"id", "column", "label", "subtitle", "color" (str | None),
                 "ok": bool, "problems": [str], "kind": str, "carrier": str,
-                "group": bool, "members": [str], "locked": bool}]  # order = order in column
-    edges:    [{"source", "target", "bidirectional": bool, "color": str}]
-    library:  [{"preset", "label", "group", "column"}]  # palette buttons
+                "icon": str, "ports": [{"side": "in" | "out" | "both", "carrier": str}],
+                "group": bool, "members": [str], "locked": bool}]
+    edges:    [{"source", "target", "bidirectional": bool, "color": str, "carrier": str}]
+    library:  [{"preset", "label", "group", "column", "carrier", "icon"}]  # palette
+    carriers: {carrier: {"color": str, "label": str}}
     selected: str | None
     dark:     bool
 
-Blocks in the column with id ``"bus"`` are drawn as filled pills.
+The wrapper adds ``icons`` (data URIs of ``app/assets/icons``), ``storage_key``
+and ``height``.
 
 Actions (every one carries a random ``"nonce"`` so replays can be ignored)::
 
     {"op": "add", "preset": str, "column": str, "index": int}
     {"op": "select", "id": str | None}
-    {"op": "move", "id": str, "index": int}
-    {"op": "connect", "source": str, "target": str}
+    {"op": "connect", "source": str, "target": str}   # in the direction of the energy
     {"op": "delete_block", "id": str}
     {"op": "delete_edge", "source": str, "target": str}
     {"op": "merge", "source": str, "target": str}   # a bus dropped on a bus of its vector
@@ -34,6 +41,8 @@ Actions (every one carries a random ``"nonce"`` so replays can be ignored)::
 
 from __future__ import annotations
 
+import base64
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -41,10 +50,30 @@ import streamlit as st
 
 COMPONENT_NAME = "milp_energy_flow_editor"
 _ACTION = "action"
+ICONS_DIR = Path(__file__).resolve().parents[1] / "assets" / "icons"
 
 
 def _asset(name: str) -> str:
     return Path(__file__).with_name(name).read_text(encoding="utf-8")
+
+
+@cache
+def icon_uri(name: str) -> str | None:
+    """Data URI of the logo ``name`` (a component cannot read the app's files).
+
+    The logos are the SVGs approved in ``design/iconos`` (rules in its README).
+    """
+    path = ICONS_DIR / f"{name}.svg"
+    if not path.is_file():
+        return None
+    return f"data:image/svg+xml;base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
+
+
+def component_data(view: dict[str, Any], *, storage_key: str, height: int) -> dict[str, Any]:
+    """``view`` plus what the frontend needs: the logos it uses, where to keep positions."""
+    names = {str(i.get("icon") or "") for i in [*view.get("blocks", []), *view.get("library", [])]}
+    icons = {name: uri for name in sorted(names - {""}) if (uri := icon_uri(name))}
+    return {**view, "icons": icons, "storage_key": storage_key, "height": int(height)}
 
 
 # Registered once at import time; Streamlit re-registers it on the active
@@ -61,16 +90,19 @@ def _noop() -> None:
     """Callback required by Streamlit to register the ``action`` trigger."""
 
 
-def flow_editor(view: dict[str, Any], *, key: str, height: int = 560) -> dict[str, Any] | None:
+def flow_editor(
+    view: dict[str, Any], *, key: str, storage_key: str | None = None, height: int = 720
+) -> dict[str, Any] | None:
     """Mount the editor; return the action the user just did (trigger value) or None.
 
-    ``view`` must be JSON-serialisable (keys in the module docstring).
-    ``height`` is the total height in pixels (palette
-    plus canvas); the canvas scrolls vertically when the blocks do not fit.
+    ``view`` must be JSON-serialisable (keys in the module docstring). ``storage_key``
+    (default ``key``) is ``<project>/<scenario>``: the positions of the cards are kept per
+    scenario, and a scenario without its own starts from the last ones of its project.
+    ``height`` is the total height in pixels (palette plus canvas).
     """
     result = _mount(
         key=key,
-        data={**view, "height": int(height)},
+        data=component_data(view, storage_key=storage_key or key, height=height),
         width="stretch",
         height="content",
         on_action_change=_noop,

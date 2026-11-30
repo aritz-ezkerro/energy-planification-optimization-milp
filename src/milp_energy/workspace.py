@@ -39,7 +39,11 @@ from milp_energy.jobs import RunRecord, RunRegistry
 from milp_energy.scenarios import consumptions as cs
 from milp_energy.scenarios import diagram as dg
 from milp_energy.scenarios import variability as vb
-from milp_energy.scenarios.templates import default_profiles, synthetic_timeseries
+from milp_energy.scenarios.templates import (
+    default_profile_sources,
+    default_profiles,
+    synthetic_timeseries,
+)
 from milp_energy.scenarios.templates import template_scenario as _template_scenario
 
 log = logging.getLogger(__name__)
@@ -574,13 +578,12 @@ def _save_profiles(root: Path, data: pd.DataFrame, sources: dict[str, str]) -> N
 
 
 def ensure_profile_library(root: Path) -> None:
-    """Create the profile library with the default (synthetic) profiles if missing."""
+    """Create the profile library with the default consumption curves if missing."""
     if profiles_path(root).is_file():
         return
     profiles = default_profiles()
     data = pd.DataFrame(profiles)
-    source = "sintético (plantillas de milp_energy, semilla 42): sustituir por datos medidos"
-    _save_profiles(root, data, dict.fromkeys(profiles, source))
+    _save_profiles(root, data, default_profile_sources())
 
 
 def save_profile(

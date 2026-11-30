@@ -29,14 +29,14 @@ def _spec(*, units: int = UNITS) -> dict[str, Any]:
                         "name": "Electricidad",
                         "carrier": "electricity",
                         "annual": f"{ANNUAL_EL} MWh",
-                        "profile": "electricidad_residencial",
+                        "profile": "unifamiliar_electricidad",
                     },
                     {
                         "id": "calefaccion",
                         "name": "Calefacción",
                         "carrier": "heat_lt",
                         "annual": f"{ANNUAL_HEAT} MWh",
-                        "profile": "calefaccion",
+                        "profile": "unifamiliar_calefaccion",
                     },
                 ],
             }
@@ -82,7 +82,9 @@ def test_new_project_has_a_reference_scenario(tmp_path: Path) -> None:
     assert not states["diseno"].unlocked
     # the library of default profiles exists and is normalised
     profiles = api.load_profiles(root)
-    assert {"calefaccion", "electricidad_residencial", "plano"} <= set(profiles.columns)
+    assert {"unifamiliar_calefaccion", "unifamiliar_electricidad", "refrigeracion"} <= set(
+        profiles.columns
+    )
     assert all(api.profile_problems(profiles[c]) == [] for c in profiles.columns)
 
 
@@ -179,7 +181,7 @@ def test_merge_and_split_vector_groups(tmp_path: Path) -> None:
                     "name": "Calor",
                     "carrier": "heat_lt",
                     "annual": "50 MWh",
-                    "profile": "calefaccion",
+                    "profile": "unifamiliar_calefaccion",
                 }
             ],
         }

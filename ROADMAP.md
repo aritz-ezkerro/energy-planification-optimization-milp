@@ -43,7 +43,7 @@ Resultado: 151 tests, cobertura del 98 % en `src/`. `milp-energy validate` e `im
 - Arranque MIP redondeado desde la relajación LP (S-WARM) y estado `succeeded_suboptimal`.
 - `jobs/`: proceso hijo, `runs.sqlite`, cancelación y timeout.
 - `cli.py`: `init`, `import-ts`, `validate`, `run`, `list-runs` y `export`.
-- Proyectos demo `projects/demo_building` y `projects/demo_district` con datos sintéticos.
+- Proyectos demo `projects/demo_building` y `projects/demo_district` con datos sintéticos (retirados el 2026-11-30; los sustituye el ejemplo «Gorbeialdea», `examples/gorbeialdea`).
 
 **DoD:** el demo de distrito se resuelve en menos de 10 min con gap ≤ 1 % y genera todos los ficheros de `DATA_SCHEMA.md` §6. **Primera entrega usable (solo CLI).** Cumplido: 466 s y gap 0,006 % con S-WARM (`uv run pytest -m benchmark`).
 
@@ -102,7 +102,7 @@ Pendiente de este bloque (próximos pasos sugeridos):
 - Editar el horizonte desde la UI (hoy fijo en 8760 h: exigiría recortar o regenerar series).
 - Restricción de límite de costes de operación y, si se quiere, autoconsumo mínimo (no lineal con la definición de K-SC).
 - Probar a mano el arrastre y el menú contextual del diagrama en otros navegadores (`AppTest` no ejecuta el JS).
-- Los demos de `projects/` siguen en esquema 1: se migran al abrirlos desde la UI.
+- [x] Proyecto de ejemplo «Gorbeialdea» (actual y cuatro relatos a 2050) con las curvas `sector_uso`: `examples/gorbeialdea/build_project.py` lo genera en `projects/gorbeialdea`.
 
 ## Correcciones del flujo guiado  ✅ completado 2026-11-28 (ADR 0009)
 

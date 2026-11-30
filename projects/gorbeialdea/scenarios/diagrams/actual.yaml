@@ -1,0 +1,118 @@
+order:
+  tech:
+  - red_compra
+  - suministro_gas_natural
+  - caldera_domestico_gas_natural
+  - suministro_gasoleo_c
+  - caldera_domestico_gasoleo_c
+  - suministro_glp
+  - caldera_domestico_glp
+  - suministro_lena
+  - caldera_domestico_lena
+  - caldera_servicios_gas_natural
+  - caldera_servicios_gasoleo_c
+  - caldera_servicios_glp
+  - caldera_industria_gas_natural
+  - suministro_gasoleo_a
+  - suministro_gasolina
+  bus:
+  - grupo_electricity_2
+  - bus_domestico_gas_natural_heat_lt
+  - bus_domestico_gasoleo_c_heat_lt
+  - bus_domestico_glp_heat_lt
+  - bus_domestico_lena_heat_lt
+  - bus_servicios_gas_natural_heat_lt
+  - bus_servicios_gasoleo_c_heat_lt
+  - bus_servicios_glp_heat_lt
+  - bus_industria_gas_natural_heat_lt
+  - grupo_natural_gas_1
+  - bus_turismos_y_motos_gasolina_natural_gas
+  - bus_gas_natural
+  - bus_gasoleo_c
+  - bus_glp
+  - bus_lena
+  load:
+  - dem_domestico_electricidad
+  - dem_servicios_electricidad
+  - dem_industria_electricidad
+  - dem_domestico_gas_natural_calefaccion
+  - dem_domestico_gas_natural_acs
+  - dem_domestico_gasoleo_c_calefaccion
+  - dem_domestico_gasoleo_c_acs
+  - dem_domestico_glp_calefaccion
+  - dem_domestico_glp_acs
+  - dem_domestico_lena_calefaccion
+  - dem_servicios_gas_natural_calefaccion
+  - dem_servicios_gas_natural_acs
+  - dem_servicios_gasoleo_c_calefaccion
+  - dem_servicios_gasoleo_c_acs
+  - dem_servicios_glp_calefaccion
+  - dem_servicios_glp_acs
+  - dem_industria_gas_natural_calor_de_proceso
+  - dem_turismos_diesel_combustible
+  - dem_turismos_y_motos_gasolina_combustible
+  - dem_furgonetas_y_camiones_diesel_combustible
+groups:
+  grupo_electricity_2:
+    members:
+    - id: bus_domestico_electricity
+      carrier: electricity
+    - id: bus_servicios_electricity
+      carrier: electricity
+    - id: bus_industria_electricity
+      carrier: electricity
+    links:
+      dem_domestico_electricidad:
+        bus: bus_domestico_electricity
+      dem_servicios_electricidad:
+        bus: bus_servicios_electricity
+      dem_industria_electricidad:
+        bus: bus_industria_electricity
+  grupo_natural_gas_1:
+    members:
+    - id: bus_turismos_diesel_natural_gas
+      carrier: natural_gas
+    - id: bus_furgonetas_y_camiones_diesel_natural_gas
+      carrier: natural_gas
+    links:
+      dem_turismos_diesel_combustible:
+        bus: bus_turismos_diesel_natural_gas
+      dem_furgonetas_y_camiones_diesel_combustible:
+        bus: bus_furgonetas_y_camiones_diesel_natural_gas
+consumptions:
+- dem_domestico_electricidad
+- dem_servicios_electricidad
+- dem_industria_electricidad
+- dem_domestico_gas_natural_calefaccion
+- dem_domestico_gas_natural_acs
+- dem_domestico_gasoleo_c_calefaccion
+- dem_domestico_gasoleo_c_acs
+- dem_domestico_glp_calefaccion
+- dem_domestico_glp_acs
+- dem_domestico_lena_calefaccion
+- dem_servicios_gas_natural_calefaccion
+- dem_servicios_gas_natural_acs
+- dem_servicios_gasoleo_c_calefaccion
+- dem_servicios_gasoleo_c_acs
+- dem_servicios_glp_calefaccion
+- dem_servicios_glp_acs
+- dem_industria_gas_natural_calor_de_proceso
+- dem_turismos_diesel_combustible
+- dem_turismos_y_motos_gasolina_combustible
+- dem_furgonetas_y_camiones_diesel_combustible
+labels:
+  bus_domestico_gas_natural_heat_lt: Doméstico Gas natural · calor
+  bus_domestico_gasoleo_c_heat_lt: Doméstico Gasóleo C · calor
+  bus_domestico_glp_heat_lt: Doméstico GLP · calor
+  bus_domestico_lena_heat_lt: Doméstico Leña · calor
+  bus_servicios_gas_natural_heat_lt: Servicios Gas natural · calor
+  bus_servicios_gasoleo_c_heat_lt: Servicios Gasóleo C · calor
+  bus_servicios_glp_heat_lt: Servicios GLP · calor
+  bus_industria_gas_natural_heat_lt: Industria Gas natural · calor
+  bus_turismos_y_motos_gasolina_natural_gas: Gasolina
+  grupo_electricity_2: Electricidad
+  bus_gas_natural: Gas natural
+  bus_gasoleo_c: Gasóleo C
+  bus_glp: GLP
+  bus_lena: Leña
+  grupo_natural_gas_1: Gasóleo A

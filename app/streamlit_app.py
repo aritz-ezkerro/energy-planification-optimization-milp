@@ -18,7 +18,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from branding import page_icon
-from ui_state import PAGE_FILES, sidebar
+from ui_state import NEW_SCENARIO_KEY, PAGE_FILES, sidebar
 
 TITLES = {
     "inicio": "Inicio",
@@ -46,6 +46,8 @@ pages = {
     for key, path in PAGE_FILES.items()
 }
 navigation = st.navigation(list(pages.values()), position="hidden")
+if navigation.url_path != "escenarios":
+    st.session_state.pop(NEW_SCENARIO_KEY, None)  # leaving the page closes its form
 if navigation.url_path not in ("", "inicio"):
     sidebar(pages)
 navigation.run()

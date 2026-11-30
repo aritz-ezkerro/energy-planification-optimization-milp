@@ -4,7 +4,9 @@ obligatorio y sirve de referencia para comparar los escenarios futuros."""
 from __future__ import annotations
 
 import streamlit as st
+from branding import TURQUOISE
 from ui_state import (
+    NEW_SCENARIO_KEY,
     RUN_KEY,
     SCENARIO_KEY,
     current_scenario_id,
@@ -39,20 +41,29 @@ def select(scenario_id: str) -> None:
     st.session_state.pop(RUN_KEY, None)
 
 
+def show_new_form(visible: bool) -> None:
+    st.session_state[NEW_SCENARIO_KEY] = visible
+
+
+# The card of the scenario being edited gets a thick frame besides its «En edición» badge:
+# the width, the icon and the text make it readable without relying on colour.
+st.html(f"<style>.st-key-scenario-active {{ border: 3px solid {TURQUOISE}; }}</style>")
+
 for entry in entries:
     runs = api.scenario_runs(project, entry.id, limit=200)
     last = runs[0] if runs else None
-    with st.container(border=True):
+    editing = entry.id == active
+    with st.container(border=True, key="scenario-active" if editing else None):
         head, actions = st.columns([3, 2], vertical_alignment="center")
-        badges = " :blue-badge[Escenario actual · referencia]" if entry.is_reference else ""
-        badges += " :green-badge[seleccionado]" if entry.id == active else ""
+        badges = " :green-badge[:material/edit: En edición]" if editing else ""
+        badges += " :blue-badge[Escenario actual · referencia]" if entry.is_reference else ""
         head.markdown(f"#### {entry.title}{badges}")
         head.caption(
             (entry.description or "Sin descripción")
             + " · "
             + (f"última ejecución: {status_label(str(last.status))}" if last else "sin ejecutar")
         )
-        if entry.id != active and actions.button(
+        if not editing and actions.button(
             "Trabajar en este escenario", key=f"use-{entry.id}", icon=":material/edit:"
         ):
             select(entry.id)
@@ -97,27 +108,50 @@ for entry in entries:
                 st.session_state.pop(SCENARIO_KEY, None)
                 st.rerun()
 
-st.subheader("Nuevo escenario")
-with st.form("new-scenario"):
-    title = st.text_input("Nombre", placeholder="p. ej. Escenario futuro 2030")
-    description = st.text_area("Descripción", height=68)
-    source = st.selectbox(
-        "Punto de partida",
-        [None, *(e.id for e in entries)],
-        format_func=lambda i: (
-            "Desde cero (sin consumos ni tecnologías)"
-            if i is None
-            else f"Duplicar «{next(e.title for e in entries if e.id == i)}»"
-        ),
-        help="Al duplicar se copian consumos, diseño, restricciones y series; después cada "
-        "escenario se modifica de forma independiente.",
+if not entries:
+    st.info(
+        "Todavía no hay escenarios. Pulsa «Nuevo escenario» para crear el primero.",
+        icon=":material/layers:",
     )
-    if st.form_submit_button("Crear escenario", type="primary", icon=":material/add:"):
-        if not title.strip():
-            st.error("Pon un nombre al escenario.")
-        else:
-            new_id = api.create_scenario(project, title, description, copy_from=source)
-            select(new_id)
-            st.rerun()
+
+# The form of a new scenario stays hidden until asked for.
+if not st.session_state.get(NEW_SCENARIO_KEY):
+    st.button(
+        "Nuevo escenario",
+        key="open-new-scenario",
+        icon=":material/add:",
+        type="secondary" if entries else "primary",
+        on_click=show_new_form,
+        args=(True,),
+    )
+else:
+    with st.form("new-scenario"):
+        st.subheader("Nuevo escenario")
+        title = st.text_input("Nombre", placeholder="p. ej. Escenario futuro 2030")
+        description = st.text_area("Descripción", height=68)
+        source = st.selectbox(
+            "Punto de partida",
+            [None, *(e.id for e in entries)],
+            format_func=lambda i: (
+                "Desde cero (sin consumos ni tecnologías)"
+                if i is None
+                else f"Duplicar «{next(e.title for e in entries if e.id == i)}»"
+            ),
+            help="Al duplicar se copian consumos, diseño, restricciones y series; después cada "
+            "escenario se modifica de forma independiente.",
+        )
+        with st.container(horizontal=True):
+            create = st.form_submit_button("Crear escenario", type="primary", icon=":material/add:")
+            st.form_submit_button(
+                "Cancelar", icon=":material/close:", on_click=show_new_form, args=(False,)
+            )
+        if create:
+            if not title.strip():
+                st.error("Pon un nombre al escenario.")
+            else:
+                new_id = api.create_scenario(project, title, description, copy_from=source)
+                select(new_id)
+                show_new_form(False)
+                st.rerun()
 
 nav_footer("escenarios")

@@ -27,14 +27,14 @@ SPEC: dict[str, Any] = {
                     "name": "Electricidad",
                     "carrier": "electricity",
                     "annual": "3.5 MWh",
-                    "profile": "electricidad_residencial",
+                    "profile": "unifamiliar_electricidad",
                 },
                 {
                     "id": "calefaccion",
                     "name": "Calefacción",
                     "carrier": "heat_lt",
                     "annual": "9 MWh",
-                    "profile": "calefaccion",
+                    "profile": "unifamiliar_calefaccion",
                 },
             ],
         },
@@ -47,7 +47,7 @@ SPEC: dict[str, Any] = {
                     "name": "Calor",
                     "carrier": "heat_lt",
                     "annual": "40 MWh",
-                    "profile": "calefaccion",
+                    "profile": "unifamiliar_calefaccion",
                 }
             ],
         },
@@ -180,6 +180,7 @@ def test_locked_steps_say_what_to_do(tmp_path: Path) -> None:
 def test_scenarios_page_creates_and_duplicates(tmp_path: Path) -> None:
     root, _ = designed_project(tmp_path)
     at = _app(root, "escenarios")
+    _button(at, "Nuevo escenario").click().run()
     form_title = next(t for t in at.text_input if t.placeholder.startswith("p. ej. Escenario"))
     form_title.input("Futuro 2030")
     next(s for s in at.selectbox if s.label == "Punto de partida").set_value("actual")

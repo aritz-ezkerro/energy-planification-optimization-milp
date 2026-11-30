@@ -1,0 +1,149 @@
+start_utc: null
+timezone: null
+notes:
+- 'normalised hourly profiles: each column sums to 1 over 8760 h'
+columns:
+  unifamiliar_calefaccion:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS'
+    imported_at: ''
+    filled: null
+  unifamiliar_acs:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS'
+    imported_at: ''
+    filled: null
+  unifamiliar_electricidad:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENERKIDE'
+    imported_at: ''
+    filled: null
+  multifamiliar_calefaccion:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS'
+    imported_at: ''
+    filled: null
+  multifamiliar_acs:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS'
+    imported_at: ''
+    filled: null
+  multifamiliar_electricidad:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENERKIDE'
+    imported_at: ''
+    filled: null
+  transporte_ligero:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): API de tráfico de Euskadi (aforos)
+      MoveUskadi, GTFS de Álavabus,Feed de Álavabus en Transitland,Feed de Álavabus
+      en MobilityDatabase'
+    imported_at: ''
+    filled: null
+  transporte_pesado:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): API de tráfico de Euskadi (aforos)
+      MoveUskadi, GTFS de Álavabus,Feed de Álavabus en Transitland,Feed de Álavabus
+      en MobilityDatabase'
+    imported_at: ''
+    filled: null
+  transporte_publico:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): API de tráfico de Euskadi (aforos)
+      MoveUskadi, GTFS de Álavabus,Feed de Álavabus en Transitland,Feed de Álavabus
+      en MobilityDatabase'
+    imported_at: ''
+    filled: null
+  industria:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): DATADIS BARCELONA+REE+CALENDARIO'
+    imported_at: ''
+    filled: null
+  oficina_calefaccion:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS+CALENER'
+    imported_at: ''
+    filled: null
+  oficina_acs:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS+CALENER'
+    imported_at: ''
+    filled: null
+  oficina_electricidad:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS+CALENER'
+    imported_at: ''
+    filled: null
+  docencia_calefaccion:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS+CALENER'
+    imported_at: ''
+    filled: null
+  docencia_acs:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS+CALENER'
+    imported_at: ''
+    filled: null
+  docencia_electricidad:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS+CALENER'
+    imported_at: ''
+    filled: null
+  hotel_calefaccion:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS+CALENER'
+    imported_at: ''
+    filled: null
+  hotel_acs:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS+CALENER'
+    imported_at: ''
+    filled: null
+  hotel_electricidad:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS+CALENER'
+    imported_at: ''
+    filled: null
+  restaurante_calefaccion:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS+CALENER'
+    imported_at: ''
+    filled: null
+  restaurante_acs:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS+CALENER'
+    imported_at: ''
+    filled: null
+  restaurante_electricidad:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'PerfilesHorarios_v4.xlsx (PF_real): ENEKO ITURRIAGA TESIS+CALENER'
+    imported_at: ''
+    filled: null
+  refrigeracion:
+    unit_internal: '-'
+    unit_source: '-'
+    source: 'sintético (plantilla district, semilla 42): sin curva medida'
+    imported_at: ''
+    filled: null

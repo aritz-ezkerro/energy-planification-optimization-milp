@@ -22,6 +22,8 @@ RUN_KEY = "run_id"
 SCENARIO_KEY = "scenario"
 #: Set before switching to «Restricciones» to open its «Opciones del solver».
 SOLVER_OPEN_KEY = "open_solver_options"
+#: True while the «Nuevo escenario» form is open in «Escenarios».
+NEW_SCENARIO_KEY = "new_scenario_open"
 PROJECT_QUERY = "proyecto"
 SCENARIO_QUERY = "escenario"
 STATUS_ICONS = {

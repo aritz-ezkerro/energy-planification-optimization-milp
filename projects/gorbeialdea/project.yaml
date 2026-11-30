@@ -1,0 +1,34 @@
+schema_version: 2
+name: Gorbeialdea
+description: Proyecto de ejemplo con la situación actual y cuatro relatos a 2050
+lifetime: 25.0 a
+scale: district
+catalog: default
+reference_scenario: actual
+scenarios:
+  actual:
+    title: Escenario actual
+    description: Estado energético de partida del proyecto
+    unconstrained: true
+    saved_constraints: {}
+  r1:
+    title: R1 2050 · Menos demanda y recursos locales
+    description: Menos demanda en edificios, renovables locales, biomasa y biogás
+    unconstrained: true
+    saved_constraints: {}
+  r2:
+    title: R2 2050 · Comunidad y red de calor
+    description: FV, minieólica, red de calor con biomasa y baterías comunitarias
+    unconstrained: false
+    saved_constraints: {}
+  r3:
+    title: R3 2050 · Gran escala y electrificación
+    description: FV en suelo, eólica grande, industria electrificada, biogás y batería
+      grande
+    unconstrained: false
+    saved_constraints: {}
+  r4:
+    title: R4 2050 · Transición parcial con respaldo
+    description: FV en cubierta, bombas de calor, batería de respaldo y calderas existentes
+    unconstrained: false
+    saved_constraints: {}

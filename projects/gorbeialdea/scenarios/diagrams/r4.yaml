@@ -1,0 +1,104 @@
+order:
+  tech:
+  - red_compra
+  - suministro_gasoleo_a
+  - suministro_hvo
+  - fv_cubierta
+  - bdc_domestico
+  - bdc_servicios
+  - bdc_industria
+  - suministro_gas_natural
+  - caldera_domestico_gas_natural
+  - suministro_gasoleo_c
+  - caldera_domestico_gasoleo_c
+  - suministro_glp
+  - caldera_domestico_glp
+  - suministro_lena
+  - caldera_domestico_lena
+  - caldera_servicios_gas_natural
+  - caldera_servicios_gasoleo_c
+  - caldera_servicios_glp
+  - caldera_industria_gas_natural
+  - bateria_respaldo
+  bus:
+  - grupo_electricity_2
+  - bus_domestico_heat_lt
+  - bus_servicios_heat_lt
+  - bus_industria_heat_lt
+  - grupo_natural_gas_1
+  - bus_gas_natural
+  - bus_gasoleo_c
+  - bus_glp
+  - bus_lena
+  load:
+  - dem_domestico_electricidad
+  - dem_domestico_calefaccion
+  - dem_domestico_acs
+  - dem_servicios_electricidad
+  - dem_servicios_calefaccion
+  - dem_servicios_acs
+  - dem_industria_electricidad
+  - dem_industria_calor_de_proceso
+  - dem_transporte_ligero_electricidad
+  - dem_transporte_ligero_combustible
+  - dem_transporte_pesado_electricidad
+  - dem_transporte_pesado_combustible
+  - red_venta
+groups:
+  grupo_electricity_2:
+    members:
+    - id: bus_domestico_electricity
+      carrier: electricity
+    - id: bus_servicios_electricity
+      carrier: electricity
+    - id: bus_industria_electricity
+      carrier: electricity
+    - id: bus_transporte_ligero_electricity
+      carrier: electricity
+    - id: bus_transporte_pesado_electricity
+      carrier: electricity
+    links:
+      dem_domestico_electricidad:
+        bus: bus_domestico_electricity
+      dem_servicios_electricidad:
+        bus: bus_servicios_electricity
+      dem_industria_electricidad:
+        bus: bus_industria_electricity
+      dem_transporte_ligero_electricidad:
+        bus: bus_transporte_ligero_electricity
+      dem_transporte_pesado_electricidad:
+        bus: bus_transporte_pesado_electricity
+  grupo_natural_gas_1:
+    members:
+    - id: bus_transporte_ligero_natural_gas
+      carrier: natural_gas
+    - id: bus_transporte_pesado_natural_gas
+      carrier: natural_gas
+    links:
+      dem_transporte_ligero_combustible:
+        bus: bus_transporte_ligero_natural_gas
+      dem_transporte_pesado_combustible:
+        bus: bus_transporte_pesado_natural_gas
+consumptions:
+- dem_domestico_electricidad
+- dem_domestico_calefaccion
+- dem_domestico_acs
+- dem_servicios_electricidad
+- dem_servicios_calefaccion
+- dem_servicios_acs
+- dem_industria_electricidad
+- dem_industria_calor_de_proceso
+- dem_transporte_ligero_electricidad
+- dem_transporte_ligero_combustible
+- dem_transporte_pesado_electricidad
+- dem_transporte_pesado_combustible
+labels:
+  bus_domestico_heat_lt: Doméstico · calor
+  bus_servicios_heat_lt: Servicios · calor
+  bus_industria_heat_lt: Industria · calor
+  grupo_electricity_2: Electricidad
+  grupo_natural_gas_1: Gasóleo A / HVO
+  bus_gas_natural: Gas natural
+  bus_gasoleo_c: Gasóleo C
+  bus_glp: GLP
+  bus_lena: Leña

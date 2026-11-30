@@ -1,0 +1,248 @@
+schema_version: 1
+name: r4
+description: FV en cubierta, bombas de calor, batería de respaldo y calderas existentes
+scale: district
+catalog: catalog.yaml
+time:
+  year: 2025
+  periods: 8760
+  timestep: 1 h
+  timezone: Europe/Madrid
+economics:
+  discount_rate: 0.05
+  co2_price: 200 EUR/t
+constraints:
+  co2_cap: null
+  min_self_sufficiency: 0.4
+solver:
+  name: highs
+  mip_gap: 0.01
+  time_limit: 1800 s
+  threads: 0
+timeseries: timeseries/r4.parquet
+buses:
+- id: bus_domestico_heat_lt
+  carrier: heat_lt
+- id: bus_servicios_heat_lt
+  carrier: heat_lt
+- id: bus_industria_heat_lt
+  carrier: heat_lt
+- id: grupo_electricity_2
+  carrier: electricity
+- id: grupo_natural_gas_1
+  carrier: natural_gas
+- carrier: natural_gas
+  id: bus_gas_natural
+- carrier: natural_gas
+  id: bus_gasoleo_c
+- carrier: natural_gas
+  id: bus_glp
+- carrier: natural_gas
+  id: bus_lena
+components:
+- id: dem_domestico_electricidad
+  type: demand
+  description: Doméstico · Electricidad
+  profile: ts:dem_domestico_electricidad
+  bus: grupo_electricity_2
+- id: dem_domestico_calefaccion
+  type: demand
+  description: Doméstico · Calefacción
+  profile: ts:dem_domestico_calefaccion
+  bus: bus_domestico_heat_lt
+- id: dem_domestico_acs
+  type: demand
+  description: Doméstico · ACS
+  profile: ts:dem_domestico_acs
+  bus: bus_domestico_heat_lt
+- id: dem_servicios_electricidad
+  type: demand
+  description: Servicios · Electricidad
+  profile: ts:dem_servicios_electricidad
+  bus: grupo_electricity_2
+- id: dem_servicios_calefaccion
+  type: demand
+  description: Servicios · Calefacción
+  profile: ts:dem_servicios_calefaccion
+  bus: bus_servicios_heat_lt
+- id: dem_servicios_acs
+  type: demand
+  description: Servicios · ACS
+  profile: ts:dem_servicios_acs
+  bus: bus_servicios_heat_lt
+- id: dem_industria_electricidad
+  type: demand
+  description: Industria · Electricidad
+  profile: ts:dem_industria_electricidad
+  bus: grupo_electricity_2
+- id: dem_industria_calor_de_proceso
+  type: demand
+  description: Industria · Calor de proceso
+  profile: ts:dem_industria_calor_de_proceso
+  bus: bus_industria_heat_lt
+- id: dem_transporte_ligero_electricidad
+  type: demand
+  description: Transporte ligero · Electricidad
+  profile: ts:dem_transporte_ligero_electricidad
+  bus: grupo_electricity_2
+- id: dem_transporte_ligero_combustible
+  type: demand
+  description: Transporte ligero · Combustible
+  profile: ts:dem_transporte_ligero_combustible
+  bus: grupo_natural_gas_1
+- id: dem_transporte_pesado_electricidad
+  type: demand
+  description: Transporte pesado · Electricidad
+  profile: ts:dem_transporte_pesado_electricidad
+  bus: grupo_electricity_2
+- id: dem_transporte_pesado_combustible
+  type: demand
+  description: Transporte pesado · Combustible
+  profile: ts:dem_transporte_pesado_combustible
+  bus: grupo_natural_gas_1
+- price: ts:price_import
+  emission_factor: ts:ef_grid
+  max_power: 200 MW
+  id: red_compra
+  type: grid_import
+  bus: grupo_electricity_2
+- price: ts:price_export
+  max_power: 10 MW
+  id: red_venta
+  type: grid_export
+  bus: grupo_electricity_2
+- description: Gasóleo A
+  price: 150 EUR/MWh
+  emission_factor: 0.267 t/MWh
+  id: suministro_gasoleo_a
+  type: commodity
+  bus: grupo_natural_gas_1
+- description: HVO
+  price: 180 EUR/MWh
+  emission_factor: 0.0 t/MWh
+  id: suministro_hvo
+  type: commodity
+  bus: grupo_natural_gas_1
+- technology: pv_rooftop
+  profile: ts:pv_cf
+  capacity:
+    invest: true
+    max: 80 MW
+  id: fv_cubierta
+  type: renewable
+  bus: grupo_electricity_2
+- technology: heat_pump_air_water
+  cop: 3.0
+  capacity:
+    invest: true
+    max: 60 MW
+  id: bdc_domestico
+  type: heat_pump
+  input: grupo_electricity_2
+  output: bus_domestico_heat_lt
+- technology: heat_pump_air_water
+  cop: 3.0
+  capacity:
+    invest: true
+    max: 60 MW
+  id: bdc_servicios
+  type: heat_pump
+  input: grupo_electricity_2
+  output: bus_servicios_heat_lt
+- technology: hp_industrial
+  cop: 2.5
+  capacity:
+    invest: true
+    max: 60 MW
+  id: bdc_industria
+  type: heat_pump
+  input: grupo_electricity_2
+  output: bus_industria_heat_lt
+- description: Gas natural
+  price: 75 EUR/MWh
+  emission_factor: 0.202 t/MWh
+  id: suministro_gas_natural
+  type: commodity
+  bus: bus_gas_natural
+- technology: gas_boiler
+  capacity:
+    existing: 2.342 MW
+  id: caldera_domestico_gas_natural
+  type: boiler
+  input: bus_gas_natural
+  output: bus_domestico_heat_lt
+- description: Gasóleo C
+  price: 95 EUR/MWh
+  emission_factor: 0.267 t/MWh
+  id: suministro_gasoleo_c
+  type: commodity
+  bus: bus_gasoleo_c
+- technology: diesel_boiler
+  capacity:
+    existing: 6.950 MW
+  id: caldera_domestico_gasoleo_c
+  type: boiler
+  input: bus_gasoleo_c
+  output: bus_domestico_heat_lt
+- description: GLP
+  price: 110 EUR/MWh
+  emission_factor: 0.227 t/MWh
+  id: suministro_glp
+  type: commodity
+  bus: bus_glp
+- technology: lpg_boiler
+  capacity:
+    existing: 5.688 MW
+  id: caldera_domestico_glp
+  type: boiler
+  input: bus_glp
+  output: bus_domestico_heat_lt
+- description: Leña
+  price: 45 EUR/MWh
+  emission_factor: 0.0 t/MWh
+  id: suministro_lena
+  type: commodity
+  bus: bus_lena
+- technology: wood_stove
+  capacity:
+    existing: 1.577 MW
+  id: caldera_domestico_lena
+  type: boiler
+  input: bus_lena
+  output: bus_domestico_heat_lt
+- technology: gas_boiler
+  capacity:
+    existing: 21.249 MW
+  id: caldera_servicios_gas_natural
+  type: boiler
+  input: bus_gas_natural
+  output: bus_servicios_heat_lt
+- technology: diesel_boiler
+  capacity:
+    existing: 5.115 MW
+  id: caldera_servicios_gasoleo_c
+  type: boiler
+  input: bus_gasoleo_c
+  output: bus_servicios_heat_lt
+- technology: lpg_boiler
+  capacity:
+    existing: 1.372 MW
+  id: caldera_servicios_glp
+  type: boiler
+  input: bus_glp
+  output: bus_servicios_heat_lt
+- technology: gas_boiler
+  capacity:
+    existing: 10.685 MW
+  id: caldera_industria_gas_natural
+  type: boiler
+  input: bus_gas_natural
+  output: bus_industria_heat_lt
+- technology: li_ion
+  capacity:
+    invest: true
+    max_energy: 1000 MWh
+    min_energy: 84 MWh
+  id: bateria_respaldo
+  type: storage
+  bus: grupo_electricity_2

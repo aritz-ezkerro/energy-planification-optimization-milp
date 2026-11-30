@@ -1,0 +1,130 @@
+# Supuestos del proyecto de ejemplo «Gorbeialdea». Los lee build_project.py.
+# Cada valor o bloque indica su fuente: «Encargo» (dato facilitado por el usuario), un fichero
+# de datos/ o «SUPUESTO» (valor elegido para el ejemplo, sin fuente: revisar antes de usarlo).
+
+proyecto:
+  nombre: Gorbeialdea
+  vida_util_anios: 25            # años. Encargo
+  descripcion: Proyecto de ejemplo con la situación actual y cuatro relatos a 2050
+  limite_tiempo: "1800 s"        # Encargo
+
+economia:
+  tasa_descuento: 0.05           # [-]. SUPUESTO (valor por defecto de la app)
+  co2_actual: "0 EUR/t"          # SUPUESTO: hoy no se paga por emitir
+  co2_2050: "200 EUR/t"          # Encargo
+
+series:
+  precio_compra: {fichero: "ENERGY PRICE_REE.csv", unidad: EUR/kWh, fuente: "REE (PIC_ENEDI, 2.OEMOF v.1)"}
+  precio_venta: {fichero: "FEEDIN TARIFF_REE.csv", unidad: EUR/kWh, fuente: "REE (PIC_ENEDI, 2.OEMOF v.1)"}
+  fv: {fichero: PV_8760.csv, unidad: "-", fuente: "factor de capacidad (PIC_ENEDI, 6.OEMOF v.2)"}
+  eolica: {fichero: WP_8760.csv, unidad: "-", fuente: "factor de capacidad (PIC_ENEDI, 6.OEMOF v.2)"}
+  factor_minieolica: 0.6         # [-] sobre WP_8760. Encargo
+  factor_emision_red: 0.11       # t/MWh, igual en todos los escenarios. Encargo
+
+suministros:                     # precio en EUR/MWh, emisiones en t/MWh (energía final)
+  gas_natural: {nombre: Gas natural, precio: 75, emisiones: 0.202, fuente: Encargo}
+  gasoleo_c: {nombre: Gasóleo C, precio: 95, emisiones: 0.267, fuente: Encargo}
+  glp: {nombre: GLP, precio: 110, emisiones: 0.227, fuente: Encargo}
+  lena: {nombre: Leña, precio: 45, emisiones: 0.0, fuente: Encargo}
+  gasoleo_a: {nombre: Gasóleo A, precio: 150, emisiones: 0.267, fuente: Encargo}
+  gasolina: {nombre: Gasolina, precio: 170, emisiones: 0.249, fuente: Encargo}
+  hvo: {nombre: HVO, precio: 180, emisiones: 0.0, fuente: Encargo}
+  biomasa: {nombre: Biomasa, precio: 45, emisiones: 0.0, fuente: "SUPUESTO (igual que la leña)"}
+  biogas: {nombre: Biogás local, precio: 60, emisiones: 0.0, potencia_max: "3 MW", fuente: "precio SUPUESTO; 3 MW del Encargo, aplicados al combustible de entrada (SUPUESTO)"}
+
+# Demandas actuales en MWh/a: calor útil (= final x rendimiento), electricidad final y
+# energía final del transporte. Encargo (también los perfiles y su reparto).
+demanda_actual:
+  electricidad:
+    domestico: {MWh: 13380, perfil: unifamiliar_electricidad}
+    servicios: {MWh: 47707, perfil: oficina_electricidad}
+    industria: {MWh: 109579, perfil: industria}
+  calor:
+    domestico: {gas_natural: 4573, gasoleo_c: 13575, glp: 11110, lena: 2642}
+    servicios: {gas_natural: 24166, gasoleo_c: 5817, glp: 1560}
+    industria: {gas_natural: 54283}
+  perfiles_calor:                # [reparto (-), perfil] de cada demanda de calor
+    domestico: {Calefacción: [0.75, unifamiliar_calefaccion], ACS: [0.25, unifamiliar_acs]}
+    servicios: {Calefacción: [0.80, oficina_calefaccion], ACS: [0.20, hotel_acs]}
+    industria: {Calor de proceso: [1.0, industria]}
+    lena: {Calefacción: [1.0, unifamiliar_calefaccion]}
+  transporte:
+    turismos_diesel: {nombre: Turismos diésel, MWh: 85418, perfil: transporte_ligero, grupo: ligero, combustible: gasoleo_a}
+    gasolina: {nombre: Turismos y motos gasolina, MWh: 8190, perfil: transporte_ligero, grupo: ligero, combustible: gasolina}
+    pesado: {nombre: Furgonetas y camiones diésel, MWh: 60374, perfil: transporte_pesado, grupo: pesado, combustible: gasoleo_a}
+
+calderas_existentes:             # rendimientos del Encargo (gas: catálogo por defecto, 0.92)
+  gas_natural: {tecnologia: gas_boiler, rendimiento: 0.92}
+  gasoleo_c: {tecnologia: diesel_boiler, rendimiento: 0.85}
+  glp: {tecnologia: lpg_boiler, rendimiento: 0.90}
+  lena: {tecnologia: wood_stove, rendimiento: 0.65}
+margen_calderas_existentes: 1.2  # veces la punta horaria de su bus. Encargo
+
+transporte_2050:                 # MWh eléctricos por MWh de actividad. Encargo
+  consumo_electrico_relativo: {ligero: 0.33, pesado: 0.45}
+
+escenarios_2050:                 # Encargo (títulos y descripciones: SUPUESTO)
+  r1:
+    titulo: R1 2050 · Menos demanda y recursos locales
+    descripcion: Menos demanda en edificios, renovables locales, biomasa y biogás
+    reduccion_calor_edificios: 0.30
+    reduccion_electricidad_edificios: 0.20
+    cuota_electrica: {ligero: 1.00, pesado: 0.60}
+    autosuficiencia_min: null
+  r2:
+    titulo: R2 2050 · Comunidad y red de calor
+    descripcion: FV, minieólica, red de calor con biomasa y baterías comunitarias
+    cuota_electrica: {ligero: 0.90, pesado: 0.50}
+    autosuficiencia_min: 0.70
+  r3:
+    titulo: R3 2050 · Gran escala y electrificación
+    descripcion: FV en suelo, eólica grande, industria electrificada, biogás y batería grande
+    cuota_electrica: {ligero: 1.00, pesado: 0.70}
+    autosuficiencia_min: 0.50
+  r4:
+    titulo: R4 2050 · Transición parcial con respaldo
+    descripcion: FV en cubierta, bombas de calor, batería de respaldo y calderas existentes
+    cuota_electrica: {ligero: 0.70, pesado: 0.30}
+    autosuficiencia_min: 0.40
+    bateria_respaldo_min: "84 MWh"
+
+cop:                             # [-] constante. Encargo
+  edificios: 3.0
+  industria: 2.5
+
+maximos:                         # capacidad nueva máxima
+  # Superficie de cubierta (m2, datos del usuario): unifamiliar 338968.02; industrial 380595.96;
+  # docencia 939.85; oficina 14174.52; restaurante 4620.74; multifamiliar 24167.18; hotel 2194.49;
+  # residencia 4308.00; comercio 29647.66; salud 398.44. Total 800014.86 m2 x 0.2 kWp/m2 (SUPUESTO,
+  # 160 MW si toda fuera útil; se toma útil el 50 % (SUPUESTO) = 80 MW.
+  fv_cubierta: "80 MW"
+  fv_suelo: "300 MW"             # Encargo
+  minieolica: "50 MW"            # Encargo
+  eolica: "200 MW"               # Encargo
+  bomba_calor: "60 MW"           # Encargo (cada una)
+  bateria: "1000 MWh"            # Encargo
+  red: "200 MW"                  # Encargo (compra y venta)
+  caldera: "100 MW"              # SUPUESTO (biomasa y biogás)
+  cogeneracion: "10 MW"          # SUPUESTO (potencia eléctrica; la limita el biogás)
+  resistencia: "60 MW"           # SUPUESTO
+  deposito: "1000 MWh"           # SUPUESTO
+
+# Topes por escenario según cada relato (SUPUESTO); sustituyen a los de «maximos».
+maximos_por_escenario:
+  r1: {minieolica: "2 MW", venta: "10 MW"}
+  r2: {fv_suelo: "60 MW", minieolica: "5 MW", venta: "30 MW"}
+  r3: {fv_suelo: "120 MW", eolica: "15 MW", venta: "100 MW"}
+  r4: {venta: "10 MW"}
+
+# Tecnologías añadidas a la copia del catálogo del proyecto. Costes y vida útil: SUPUESTO.
+# Rendimientos de diesel_boiler, lpg_boiler, wood_stove y biomass_boiler: Encargo.
+# El resto de tecnologías usa el catálogo por defecto (valores provisionales).
+catalogo:
+  wind_large: {category: renewable, name: Eólica grande, capex: "1300 EUR/kW", fom: "2.5 %/a", lifetime: "25 a", source: SUPUESTO}
+  diesel_boiler: {category: boiler, name: Caldera de gasóleo C, capex: "120 EUR/kW", fom: "2 %/a", lifetime: "20 a", efficiency: 0.85, source: SUPUESTO}
+  lpg_boiler: {category: boiler, name: Caldera de GLP, capex: "100 EUR/kW", fom: "2 %/a", lifetime: "20 a", efficiency: 0.90, source: SUPUESTO}
+  wood_stove: {category: boiler, name: Estufa de leña, capex: "150 EUR/kW", fom: "2 %/a", lifetime: "20 a", efficiency: 0.65, source: SUPUESTO}
+  biomass_boiler: {category: boiler, name: Caldera de biomasa, capex: "400 EUR/kW", fom: "3 %/a", lifetime: "20 a", efficiency: 0.85, source: SUPUESTO}
+  biogas_boiler: {category: boiler, name: Caldera de biogás, capex: "150 EUR/kW", fom: "2 %/a", lifetime: "20 a", efficiency: 0.90, source: SUPUESTO}
+  hp_industrial: {category: heat_pump, name: Bomba de calor industrial, capex: "1000 EUR/kW", fom: "2 %/a", lifetime: "20 a", carnot_efficiency: 0.45, sink_temperature: "90 degC", cop_max: 4, source: SUPUESTO}
+  li_ion_grande: {category: storage, name: Batería de gran escala, capex_energy: "220 EUR/kWh", fom: "1 %/a", lifetime: "15 a", efficiency_charge: 0.95, efficiency_discharge: 0.95, self_discharge: "0.0001 1/h", c_rate_charge: "0.25 1/h", c_rate_discharge: "0.25 1/h", min_soc: 0.1, source: SUPUESTO}

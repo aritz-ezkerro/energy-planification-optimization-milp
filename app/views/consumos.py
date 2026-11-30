@@ -113,13 +113,17 @@ def rows_to_consumptions(
         if value is None or pd.isna(value):
             problems.append(f"«{name}»: falta el consumo anual")
             continue
+        profile = row.get("Perfil")
+        if not isinstance(profile, str) or not profile:
+            problems.append(f"«{name}»: falta el perfil")
+            continue
         cid = row.get("id")
         consumption: dict[str, Any] = {
             "id": cid if isinstance(cid, str) and cid in old else api.slug(name, fallback="c"),
             "name": name,
             "carrier": row.get("Vector") or "electricity",
             "annual": f"{float(value):g} {row.get('Unidad') or 'MWh'}",
-            "profile": row.get("Perfil") or "plano",
+            "profile": profile,
         }
         out.append(consumption)
     ids = [c["id"] for c in out]
@@ -208,9 +212,7 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
                 "Unidad": st.column_config.SelectboxColumn(
                     "Unidad", options=list(UNITS), default="MWh", required=True
                 ),
-                "Perfil": st.column_config.SelectboxColumn(
-                    options=profile_names, required=True, default="plano"
-                ),
+                "Perfil": st.column_config.SelectboxColumn(options=profile_names, required=True),
             },
         )
         if state is not None and state.problems and not pending_edits(key, entity):
@@ -310,8 +312,8 @@ st.subheader("Perfiles de este escenario")
 st.caption(
     "Perfiles horarios normalizados (suman 1) de la biblioteca del proyecto. Quitar un perfil "
     "solo lo oculta en este escenario (y en las copias que hagas de él); los demás escenarios "
-    "lo siguen viendo. Los perfiles por defecto son sintéticos: sustitúyelos por perfiles "
-    "medidos cuando los tengas."
+    "lo siguen viendo. Los perfiles por defecto son curvas por sector y uso; «refrigeracion» "
+    "es sintética."
 )
 usage = {
     p: [api.consumption_label(e, c) for e, c in spec.items() if c.profile == p]

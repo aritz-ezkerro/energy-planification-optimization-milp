@@ -1,0 +1,175 @@
+catalog_version: 1
+technologies:
+  pv_rooftop:
+    category: renewable
+    name: FV en cubierta
+    capex: 1100 EUR/kW
+    fom: 1.5 %/a
+    lifetime: 25 a
+    source: VALOR PROVISIONAL - verificar con DEA Technology Data (PV rooftop)
+  pv_ground:
+    category: renewable
+    name: FV en suelo
+    capex: 650 EUR/kW
+    fom: 1.5 %/a
+    lifetime: 30 a
+    source: VALOR PROVISIONAL - verificar con DEA Technology Data (PV utility)
+  wind_small:
+    category: renewable
+    name: Eólica pequeña
+    capex: 3000 EUR/kW
+    fom: 2.5 %/a
+    lifetime: 20 a
+    source: VALOR PROVISIONAL - verificar
+  heat_pump_air_water:
+    category: heat_pump
+    name: Bomba de calor aire-agua
+    capex: 900 EUR/kW
+    fom: 2 %/a
+    lifetime: 20 a
+    carnot_efficiency: 0.45
+    sink_temperature: 55 degC
+    cop_max: 6
+    source: VALOR PROVISIONAL - verificar con DEA Technology Data (air-to-water HP)
+  gas_boiler:
+    category: boiler
+    name: Caldera de gas
+    capex: 100 EUR/kW
+    fom: 2 %/a
+    lifetime: 25 a
+    efficiency: 0.92
+    source: VALOR PROVISIONAL - verificar
+  electric_heater:
+    category: electric_heater
+    name: Resistencia eléctrica
+    capex: 80 EUR/kW
+    fom: 1 %/a
+    lifetime: 20 a
+    efficiency: 0.99
+    source: VALOR PROVISIONAL - verificar
+  chiller_air:
+    category: chiller
+    name: Enfriadora condensada por aire
+    capex: 400 EUR/kW
+    fom: 2 %/a
+    lifetime: 20 a
+    eer: 3.5
+    source: VALOR PROVISIONAL - verificar
+  chp_gas_engine:
+    category: chp
+    name: Cogeneración con motor de gas
+    capex: 1200 EUR/kW
+    fom: 2 %/a
+    vom: 10 EUR/MWh
+    lifetime: 20 a
+    efficiency_el: 0.38
+    efficiency_th: 0.47
+    source: VALOR PROVISIONAL - verificar con DEA Technology Data (gas engine CHP)
+  li_ion:
+    category: storage
+    name: Batería de ion-litio
+    capex_energy: 300 EUR/kWh
+    capex_power: 0 EUR/kW
+    fom: 1 %/a
+    lifetime: 15 a
+    efficiency_charge: 0.95
+    efficiency_discharge: 0.95
+    self_discharge: 0.0001 1/h
+    c_rate_charge: 0.5 1/h
+    c_rate_discharge: 0.5 1/h
+    min_soc: 0.1
+    source: VALOR PROVISIONAL - verificar con DEA Technology Data (Li-ion)
+  water_tank_heat:
+    category: storage
+    name: Depósito de agua caliente
+    capex_energy: 20 EUR/kWh
+    fom: 1 %/a
+    lifetime: 30 a
+    efficiency_charge: 0.98
+    efficiency_discharge: 0.98
+    self_discharge: 0.001 1/h
+    c_rate_charge: 0.25 1/h
+    c_rate_discharge: 0.25 1/h
+    source: VALOR PROVISIONAL - verificar
+  water_tank_cold:
+    category: storage
+    name: Depósito de agua fría
+    capex_energy: 40 EUR/kWh
+    fom: 1 %/a
+    lifetime: 30 a
+    efficiency_charge: 0.98
+    efficiency_discharge: 0.98
+    self_discharge: 0.002 1/h
+    c_rate_charge: 0.25 1/h
+    c_rate_discharge: 0.25 1/h
+    source: VALOR PROVISIONAL - verificar
+  wind_large:
+    category: renewable
+    name: Eólica grande
+    capex: 1300 EUR/kW
+    fom: 2.5 %/a
+    lifetime: 25 a
+    source: SUPUESTO
+  diesel_boiler:
+    category: boiler
+    name: Caldera de gasóleo C
+    capex: 120 EUR/kW
+    fom: 2 %/a
+    lifetime: 20 a
+    efficiency: 0.85
+    source: SUPUESTO
+  lpg_boiler:
+    category: boiler
+    name: Caldera de GLP
+    capex: 100 EUR/kW
+    fom: 2 %/a
+    lifetime: 20 a
+    efficiency: 0.9
+    source: SUPUESTO
+  wood_stove:
+    category: boiler
+    name: Estufa de leña
+    capex: 150 EUR/kW
+    fom: 2 %/a
+    lifetime: 20 a
+    efficiency: 0.65
+    source: SUPUESTO
+  biomass_boiler:
+    category: boiler
+    name: Caldera de biomasa
+    capex: 400 EUR/kW
+    fom: 3 %/a
+    lifetime: 20 a
+    efficiency: 0.85
+    source: SUPUESTO
+  biogas_boiler:
+    category: boiler
+    name: Caldera de biogás
+    capex: 150 EUR/kW
+    fom: 2 %/a
+    lifetime: 20 a
+    efficiency: 0.9
+    source: SUPUESTO
+  hp_industrial:
+    category: heat_pump
+    name: Bomba de calor industrial
+    capex: 1000 EUR/kW
+    fom: 2 %/a
+    lifetime: 20 a
+    carnot_efficiency: 0.45
+    sink_temperature: 90 degC
+    cop_max: 4
+    source: SUPUESTO
+  li_ion_grande:
+    category: storage
+    name: Batería de gran escala
+    capex_energy: 220 EUR/kWh
+    fom: 1 %/a
+    lifetime: 15 a
+    efficiency_charge: 0.95
+    efficiency_discharge: 0.95
+    self_discharge: 0.0001 1/h
+    c_rate_charge: 0.25 1/h
+    c_rate_discharge: 0.25 1/h
+    min_soc: 0.1
+    source: SUPUESTO
