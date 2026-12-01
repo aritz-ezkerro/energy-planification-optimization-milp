@@ -3,12 +3,19 @@
 import numpy as np
 import pandas as pd
 
+from milp_energy import defaults
 from milp_energy.compiler import SLACK_EXCESS_PREFIX, SLACK_SHORTAGE_PREFIX
+from milp_energy.scenarios import cells as cl
+from milp_energy.scenarios import diagram as dg
+from milp_energy.scenarios.cells import Cell, CellLine, CellLink
+from milp_energy.scenarios.templates import template_scenario
 from milp_energy.viz import (
     CATEGORICAL,
     capacities_figure,
+    cells_view,
     color_map,
     costs_figure,
+    diagram_view,
     dispatch_figure,
     sankey_figure,
     slack_figure,
@@ -155,3 +162,79 @@ def test_sankey_energy_storage_split_and_colours() -> None:
     assert len(link_colors) == 2 and all(c.startswith("rgba(") for c in link_colors)
     dark = sankey_figure(_sankey_flows(), buses=buses, dark=True).data[0]
     assert CATEGORICAL_DARK[0] in dark.node.color
+
+
+# --- diagram: cells level and scope --------------------------------------------------------
+
+
+def _line(label: str = "Caldera") -> CellLine:
+    return CellLine(label, "heat_lt", "MW", 0.0, 1.0, None, ("boiler",))
+
+
+def _cell(key: str, section: str, units: int | None, n_lines: int = 2) -> Cell:
+    return Cell(key, key.upper(), section, None, units, tuple(_line() for _ in range(n_lines)), ())
+
+
+def _community() -> tuple[dg.Diagram, dict[str, str]]:
+    diagram = dg.from_scenario(template_scenario("community"))
+    owners = {b.id: "A" for b in diagram.blocks}
+    owners["heatpump"] = "B"
+    return diagram, owners
+
+
+def test_cells_view_one_block_per_cell_and_common_last() -> None:
+    cells = [_cell("A", "domestico", 3), _cell("zz", cl.COMMON, None, 1)]
+    view = cells_view(cells, [CellLink("A", "zz", "electricity")], {})
+    assert [b["id"] for b in view["blocks"]] == ["cell:A", "cell:zz"]
+    assert [c["id"] for c in view["columns"]][-1] == cl.COMMON
+    assert {b["kind"] for b in view["blocks"]} == {"cell"}
+    assert view["level"] == "top" and view["library"] == []
+    edge = view["edges"][0]
+    assert (edge["source"], edge["target"], edge["carrier"]) == ("cell:A", "cell:zz", "electricity")
+    assert edge["color"] == view["carriers"]["electricity"]["color"]
+    assert view["blocks"][0]["subtitle"] == "3 edificios · 2 equipos"
+
+
+def test_cells_view_status_groups_problems_by_cell() -> None:
+    cells = [_cell("A", "domestico", 1), _cell("B", "servicios", 2)]
+    report = dg.DiagramReport(blocks={"x": ["falta"], "y": [], "z": ["otro"]})
+    view = cells_view(cells, [], {"x": "A", "y": "B", "z": "A"}, report)
+    blocks = {b["id"]: b for b in view["blocks"]}
+    assert not blocks["cell:A"]["ok"] and len(blocks["cell:A"]["problems"]) == 2
+    assert blocks["cell:B"]["ok"] and blocks["cell:B"]["problems"] == []
+    assert blocks["cell:A"]["subtitle"].startswith("1 edificio ·")
+
+
+def test_cells_view_transport_has_no_building_count() -> None:
+    view = cells_view([_cell("T", "transporte", None, 3)], [], {})
+    assert view["blocks"][0]["subtitle"] == "3 equipos"
+
+
+def test_diagram_view_scope_filters_and_adds_ports() -> None:
+    diagram, owners = _community()
+    view = diagram_view(diagram, scope="B", owners=owners)
+    assert view["level"] == "B"
+    ids = {b["id"] for b in view["blocks"]}
+    ports = [b for b in view["blocks"] if b["kind"] == "port"]
+    assert "heatpump" in ids and "demanda_calor" not in ids and ports
+    assert all(b["id"].startswith("port:A:") and b["column"] == "bus" for b in ports)
+    assert {b["id"] for b in view["blocks"] if b["kind"] != "port"} == {"heatpump"}
+    for edge in view["edges"]:
+        assert edge["source"] in ids and edge["target"] in ids
+        assert "heatpump" in (edge["source"], edge["target"])
+
+
+def test_diagram_view_scope_none_unchanged() -> None:
+    diagram, owners = _community()
+    plain = diagram_view(diagram)
+    assert "level" not in plain
+    assert plain == diagram_view(diagram, owners=owners, allowed_presets=None)
+    assert all(b["kind"] != "port" for b in plain["blocks"])
+    assert {b["id"] for b in plain["blocks"]} == {b.id for b in diagram.blocks}
+    assert {x["preset"] for x in plain["library"]} == set(defaults.BLOCK_PRESETS)
+
+
+def test_diagram_view_scope_library_filtered() -> None:
+    diagram, owners = _community()
+    view = diagram_view(diagram, scope="A", owners=owners, allowed_presets=frozenset({"demand_el"}))
+    assert [x["preset"] for x in view["library"]] == ["demand_el"]

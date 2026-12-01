@@ -10,6 +10,7 @@ from milp_energy.viz.diagram import (
     CARRIER_LABELS,
     TYPE_LABELS,
     block_label,
+    cells_view,
     diagram_view,
     icon_key,
 )
@@ -35,6 +36,7 @@ __all__ = [
     "TYPE_LABELS",
     "block_label",
     "capacities_figure",
+    "cells_view",
     "color_map",
     "comparison_bar_figure",
     "comparison_capacities_figure",

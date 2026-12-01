@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from milp_energy import defaults
+from milp_energy.scenarios.cells import COMMON, Cell, CellLink, sections
 from milp_energy.scenarios.diagram import (
     COLUMN_LABELS,
     COLUMNS,
@@ -219,8 +221,16 @@ def diagram_view(
     selected: str | None = None,
     dark: bool = False,
     exclude_kinds: frozenset[str] = frozenset(),
+    scope: str | None = None,
+    owners: Mapping[str, str] | None = None,
+    allowed_presets: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """JSON-serialisable ``view`` for ``app/components/flow_editor.py``.
+
+    With ``scope`` (a cell key) only the blocks that ``owners`` assigns to it are drawn, and
+    every edge crossing the boundary ends in a ``kind="port"`` block
+    (``port:<outside cell>:<outside block>``); the view then carries ``level`` = ``scope``.
+    ``allowed_presets`` limits the library to those presets. Without ``scope`` nothing changes.
 
     Vector groups are flagged (``group``, ``members``); demands generated from the consumptions
     (``diagram.managed``) show their name and are ``locked`` (edited in Consumos). Palette
@@ -228,14 +238,19 @@ def diagram_view(
     :func:`icon_key`) and its connection points (``ports``); ``carriers`` gives the colour and
     name of each vector.
     """
-    palette = CATEGORICAL_DARK if dark else CATEGORICAL
-    carrier_color = {c: palette[i] for i, c in enumerate(CARRIER_ORDER)}
+    carrier_color = _carrier_colors(dark)
     buses = diagram.buses()
+    owner = owners or {}
+    inside = {
+        b.id for b in diagram.blocks if scope is not None and owner.get(b.id, COMMON) == scope
+    }
     bus_color = {b: carrier_color.get(c, _MUTED) for b, c in buses.items()}
     problems = report.blocks if report is not None else {}
     blocks: list[dict[str, Any]] = []
     for column in COLUMNS:
         for b in diagram.column(column):
+            if scope is not None and b.id not in inside:
+                continue
             members = group_members(diagram, b.id) if b.is_bus else []
             label = block_label(diagram, b.id)
             if b.is_bus:
@@ -267,16 +282,18 @@ def diagram_view(
                     "locked": b.id in diagram.managed,
                 }
             )
-    edges = [
-        {
+    edges: list[dict[str, Any]] = []
+    for e in diagram.edges():
+        edge: dict[str, Any] = {
             "source": e.source,
             "target": e.target,
             "bidirectional": e.bidirectional,
             "color": bus_color.get(e.source if e.source in buses else e.target, _MUTED),
             "carrier": buses.get(e.source) or buses.get(e.target, ""),
         }
-        for e in diagram.edges()
-    ]
+        if scope is not None and not _cut_to_scope(diagram, edge, inside, owner, blocks):
+            continue
+        edges.append(edge)
     library = [
         {
             "preset": key,
@@ -296,8 +313,9 @@ def diagram_view(
         }
         for key, spec in defaults.BLOCK_PRESETS.items()
         if _preset_kind(spec) not in exclude_kinds
+        and (allowed_presets is None or key in allowed_presets)
     ]
-    return {
+    view: dict[str, Any] = {
         "columns": [{"id": c, "label": COLUMN_LABELS[c]} for c in COLUMNS],
         "blocks": blocks,
         "edges": edges,
@@ -307,4 +325,126 @@ def diagram_view(
         },
         "selected": selected if selected is not None and diagram.has(selected) else None,
         "dark": dark,
+    }
+    if scope is not None:
+        view["level"] = scope
+    return view
+
+
+def _carrier_colors(dark: bool) -> dict[str, str]:
+    palette = CATEGORICAL_DARK if dark else CATEGORICAL
+    return {c: palette[i] for i, c in enumerate(CARRIER_ORDER)}
+
+
+def _cut_to_scope(
+    diagram: Diagram,
+    edge: dict[str, Any],
+    inside: set[str],
+    owner: Mapping[str, str],
+    blocks: list[dict[str, Any]],
+) -> bool:
+    """Keep ``edge`` in a cell view: False if it is outside; one that leaves ends in a port."""
+    source, target = str(edge["source"]), str(edge["target"])
+    near, far = (source, target) if source in inside else (target, source)
+    if near not in inside:
+        return False
+    if far not in inside:
+        port_id = f"port:{owner.get(far, COMMON)}:{far}"
+        if not any(blk["id"] == port_id for blk in blocks):
+            blocks.append(_port_block(diagram, far, port_id, owner, edge))
+        edge["source" if far == source else "target"] = port_id
+    return True
+
+
+def _port_block(
+    diagram: Diagram,
+    far: str,
+    port_id: str,
+    owner: Mapping[str, str],
+    edge: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Edge block standing for the outside end ``far`` of an edge that leaves the cell."""
+    carrier = str(edge["carrier"])
+    return {
+        "id": port_id,
+        "column": "bus",
+        "label": block_label(diagram, far),
+        "subtitle": "Otra celda · " + owner.get(far, COMMON),
+        "color": edge["color"],
+        "ok": True,
+        "problems": [],
+        "kind": "port",
+        "carrier": carrier,
+        "icon": "",
+        "ports": [{"side": side, "carrier": carrier} for side in ("in", "out")],
+        "group": False,
+        "members": [],
+        "locked": True,
+    }
+
+
+def cells_view(
+    cells: Sequence[Cell],
+    links: Sequence[CellLink],
+    owners: Mapping[str, str],
+    report: DiagramReport | None = None,
+    *,
+    dark: bool = False,
+) -> dict[str, Any]:
+    """Top-level ``view``: one block per cell, one column per section, links between cells."""
+    carrier_color = _carrier_colors(dark)
+    by_cell: dict[str, list[str]] = {}
+    if report is not None:
+        for block_id, found in report.blocks.items():
+            by_cell.setdefault(owners.get(block_id, COMMON), []).extend(
+                f"{block_id}: {p}" for p in found
+            )
+    groups = sections(cells)
+    blocks: list[dict[str, Any]] = []
+    for key, _label, group in groups:
+        for cell in group:
+            subtitle = f"{len(cell.equipment)} equipos"
+            if cell.units is not None:
+                noun = "edificio" if cell.units == 1 else "edificios"
+                subtitle = f"{cell.units} {noun} · {subtitle}"
+            found = by_cell.get(cell.key, [])
+            blocks.append(
+                {
+                    "id": f"cell:{cell.key}",
+                    "column": key,
+                    "label": cell.name,
+                    "subtitle": subtitle,
+                    "color": None,
+                    "ok": not found,
+                    "problems": found,
+                    "kind": "cell",
+                    "carrier": "",
+                    "icon": "",
+                    "ports": [],
+                    "group": False,
+                    "members": [],
+                    "locked": False,
+                }
+            )
+    edges = [
+        {
+            "source": f"cell:{link.source}",
+            "target": f"cell:{link.target}",
+            "bidirectional": False,
+            "color": carrier_color.get(link.carrier, _MUTED),
+            "carrier": link.carrier,
+        }
+        for link in links
+    ]
+    return {
+        "columns": [{"id": key, "label": label} for key, label, _ in groups],
+        "blocks": blocks,
+        "edges": edges,
+        "library": [],
+        "carriers": {
+            c: {"color": carrier_color[c], "label": CARRIER_LABELS.get(c, c)} for c in CARRIER_ORDER
+        },
+        "selected": None,
+        "dark": dark,
+        "level": "top",
     }
