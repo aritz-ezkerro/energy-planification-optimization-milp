@@ -3,8 +3,10 @@
 import subprocess
 import sys
 
+import pandas as pd
 import pytest
 
+from milp_energy.results import cells as rc
 from milp_energy.scenarios import cells as cl
 from milp_energy.scenarios import consumptions as cs
 
@@ -156,3 +158,54 @@ def test_entity_info_snapshot_round_trip() -> None:
 def test_either_module_can_be_imported_first(module: str) -> None:
     code = f"import milp_energy.scenarios.{module}"
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_run_cells_and_compare_cells() -> None:
+    scenario = {
+        "buses": [{"id": "e", "carrier": "electricity"}, {"id": "h", "carrier": "heat_lt"}],
+        "components": [
+            {
+                "id": "bdc",
+                "type": "heat_pump",
+                "entity": "uni",
+                "technology": "hp",
+                "input": "e",
+                "output": "h",
+            }
+        ],
+    }
+    caps = pd.DataFrame(
+        [
+            {
+                "component_id": "bdc",
+                "flow_id": "bdc->h",
+                "unit": "MW",
+                "existing": 0.0,
+                "new": 77.6,
+                "total": 77.6,
+                "installed": True,
+            }
+        ]
+    )
+    entity = {
+        "id": "uni",
+        "name": "Unifamiliar",
+        "sector": "domestico",
+        "building_type": "unifamiliar",
+        "units": 3880,
+        "roof_area_m2": None,
+        "annual_MWh": {},
+    }
+    cells = rc.run_cells(
+        scenario=scenario,
+        capacities=caps,
+        technologies={"bdc": {"name": "Bomba de calor"}},
+        entities=[entity],
+    )
+    uni = cells[0]
+    assert uni.equipment[0].total == pytest.approx(77.6)
+    assert uni.per_building(uni.equipment[0].total) == pytest.approx(0.02)
+    table = rc.compare_cells({"a": cells, "b": cells[1:]})
+    assert list(table.columns) == ["section", "cell", "equipment", "unit", "a", "b"]
+    row = table[table["cell"] == "Unifamiliar"].iloc[0]
+    assert row["section"] == "Doméstico" and row["a"] == pytest.approx(77.6) and pd.isna(row["b"])

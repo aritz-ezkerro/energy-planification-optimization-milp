@@ -56,6 +56,7 @@ from milp_energy.io.timeseries import FillMethod
 from milp_energy.jobs import JobManager, RunRecord, RunRegistry, RunStatus
 from milp_energy.jobs.manager import PROCESS_LOG
 from milp_energy.jobs.registry import now
+from milp_energy.results import cells as results_cells
 from milp_energy.results import compute_kpis, cost_table, failed_fatal, run_checks
 from milp_energy.results.export import (
     ENTITIES,
@@ -544,6 +545,31 @@ def run_overview(run: RunData) -> RunOverview:
         technologies=data.get("resolved_technologies") or {},
         co2_cap_t=constraints.effective_co2_cap(),
     )
+
+
+def run_cells(run: RunData) -> list[Cell]:
+    """The cells of a run with results: its entities (as they were when it started) and the
+    installed equipment of each, plus the common one."""
+    if run.kpis is None:
+        raise MilpEnergyError(f"run '{run.run_id}' has no results")
+    resolved = run.file(RESOLVED_SCENARIO)
+    data = (yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}) if resolved else {}
+    return results_cells.run_cells(
+        scenario=data.get("scenario", {}),
+        capacities=run.tables["capacities"],
+        technologies=data.get("resolved_technologies") or {},
+        entities=run.entities,
+    )
+
+
+def compare_cells(project_root: Path, run_ids: list[str]) -> pd.DataFrame:
+    """Installed equipment per cell of ``run_ids`` (runs without results are skipped)."""
+    by_run: dict[str, list[Cell]] = {}
+    for run_id in run_ids:
+        run = load_run(project_root, run_id)
+        if run.has_results:
+            by_run[run_id] = run_cells(run)
+    return results_cells.compare_cells(by_run)
 
 
 def reference_change(root: Path, run: RunData) -> tuple[bool, float | None]:

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from milp_energy import api
 from milp_energy.scenarios import diagram as dg
@@ -330,3 +331,22 @@ def test_heat_network_merges_the_heat_buses_of_its_cells(tmp_path: Path) -> None
     assert d.labels[group] == "Red de calor"
     with pytest.raises(dg.DiagramError):
         api.connect_heat_network(scenario, d, ["unifamiliar"], "Otra")
+
+
+@pytest.mark.solver
+@pytest.mark.slow
+def test_old_project_opens_runs_and_shows_cells(tmp_path: Path) -> None:
+    root = tmp_path / "antiguo"
+    api.create_project(root, template="building", name="antiguo")
+    (root / "project.yaml").write_text("name: antiguo\nscale: building\n", encoding="utf-8")
+    scenario = root / "scenarios" / "base.yaml"
+    raw = api.load_scenario_raw(scenario)
+    raw |= {"scale": "building", "time": {**raw["time"], "periods": 48}}
+    scenario.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    api.migrate_project(root)
+    api.ensure_consumptions(scenario)
+    summary = api.run_scenario(scenario)
+    assert str(summary.status) == "succeeded", summary.message
+    cells = api.run_cells(api.load_run(root, summary.run_id))
+    assert {c.section for c in cells} <= {"sin_clasificar", "comunes"}
+    assert next(c for c in cells if c.key == "comunes").equipment
