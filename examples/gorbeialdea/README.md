@@ -22,6 +22,7 @@ Todos los valores están en `supuestos.yaml`, con su fuente; las series horarias
   hotel y salud; industria: industrial), con su número de edificios y sus m² de cubierta
   (`tipos_edificio`). El transporte son dos celdas, «Ligero» y «Pesado». Los edificios NC (3159)
   y Desconocido (2) quedan fuera.
+- **Calderas existentes:** suman 53,41 MW en lugar de 54,98 MW porque cada tipo de edificio tiene ahora sus propias curvas (el ACS de servicios usa `oficina_acs` en vez de `hotel_acs`). El reparto de la demanda de cada sector por los m² de cubierta es un SUPUESTO declarado.
 - **Reparto del consumo:** la demanda de cada sector (por vector y combustible) se reparte entre
   sus tipos en proporción a los m² de cubierta; el consumo de cada celda se escribe por edificio
   y se multiplica por el número de edificios. Las cifras por sector no cambian.

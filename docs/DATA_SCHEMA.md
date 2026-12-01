@@ -193,7 +193,7 @@ schema_version: 1
 entities:
   - id: residencial_tipo_a      # se deriva del nombre al guardar; no se edita (ADR 0009)
     name: Residencial tipo A
-    units: 25                   # nº de unidades iguales que representa
+    units: 25                   # número de edificios iguales que representa (solo multiplica la demanda)
     sector: domestico           # opcional: domestico | servicios | industria | transporte
     building_type: multifamiliar  # opcional: unifamiliar | multifamiliar | oficina | docencia |
                                 #   restaurante | residencia | comercio | hotel | salud | industrial | otro
@@ -209,13 +209,16 @@ entities:
 hidden_profiles: [industria]      # perfiles quitados en este escenario (y en sus copias)
 ```
 
-- Con `sector: transporte` no se admiten `building_type` ni `roof_area_m2`.
+- Con `sector: transporte` no se admiten `building_type` ni `roof_area_m2`, y no se muestra «× N».
+- `sector`, `building_type` y `roof_area_m2` son opcionales: una entidad sin sector aparece en «Sin clasificar». `annual` es por edificio; `units` multiplica solo la demanda. En una celda, media por edificio = total ÷ N.
+- **`scale`** (edificio/distrito) ya no se escribe ni aparece en «Parámetros generales»; `Scenario` lo acepta y lo ignora.
 - **Ids que siguen a los nombres** (`consumptions.assign_ids`): al guardar, los ids de entidades y consumos se recalculan a partir de sus nombres (únicos en el escenario y en la entidad). Un cambio de nombre se propaga a la demanda, a su bus, a su columna de la serie, a las conexiones y fusiones del diagrama y a los casos de variabilidad.
 - El campo `group` (agrupación libre) se eliminó en ADR 0009: los ficheros antiguos se leen ignorándolo y se reescriben sin él al abrir el proyecto.
 
 - **Perfiles** (`timeseries/profiles.parquet` + `.meta.yaml`, adimensionales): 8760 valores ≥ 0 que suman 1 (tolerancia 1e-6). La biblioteca por defecto (`scenarios/data/consumption_profiles.parquet`, origen en el `.yaml` contiguo) tiene curvas `sector_uso`: `unifamiliar`, `multifamiliar`, `oficina`, `docencia`, `hotel` y `restaurante` × `calefaccion`, `acs` y `electricidad`; además `transporte_ligero`, `transporte_pesado`, `transporte_publico` e `industria`, y una `refrigeracion` sintética. No hay perfil por defecto: hay que elegirlo en cada consumo. Se importan desde CSV o Excel (8784 valores: se quita el 29 de febrero), normalizándolos si se pide.
 - **Demanda horaria:** $D_t = A\cdot N\cdot p_t/\Delta t$ (MW), con $\sum_t D_t\Delta t = A N$. Cada consumo genera una demanda `dem_<entidad>_<consumo>` (o su `block`) en `components` con `profile: ts:<id>`, y su columna en la serie del escenario (fuente «Consumos: …»).
-- Las demandas de una misma entidad y vector comparten un bus, `bus_<entidad>_<vector>`, que en el diagrama se muestra como «<entidad> · <vector>» (`labels:` del fichero del diagrama). Si ese bus ya se fusionó en un grupo, un consumo nuevo se conecta al grupo. Un consumo que ya existía conserva su bus (aunque sea un grupo). Los ids generados se guardan en el diagrama (`consumptions:`) para saber qué borrar. Los proyectos con el esquema anterior (un bus por consumo, `bus_<entidad>_<consumo>`) se pasan a este al abrirlos: los buses de una misma entidad y vector se unen, también dentro de los grupos existentes.
+- **Red eléctrica común (v0.3, ADR 0011).** Un consumo eléctrico creado de nuevo se conecta por defecto a un único bus `bus_electricidad` («Electricidad (red común)»), compartido por todas las entidades; los excedentes de FV de cubierta se comparten así entre celdas. Los proyectos existentes no se reagrupan al abrirlos: una demanda ya colocada conserva su bus, y si el usuario separa la red, guardar en Consumos lo respeta. Calor y frío siguen siendo un bus por entidad y vector. El campo opcional `circuit` de un consumo crea un bus propio `bus_<entidad>_<vector>_<slug(circuito)>`: consumos de la misma entidad, vector y circuito comparten bus (p. ej. calefacción y ACS de un combustible), y circuitos distintos nunca se juntan al renombrar ids.
+- Sin circuito, las demandas de una misma entidad y vector comparten un bus, `bus_<entidad>_<vector>`, que en el diagrama se muestra como «<entidad> · <vector>» (`labels:` del fichero del diagrama). Si ese bus ya se fusionó en un grupo, un consumo nuevo se conecta al grupo. Un consumo que ya existía conserva su bus (aunque sea un grupo). Los ids generados se guardan en el diagrama (`consumptions:`) para saber qué borrar. Los proyectos con el esquema anterior (un bus por consumo, `bus_<entidad>_<consumo>`) se pasan a este al abrirlos: los buses de una misma entidad y vector se unen, también dentro de los grupos existentes.
 - Un escenario anterior a ADR 0008 importa sus demandas al abrir el paso Consumos: una entidad «Consumos del escenario» con un consumo por demanda (anual = $\sum D_t\Delta t$, perfil = $D_t\Delta t/$anual), mismas ids y mismos valores horarios.
 
 ### 2.1 Diagrama del escenario (`scenarios/diagrams/<nombre>.yaml`)
@@ -258,6 +261,8 @@ Reglas:
   El vector del bus debe coincidir con el que exige el campo (mismas reglas que `validation`).
 - Si falta el fichero o está dañado, se usa el orden del YAML y no hay borradores. Borrarlo no cambia el escenario.
 - `milp-energy run`/`validate` y el compilador solo leen el YAML: los borradores no se optimizan.
+
+**Bloques etiquetados por celda (v0.3).** Cada componente puede llevar `entity: <id de entidad>` en el escenario: el equipo pertenece a esa celda (un edificio tipo repetido N veces). Sin `entity` es común (FV en suelo, eólica, red, suministros, baterías comunitarias). El compilador lo ignora: no hay restricciones ni términos nuevos, y el autoconsumo solo se conoce para el conjunto (ADR 0011, enfoque A). `scenarios/cells.py::build_cells` agrupa los equipos por celda y sector; el límite de FV de cubierta de una celda se propone con P-ROOF. Al renombrar una entidad se actualiza la etiqueta de sus equipos; al borrarla se borran sus equipos tras confirmación.
 
 **Escenario por defecto** (plantilla `community`, `milp-energy init --template community`):
 - buses `bus_elec_res`, `bus_elec_serv`, `bus_calor` y `bus_gas`;

@@ -2,7 +2,7 @@
 
 Aplicación local en Python para optimizar la descarbonización de sistemas energéticos (edificio y distrito) mediante MILP, usando `oemof.solph` como motor de formulación y HiGHS como solver por defecto.
 
-**Estado actual (v0.2, en `main`):** MVP completo (Fases 0 a 5) más el rediseño guiado de ADR 0008 con las correcciones de ADR 0009: Inicio → Mis proyectos → Proyecto → Escenarios → Parámetros generales → Consumos → Diseño → Restricciones → Variabilidad → Ejecutar → Resultados → Comparar escenarios (`workspace.py`, vistas en `app/views/`), con P-ANN-PRJ, C-BUDGET, C-SS y C-CO2-RED (RC-13 a RC-15). Ids de consumos derivados de los nombres, un bus por entidad y vector, unidades elegidas (nunca escritas) y validación obligatoria antes de ejecutar. Siguiente: los pendientes del rediseño y la Fase 6+ (post-MVP, orden por decidir). Consulta `ROADMAP.md`.
+**Estado actual (v0.3, rama `v0.3`):** sobre la v0.2, niveles edificio y región (ADR 0011): consumos con sector, tipo de edificio, número de edificios y cubierta; red eléctrica común; equipos de celda (`entity`) o comunes; vista de celdas en Diseño, Resultados y Comparar; P-ROOF; ejemplo Gorbeialdea por tipo de edificio. Pendientes: coste y tiempo de R2, bloques añadidos desde el lienzo sin celda, variabilidad de una entidad borrada y sin agrupación por celdas en variabilidad y barridos. **Base v0.2 (en `main`):** MVP completo (Fases 0 a 5) más el rediseño guiado de ADR 0008 con las correcciones de ADR 0009: Inicio → Mis proyectos → Proyecto → Escenarios → Parámetros generales → Consumos → Diseño → Restricciones → Variabilidad → Ejecutar → Resultados → Comparar escenarios (`workspace.py`, vistas en `app/views/`), con P-ANN-PRJ, C-BUDGET, C-SS y C-CO2-RED (RC-13 a RC-15). Ids de consumos derivados de los nombres, un bus por entidad y vector, unidades elegidas (nunca escritas) y validación obligatoria antes de ejecutar. Siguiente: los pendientes del rediseño y la Fase 6+ (post-MVP, orden por decidir). Consulta `ROADMAP.md`.
 
 <!-- BEGIN RESUMEN: CONTEXTO METODOLÓGICO -->
 
@@ -114,8 +114,8 @@ src/milp_energy/
   validation/  # comprobaciones previas a la optimización (topología, rangos, series)
   compiler/    # dominio -> solph.EnergySystem + restricciones propias. ÚNICO módulo que importa oemof
   solve/       # ejecución del solver, opciones, holguras, diagnóstico
-  results/     # comprobaciones V-* (checks.py), KPIs K-* (kpis.py), ficheros y Excel (export.py)
-  scenarios/   # plantillas con datos sintéticos (templates.py); overrides y barridos (fase 5)
+  results/     # comprobaciones V-* (checks.py), KPIs K-* (kpis.py), ficheros y Excel (export.py), celdas de una ejecución (cells.py)
+  scenarios/   # plantillas con datos sintéticos (templates.py); overrides y barridos (fase 5); celdas por tipo de edificio (cells.py)
   jobs/        # procesos hijo (manager.py) y registro de ejecuciones runs.sqlite (registry.py)
   viz/         # funciones puras que devuelven figuras Plotly
   workspace.py # ficheros del proyecto del asistente: escenarios, consumos, perfiles, variabilidad (ADR 0008)

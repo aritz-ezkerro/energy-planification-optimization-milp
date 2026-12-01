@@ -53,6 +53,7 @@ def test_home_has_only_the_start_button() -> None:
     assert not at.exception, at.exception
     assert [b.label for b in at.button] == ["Empezar"]
     assert f"v{api.app_version()}" in _texts(at)
+    assert api.app_version() == "0.3"
     assert api.app_version() == ".".join(api.__version__.split(".")[:2])
     assert not at.sidebar.markdown  # no project context, tabs or settings on the home page
 

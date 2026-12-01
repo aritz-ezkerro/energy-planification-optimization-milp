@@ -113,6 +113,19 @@ Pendiente de este bloque (próximos pasos sugeridos):
 - Especificaciones obligatorias al añadir una tecnología; unidades nunca escritas; validación obligatoria antes de lanzar.
 - Estado de cada paso al final de la página y plegado.
 
+## Niveles edificio y región (v0.3)  ✅ completado 2026-12-01 (ADR 0011)
+
+- «Escala» fuera de Parámetros generales; sector, tipo de edificio, número de edificios y cubierta por entidad en Consumos; circuitos por consumo y red eléctrica común `bus_electricidad`.
+- Equipos con `entity` (celda) o comunes; vista de celdas por sector en Diseño, «Soluciones por edificio» en Resultados y capacidades por celda en Comparar; P-ROOF para la FV de cubierta; `entities.json` en cada ejecución.
+- Ejemplo Gorbeialdea por tipo de edificio (10 tipos y transporte) y proyectos de referencia con sector.
+
+Pendiente de este bloque:
+- Coste y tiempo de R2 (red de calor) del ejemplo.
+- Los bloques añadidos desde el lienzo no tienen celda.
+- Casos de variabilidad de una entidad borrada.
+- Sin agrupación por celdas en las ejecuciones de variabilidad y de barridos.
+- Enfoque B (autoconsumo y compra por tipo de edificio), si se necesita.
+
 ## Fase 6+ — Post-MVP (orden por decidir)
 
 - Días tipo con `tsam` y almacenamiento estacional entre periodos.
