@@ -22,9 +22,24 @@ not rerun the app and the layout survives a reload.
     carriers: {carrier: {"color": str, "label": str}}
     selected: str | None
     dark:     bool
+    level:    str   # optional: "top" (the cells) or a cell key; absent in the flat diagram
 
 The wrapper adds ``icons`` (data URIs of ``app/assets/icons``), ``storage_key``
 and ``height``.
+
+Two block kinds only navigate between levels (``viz.cells_view`` and
+``viz.diagram_view(scope=...)``); they are never connected, merged or deleted by hand,
+nor are the links that touch them:
+
+- ``kind: "cell"`` (top level, id ``cell:<key>``): wide card with name, subtitle and a
+  green or red dot (``ok``; ``problems`` in its tooltip). It can be moved; a click without
+  dragging emits ``enter``.
+- ``kind: "port"`` (cell level, id ``port:<cell>:<bus>``): pill on the border, coloured by
+  its vector, standing for a link to another cell. A click emits ``enter``.
+
+The palette is hidden when ``library`` is empty. Positions are kept per level, under
+``<storage_key>/<level>`` (``<storage_key>`` alone without ``level``, as before); a cell
+level without its own starts from the positions of the flat diagram.
 
 Actions (every one carries a random ``"nonce"`` so replays can be ignored)::
 
@@ -35,6 +50,8 @@ Actions (every one carries a random ``"nonce"`` so replays can be ignored)::
     {"op": "delete_edge", "source": str, "target": str}
     {"op": "merge", "source": str, "target": str}   # a bus dropped on a bus of its vector
     {"op": "split", "id": str}                      # right click on a vector group
+    {"op": "enter", "id": str}                      # click on a "cell" or "port" block
+    {"op": "back"}                                  # Esc on the canvas inside a cell level
 
 ``locked`` blocks (demands generated from Consumos) have no delete button.
 """

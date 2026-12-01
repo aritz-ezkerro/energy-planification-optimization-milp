@@ -275,6 +275,77 @@
   font-weight: 600;
 }
 
+/* A cell of the top level: wide card that opens on click. */
+.fe-cell {
+  align-items: stretch;
+  gap: 6px;
+  padding: 10px 14px;
+  cursor: pointer;
+  border-left: 4px solid var(--fe-select);
+}
+
+.fe-cell:hover {
+  box-shadow: 0 0 0 1.5px var(--fe-select), var(--fe-shadow);
+}
+
+.fe-cell-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fe-cell .fe-label {
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.fe-cell-sub {
+  font-size: 12px;
+  color: var(--fe-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fe-cell-dot {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  cursor: help;
+}
+
+.fe-cell-ok {
+  background: var(--fe-ok);
+}
+
+.fe-cell-bad {
+  background: var(--fe-bad);
+}
+
+/* A port: pill on the border of a cell level, coloured by its vector. */
+.fe-port {
+  flex-direction: row;
+  gap: 6px;
+  padding: 4px 12px;
+  cursor: pointer;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fe-accent) 14%, var(--fe-block-bg));
+  border: 1.5px dashed var(--fe-accent);
+  font-weight: 600;
+}
+
+.fe-port:hover {
+  box-shadow: 0 0 0 1.5px var(--fe-accent), var(--fe-shadow);
+}
+
+.fe-port .fe-label {
+  -webkit-line-clamp: 1;
+  font-size: 11px;
+}
+
 .fe-icon {
   width: 60px;
   height: 60px;

@@ -12,6 +12,9 @@ const DRAG_THRESHOLD = 4;
 const NODE_W = 132;
 const NODE_H = 118;
 const BUS_H = 86;
+const CELL_W = 224; // a cell of the top level: wide card with name, subtitle and status
+const CELL_H = 92;
+const PORT_H = 44; // a port: pill on the border of a cell level, towards another cell
 const SLOT_GAP = 104; // horizontal room between the columns of the automatic layout
 const SUB_GAP = 18;
 const ROW_GAP = 26;
@@ -79,6 +82,9 @@ function normaliseView(data) {
   for (const b of asArray(raw.blocks)) {
     if (!b || typeof b.id !== "string" || seen.has(b.id)) continue;
     seen.add(b.id);
+    const kind = text(b.kind, "");
+    // Cells and ports only navigate (op "enter"): never connected, merged or deleted by hand.
+    const nav = kind === "cell" || kind === "port";
     blocks.push({
       id: b.id,
       column: text(b.column, "tech"),
@@ -87,14 +93,15 @@ function normaliseView(data) {
       color: typeof b.color === "string" && b.color ? b.color : null,
       ok: b.ok !== false,
       problems: asArray(b.problems).map(String),
-      kind: text(b.kind, ""),
-      isBus: b.column === "bus",
+      kind,
+      nav,
+      isBus: b.column === "bus" && !nav,
       carrier: text(b.carrier, ""),
       icon: text(b.icon, ""),
       ports: asArray(b.ports).map((p) => ({ side: text(p.side, "both"), carrier: text(p.carrier, "") })),
       group: b.group === true,
       members: asArray(b.members).map(String),
-      locked: b.locked === true,
+      locked: b.locked === true || nav,
     });
   }
   const edges = asArray(raw.edges)
@@ -116,10 +123,16 @@ function normaliseView(data) {
       carrier: text(p.carrier, ""),
       icon: text(p.icon, ""),
     }));
+  const columns = asArray(raw.columns)
+    .filter((c) => c && typeof c.id === "string")
+    .map((c) => ({ id: c.id, label: text(c.label, c.id) }));
   return {
     blocks,
     edges,
     library,
+    columns,
+    // "top" (the cells), a cell key, or null for the flat diagram of the whole system.
+    level: typeof raw.level === "string" && raw.level ? raw.level : null,
     carriers: asObject(raw.carriers),
     icons: asObject(raw.icons),
     storageKey: text(raw.storage_key, "default"),
@@ -148,7 +161,13 @@ function writeStore(key, value) {
 }
 
 // ------------------------------------------------------------- automatic layout
-const heightOf = (b) => (b.isBus ? BUS_H : NODE_H);
+function heightOf(b) {
+  if (b.kind === "cell") return CELL_H;
+  if (b.kind === "port") return PORT_H;
+  return b.isBus ? BUS_H : NODE_H;
+}
+
+const widthOf = (b) => (b.kind === "cell" ? CELL_W : NODE_W);
 
 /** Column of a block, following the energy: supplies, input buses, conversion, output buses, loads. */
 function slotOf(b) {
@@ -158,9 +177,28 @@ function slotOf(b) {
   return 2;
 }
 
-function autoLayout(blocks, edges) {
-  const slots = [[], [], [], [], []];
-  for (const b of blocks) slots[slotOf(b)].push(b);
+/**
+ * Columns of the automatic layout. The top level puts one column per section (the order of
+ * `columns`); a cell level puts the ports that bring energy in on the left border and the
+ * ports that take it out on the right one.
+ */
+function slotting(blocks, edges, columns) {
+  if (blocks.some((b) => b.kind === "cell")) {
+    const order = columns.map((c) => c.id);
+    for (const b of blocks) if (!order.includes(b.column)) order.push(b.column);
+    const forward = order.map((_, i) => i);
+    const sweeps = [forward, forward.slice().reverse(), forward];
+    return { count: Math.max(1, order.length), slot: (b) => order.indexOf(b.column), sweeps };
+  }
+  const sources = new Set(edges.map((e) => e.source));
+  const slot = (b) => (b.kind === "port" ? (sources.has(b.id) ? 0 : 4) : slotOf(b));
+  return { count: 5, slot, sweeps: [[1, 2, 3, 4, 0], [3, 2, 1, 0, 4], [1, 0, 2, 3, 4]] };
+}
+
+function autoLayout(blocks, edges, columns) {
+  const layout = slotting(blocks, edges, columns || []);
+  const slots = Array.from({ length: layout.count }, () => []);
+  for (const b of blocks) slots[layout.slot(b)].push(b);
   const neighbours = new Map(blocks.map((b) => [b.id, []]));
   for (const e of edges) {
     neighbours.get(e.source).push(e.target);
@@ -170,7 +208,7 @@ function autoLayout(blocks, edges) {
   const rank = new Map();
   const index = (list) => list.forEach((b, i) => rank.set(b.id, (i + 0.5) / list.length));
   slots.forEach(index);
-  for (const order of [[1, 2, 3, 4, 0], [3, 2, 1, 0, 4], [1, 0, 2, 3, 4]]) {
+  for (const order of layout.sweeps) {
     for (const k of order) {
       const key = (b) => {
         const near = neighbours.get(b.id).map((id) => rank.get(id)).filter((v) => v !== undefined);
@@ -190,21 +228,22 @@ function autoLayout(blocks, edges) {
   const out = {};
   let x = 0;
   for (const chunks of chunked) {
+    const width = Math.max(NODE_W, ...chunks.flat().map(widthOf));
     chunks.forEach((chunk, i) => {
       let y = (tallest - columnHeight(chunk)) / 2;
       for (const b of chunk) {
-        out[b.id] = { x: snap(x + i * (NODE_W + SUB_GAP)), y: snap(y) };
+        out[b.id] = { x: snap(x + i * (width + SUB_GAP)), y: snap(y) };
         y += heightOf(b) + ROW_GAP;
       }
     });
-    x += chunks.length * (NODE_W + SUB_GAP) - SUB_GAP + SLOT_GAP;
+    x += chunks.length * (width + SUB_GAP) - SUB_GAP + SLOT_GAP;
   }
   return out;
 }
 
 /** Positions of every block: kept ones as they are, new ones in the first free place. */
 function placeBlocks(view, store) {
-  const auto = autoLayout(view.blocks, view.edges);
+  const auto = autoLayout(view.blocks, view.edges, view.columns);
   const kept = asObject(store.positions);
   const present = Array.isArray(store.present) ? new Set(store.present) : null;
   const added = present ? view.blocks.filter((b) => !present.has(b.id)).map((b) => b.id) : [];
@@ -226,7 +265,13 @@ function placeBlocks(view, store) {
       const hits = () =>
         view.blocks.some((o) => {
           const p = positions[o.id];
-          return p && Math.abs(p.x - spot.x) < NODE_W && spot.y < p.y + heightOf(o) && p.y < spot.y + heightOf(b);
+          return (
+            p &&
+            spot.x < p.x + widthOf(o) &&
+            p.x < spot.x + widthOf(b) &&
+            spot.y < p.y + heightOf(o) &&
+            p.y < spot.y + heightOf(b)
+          );
         });
       while (hits()) spot.y += GRID * 2;
     }
@@ -269,7 +314,7 @@ function portsOf(b) {
         side: p.side,
         carrier: p.carrier,
         edge,
-        dx: edge === "left" ? 0 : NODE_W,
+        dx: edge === "left" ? 0 : widthOf(b),
         dy: (height * (i + 1)) / (list.length + 1),
       });
     });
@@ -305,17 +350,28 @@ export default function (component) {
   const carrierName = (carrier) => (view.carriers[carrier] || {}).label || "sin vector";
   const nameOf = (id) => (blockById.get(id) || { label: id }).label;
   const columnCount = (column) => view.blocks.filter((b) => b.column === column).length;
+  // A link that touches a cell or a port is not deleted from the canvas.
+  const isFixed = (e) => blockById.get(e.source).nav || blockById.get(e.target).nav;
   if (ui.selectedEdge && !view.edges.some((e) => edgeKey(e.source, e.target) === ui.selectedEdge)) {
     ui.selectedEdge = null;
   }
 
   // ----------------------------------------------------------------- layout state
-  const projectKey = view.storageKey.split("/").slice(0, -1).join("/") + "/*";
-  const store = readStore(view.storageKey) || ui.stores[view.storageKey] || {};
+  // One layout per level: `<storage_key>/<level>`; without a level (the flat diagram) the key
+  // is `<storage_key>` as before, so the positions saved until now keep working.
+  const baseKey = view.storageKey;
+  const baseProjectKey = baseKey.split("/").slice(0, -1).join("/") + "/*";
+  const levelSuffix = view.level === null ? "" : "/" + view.level;
+  const storageKey = baseKey + levelSuffix;
+  const projectKey = baseProjectKey + levelSuffix;
+  const store = readStore(storageKey) || ui.stores[storageKey] || {};
   if (!store.positions) {
-    // A scenario without its own layout starts from the last one of its project.
+    // A scenario without its own layout starts from the last one of its project; a cell
+    // level, from where its blocks were in the flat diagram.
     const shared = readStore(projectKey);
-    if (shared) store.positions = shared.positions;
+    const fallbacks = view.level !== null && view.level !== "top" ? [readStore(baseKey), readStore(baseProjectKey)] : [];
+    const found = [shared, ...fallbacks].find((saved) => saved && saved.positions);
+    if (found) store.positions = Object.assign({}, found.positions);
   }
   const { positions, pending, added } = placeBlocks(view, store);
   store.positions = Object.assign({}, store.positions, positions);
@@ -326,8 +382,8 @@ export default function (component) {
   function save() {
     if (view.blocks.length === 0) return;
     store.view = camera;
-    ui.stores[view.storageKey] = store;
-    writeStore(view.storageKey, store);
+    ui.stores[storageKey] = store;
+    writeStore(storageKey, store);
     writeStore(projectKey, { positions: store.positions });
   }
 
@@ -380,15 +436,32 @@ export default function (component) {
 
   const blockEls = new Map();
   for (const b of view.blocks) {
-    const blk = h("div", "fe-block " + (b.isBus ? "fe-bus" : "fe-box"));
+    const look = b.kind === "cell" ? "fe-cell" : b.kind === "port" ? "fe-port" : b.isBus ? "fe-bus" : "fe-box";
+    const blk = h("div", "fe-block " + look);
     blk.dataset.id = b.id;
     if (b.kind) blk.dataset.kind = b.kind;
-    blk.style.width = NODE_W + "px";
+    blk.style.width = widthOf(b) + "px";
     blk.style.height = heightOf(b) + "px";
-    if (!b.ok) blk.classList.add("fe-bad");
+    if (!b.ok && b.kind !== "cell") blk.classList.add("fe-bad");
     if (b.id === view.selected) blk.classList.add("fe-selected");
     let tip = b.subtitle ? b.label + "\n" + b.subtitle : b.label;
-    if (b.isBus) {
+    if (b.kind === "cell") {
+      const head = h("div", "fe-cell-head");
+      const dot = h("span", "fe-cell-dot " + (b.ok ? "fe-cell-ok" : "fe-cell-bad"));
+      dot.title = b.ok ? "Completa" : b.problems.length ? b.problems.join("\n") : "Con problemas";
+      head.appendChild(dot);
+      head.appendChild(h("div", "fe-label", b.label));
+      blk.appendChild(head);
+      if (b.subtitle) blk.appendChild(h("div", "fe-cell-sub", b.subtitle));
+      if (!b.ok) tip += "\n\nProblemas:\n" + (b.problems.length ? b.problems.join("\n") : "Con problemas");
+      tip += "\nClic: entrar en la celda";
+    } else if (b.kind === "port") {
+      const color = b.color || carrierColor(b.carrier);
+      blk.style.setProperty("--fe-accent", color);
+      blk.appendChild(glyph(b.carrier, color, 16, true));
+      blk.appendChild(h("div", "fe-label", b.label));
+      tip += "\nConexión con otra celda · clic: seguirla";
+    } else if (b.isBus) {
       const color = b.color || MUTED;
       blk.style.setProperty("--fe-accent", color);
       blk.appendChild(glyph(b.carrier, color, 24, false));
@@ -407,7 +480,7 @@ export default function (component) {
       blk.appendChild(h("div", "fe-label", b.label));
     }
     blk.title = tip;
-    if (!b.ok) {
+    if (!b.ok && b.kind !== "cell") {
       const badge = h("span", "fe-badge", "!");
       badge.title = b.problems.length ? b.problems.join("\n") : "Bloque incompleto";
       blk.appendChild(badge);
@@ -418,7 +491,8 @@ export default function (component) {
       del.title = b.group ? "Disolver «" + b.label + "»" : "Eliminar «" + b.label + "»";
       blk.appendChild(del);
     }
-    portsOf(b).forEach((port, i) => {
+    // Cells and ports keep their ports only to anchor the edges: no handle to draw a link.
+    if (!b.nav) portsOf(b).forEach((port, i) => {
       const handle = h("span", "fe-handle fe-handle-" + (port.edge === "left" ? "l" : "r"));
       handle.dataset.index = String(i);
       handle.dataset.side = port.side;
@@ -435,7 +509,8 @@ export default function (component) {
   viewport.appendChild(world);
 
   if (view.blocks.length === 0) {
-    viewport.appendChild(h("div", "fe-empty", "Arrastra aquí un bloque de la paleta"));
+    const empty = view.library.length > 0 ? "Arrastra aquí un bloque de la paleta" : "No hay bloques en este nivel";
+    viewport.appendChild(h("div", "fe-empty", empty));
   }
 
   const tools = h("div", "fe-tools");
@@ -465,7 +540,9 @@ export default function (component) {
     legend.appendChild(item);
   }
   viewport.appendChild(legend);
-  viewport.appendChild(h("div", "fe-hint", "Arrastra el fondo para desplazarte · Ctrl + rueda: zoom"));
+  const inside = view.level !== null && view.level !== "top";
+  const hint = "Arrastra el fondo para desplazarte · Ctrl + rueda: zoom" + (inside ? " · Esc: volver" : "");
+  viewport.appendChild(h("div", "fe-hint", hint));
   root.appendChild(viewport);
   host.appendChild(root);
   if (hadFocus) {
@@ -494,7 +571,7 @@ export default function (component) {
     const ports = portsOf(b).filter((p) => p.edge === edge);
     const port = ports.find((p) => p.carrier === carrier) || ports[0];
     if (port) return portPoint(id, port);
-    return portPoint(id, { dx: edge === "left" ? 0 : NODE_W, dy: heightOf(b) / 2 });
+    return portPoint(id, { dx: edge === "left" ? 0 : widthOf(b), dy: heightOf(b) / 2 });
   }
 
   function drawEdges() {
@@ -535,6 +612,10 @@ export default function (component) {
       if (e.bidirectional) group.appendChild(arrow(x0, from.y, d0));
       group.appendChild(s("path", { class: "fe-edge-hit", d }));
 
+      if (isFixed(e)) {
+        edgeLayer.appendChild(group);
+        continue;
+      }
       // Midpoint of the cubic bezier (t = 0.5) for the delete button.
       const mx = (sx + 3 * p1x + 3 * p2x + ex) / 8;
       const my = (from.y + to.y) / 2;
@@ -574,7 +655,7 @@ export default function (component) {
       const p = positions[b.id];
       x0 = Math.min(x0, p.x);
       y0 = Math.min(y0, p.y);
-      x1 = Math.max(x1, p.x + NODE_W);
+      x1 = Math.max(x1, p.x + widthOf(b));
       y1 = Math.max(y1, p.y + heightOf(b));
     }
     const usable = height - top - bottom;
@@ -591,9 +672,10 @@ export default function (component) {
 
   function isVisible(id) {
     const { width, height } = room();
+    const b = blockById.get(id);
     const x = positions[id].x * camera.k + camera.x;
     const y = positions[id].y * camera.k + camera.y;
-    return x >= 0 && y >= 0 && x + NODE_W * camera.k <= width && y + NODE_H * camera.k <= height;
+    return x >= 0 && y >= 0 && x + widthOf(b) * camera.k <= width && y + heightOf(b) * camera.k <= height;
   }
 
   function zoomAt(factor, clientX, clientY) {
@@ -652,7 +734,7 @@ export default function (component) {
         return Math.hypot(q.x - p.x, q.y - p.y) <= PORT_REACH;
       });
       const at = positions[b.id];
-      if (port || (p.x >= at.x && p.x <= at.x + NODE_W && p.y >= at.y && p.y <= at.y + heightOf(b))) {
+      if (port || (p.x >= at.x && p.x <= at.x + widthOf(b) && p.y >= at.y && p.y <= at.y + heightOf(b))) {
         return { id: b.id, side: port ? port.side : null };
       }
     }
@@ -682,6 +764,7 @@ export default function (component) {
   function connection(from, to) {
     const a = blockById.get(from.id);
     const b = blockById.get(to.id);
+    if (a.nav || b.nav) return null; // cells and ports are not connected by hand
     if (a.isBus === b.isBus) {
       if (a.isBus || a.column === b.column) return null;
       return { source: a.id, target: b.id, ok: false }; // Python explains why not
@@ -893,7 +976,9 @@ export default function (component) {
     } else if (g.type === "block") {
       if (!g.moved) {
         selectEdge(null);
-        if (g.id !== view.selected) emit({ op: "select", id: g.id });
+        // A click on a cell goes into it; on a port, to the other end of its link.
+        if (blockById.get(g.id).nav) emit({ op: "enter", id: g.id });
+        else if (g.id !== view.selected) emit({ op: "select", id: g.id });
         return;
       }
       const over = mergeTarget(g.id, x, y);
@@ -958,7 +1043,7 @@ export default function (component) {
         return;
       }
       disarm();
-      Object.assign(positions, autoLayout(view.blocks, view.edges));
+      Object.assign(positions, autoLayout(view.blocks, view.edges, view.columns));
       store.positions = Object.assign({}, positions);
       for (const id of blockEls.keys()) placeElement(id);
       drawEdges();
@@ -1040,9 +1125,12 @@ export default function (component) {
         if (gesture.type === "block") restore(gesture);
         gesture = null;
         resetVisuals();
-      } else {
+      } else if (menu || ui.selectedEdge) {
         closeMenu();
         selectEdge(null);
+      } else if (inside) {
+        ev.preventDefault();
+        emit({ op: "back" }); // from a cell back to the top level
       }
       return;
     }
@@ -1053,7 +1141,7 @@ export default function (component) {
     if (ui.selectedEdge) {
       const edge = view.edges.find((e) => edgeKey(e.source, e.target) === ui.selectedEdge);
       ui.selectedEdge = null;
-      if (edge) {
+      if (edge && !isFixed(edge)) {
         ev.preventDefault();
         emit({ op: "delete_edge", source: edge.source, target: edge.target });
       }
