@@ -9,6 +9,14 @@ from __future__ import annotations
 
 from typing import Any, Final
 
+# --- Indicadores -------------------------------------------------------------------------------
+
+#: Renewable fraction of the electricity bought from the grid, used by K-REN in every scenario
+#: (the 2050 ones too: the grid is held constant). It does not change the emission factor.
+GRID_RENEWABLE_SHARE: Final = 0.503
+#: Source of the figure (value given by the user, with Red Eléctrica as reference).
+GRID_RENEWABLE_SOURCE: Final = "Red Eléctrica"
+
 # --- Paso 1: Proyecto --------------------------------------------------------------------------
 
 PROJECT_NAME: Final = "mi_proyecto"

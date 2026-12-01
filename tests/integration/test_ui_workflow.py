@@ -256,6 +256,10 @@ def test_results_and_comparison_pages(tmp_path: Path) -> None:
     at = _app(root, "resultados")
     assert not at.exception, at.exception
     assert "Inversión inicial (EUR)" in [m.label for m in at.metric]
+    html = " ".join(h.proto.body for h in at.get("html"))
+    for text in ("Coste anual del sistema", "Parte renovable", "Capacidad instalada"):
+        assert text in html, text
+    assert "Mix de suministro" in html
     at.segmented_control[0].set_value("Resultados de variabilidad").run()
     assert not at.exception, at.exception
     at = _app(root, "comparar")

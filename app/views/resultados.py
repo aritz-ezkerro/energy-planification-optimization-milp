@@ -3,14 +3,19 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pandas as pd
 import streamlit as st
+from results_dashboard import header_html
 from run_view import block_names, render_run
 from ui_state import (
     RUN_KEY,
+    current_entry,
+    current_project,
     fmt,
+    load_run,
     nav_footer,
-    page_header,
     require_project,
     require_scenario,
     require_step,
@@ -32,8 +37,26 @@ ROWS = [
     ("Autoconsumo", "self_consumption", {"percent": True}),
 ]
 
+
+def page_title(scenario: str | None, context: str = "") -> str:
+    """«Resultados · paso n de m», «escenario · proyecto» and a line of context."""
+    keys = [key for key, _ in api.STEPS]
+    eyebrow = f"Resultados · paso {keys.index('resultados') + 1} de {len(keys)}"
+    names = [scenario] if scenario else []
+    folder = current_project()
+    if folder is not None:
+        try:
+            names.append(api.read_settings(folder).name)
+        except api.MilpEnergyError:
+            names.append(folder.name)
+    return header_html(eyebrow, " · ".join(names) or "Resultados", context)
+
+
+header = st.empty()
+selected = current_project()
+current = current_entry(selected) if selected is not None else None
+header.html(page_title(current.title if current else None))
 project = require_project()
-page_header("resultados")
 require_step("resultados")
 path, entry = require_scenario(project)
 names = block_names(path)
@@ -49,16 +72,18 @@ var_runs = [r for r in api.variability_runs(project, entry.id) if str(r.status) 
 sections = ["Resultados del escenario"]
 if var_runs:
     sections.append("Resultados de variabilidad")
-section = (
-    st.segmented_control(
-        "Sección",
-        sections,
-        default=sections[0],
-        label_visibility="collapsed",
-        key="results-section",
+section = sections[0]
+if var_runs:
+    section = (
+        st.segmented_control(
+            "Sección",
+            sections,
+            default=sections[0],
+            label_visibility="collapsed",
+            key="results-section",
+        )
+        or sections[0]
     )
-    or sections[0]
-)
 
 
 def run_label(record: api.RunRecord) -> str:
@@ -75,11 +100,21 @@ if section == "Resultados del escenario":
         run_id = st.selectbox(
             "Ejecución",
             ids,
+            width=420,
             index=ids.index(current) if current in ids else 0,
             format_func=labels.__getitem__,
             help=f"Identificador de la ejecución elegida: {current or ids[0]}",
         )
         st.session_state[RUN_KEY] = run_id
+        record = next(r for r in base_runs if r.run_id == run_id)
+        summary = load_run(str(project), run_id).kpis or {}
+        date = datetime.fromisoformat(record.created_at)
+        parts = [f"ejecutado el {date:%d/%m/%Y a las %H:%M}"]
+        if summary.get("horizon_hours"):
+            parts.insert(0, f"{fmt(summary['horizon_hours'])} horas simuladas")
+        if entry.is_reference:
+            parts.insert(0, "escenario actual")
+        header.html(page_title(entry.title, " · ".join(parts)))
         render_run(project, run_id, key="base", names=names)
 else:
     latest: dict[str, str] = {}

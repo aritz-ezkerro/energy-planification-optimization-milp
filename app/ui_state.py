@@ -516,6 +516,23 @@ def load_run(project: str, run_id: str) -> api.RunData:
     return api.load_run(Path(project), run_id)
 
 
+@st.cache_data(show_spinner=False, max_entries=32)
+def _cached_overview(
+    project: str, run_id: str, stamp: float
+) -> tuple[api.RunOverview, bool, float | None]:
+    run = load_run(project, run_id)
+    is_reference, change = api.reference_change(Path(project), run)
+    return api.run_overview(run), is_reference, change
+
+
+def load_overview(project: str, run_id: str) -> tuple[api.RunOverview, bool, float | None]:
+    """(overview, run of the reference scenario?, CO₂ change against it) of a run; computed
+    again when the project's runs or settings change (the reference may have a newer run)."""
+    root = Path(project)
+    stamp = _mtime(root / "runs.sqlite") + _mtime(root / "project.yaml")
+    return _cached_overview(project, run_id, stamp)
+
+
 def status_label(status: str) -> str:
     return STATUS_LABELS.get(status, status)
 

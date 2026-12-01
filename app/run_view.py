@@ -1,5 +1,6 @@
-"""View of one finished run (KPIs, flows, capacities, costs, dispatch, storage, slack and
-downloads), shared by «Resultados del escenario» and «Resultados de variabilidad»."""
+"""View of one finished run (headline cards, installed capacity and supply mix, then more KPIs,
+dispatch, costs, flows, storage, slack and downloads), shared by «Resultados del escenario» and
+«Resultados de variabilidad»."""
 
 from __future__ import annotations
 
@@ -8,7 +9,8 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
-from ui_state import fmt, is_dark, load_run, status_label
+from results_dashboard import overview_html
+from ui_state import fmt, is_dark, load_overview, load_run, status_label
 
 from milp_energy import api, viz
 from milp_energy.viz import CARRIER_LABELS, TYPE_LABELS
@@ -63,8 +65,9 @@ def render_run(  # noqa: PLR0915
 
     if status == "succeeded":
         gap = run.manifest.get("gap")
-        st.success(
-            f"Solución correcta · gap {fmt(gap, percent=True) if gap is not None else '0 %'}"
+        st.caption(
+            ":green[:material/check_circle: Solución correcta] · gap "
+            f"{fmt(gap, percent=True) if gap is not None else '0 %'}"
         )
     elif status == "succeeded_with_slack":
         st.warning(f"Solución NO física: usa holgura. {message}", icon=":material/warning:")
@@ -79,47 +82,54 @@ def render_run(  # noqa: PLR0915
         return
 
     kpis = run.kpis or {}
-    cost, co2 = kpis.get("K-COST", {}), kpis.get("K-CO2", {})
+    cost = kpis.get("K-COST", {})
     dark = is_dark()
     weight = float(kpis.get("annual_weight") or 1.0)
     by_type = cost.get("by_type_EUR", {})
     capital = (float(by_type.get("capex", 0.0)) + float(by_type.get("fom", 0.0))) / weight
     operation = sum(float(by_type.get(k, 0.0)) for k in ("var", "co2", "startup")) / weight
-    top, middle, bottom = st.columns(4), st.columns(4), st.columns(4)
-    top[0].metric("Coste total anualizado (EUR/a)", fmt(cost.get("annualised_EUR_per_a")))
-    top[1].metric(
-        "Inversión inicial (EUR)",
-        fmt(kpis.get("K-INV")),
-        help="Capacidad nueva × CAPEX (+ costes fijos), sin anualizar.",
-    )
-    top[2].metric("Capital + O&M fijo (EUR/a)", fmt(capital))
-    top[3].metric("Operación + CO₂ (EUR/a)", fmt(operation))
-    middle[0].metric("Emisiones (tCO₂/a)", fmt(co2.get("annualised_t_per_a"), digits=1))
-    middle[1].metric("LCOE (EUR/MWh)", fmt(kpis.get("K-LCOE"), digits=1))
-    middle[2].metric("LCOH (EUR/MWh)", fmt(kpis.get("K-LCOH"), digits=1))
-    middle[3].metric("Autosuficiencia", fmt(kpis.get("K-SS"), percent=True))
-    bottom[0].metric("Autoconsumo", fmt(kpis.get("K-SC"), percent=True))
-    demand = kpis.get("demand_by_bus_MWh") or {}
-    bottom[1].metric(
-        "Consumo abastecido (MWh/a)",
-        fmt(sum(float(v) for v in demand.values()) / weight),
-        help="Suma de todas las demandas (todos los vectores).",
-    )
-    bottom[2].metric(
-        "Vertido renovable (MWh/a)",
-        fmt(float((kpis.get("K-CURT") or {}).get("total_MWh", 0.0)) / weight, digits=1),
-    )
+    overview, is_reference, co2_change = load_overview(str(project), run_id)
+    st.html(overview_html(overview, is_reference=is_reference, co2_change=co2_change, dark=dark))
 
+    st.subheader("Más indicadores")
+    demand = kpis.get("demand_by_bus_MWh") or {}
+    with st.container(horizontal=True):
+        st.metric(
+            "Inversión inicial (EUR)",
+            fmt(kpis.get("K-INV")),
+            help="Capacidad nueva × CAPEX (+ costes fijos), sin anualizar.",
+            border=True,
+            width=230,
+        )
+        st.metric("Capital + O&M fijo (EUR/a)", fmt(capital), border=True, width=230)
+        st.metric("Operación + CO₂ (EUR/a)", fmt(operation), border=True, width=230)
+        st.metric("LCOE (EUR/MWh)", fmt(kpis.get("K-LCOE"), digits=1), border=True, width=230)
+        st.metric("LCOH (EUR/MWh)", fmt(kpis.get("K-LCOH"), digits=1), border=True, width=230)
+        st.metric(
+            "Consumo abastecido (MWh/a)",
+            fmt(sum(float(v) for v in demand.values()) / weight),
+            help="Suma de todas las demandas (todos los vectores).",
+            border=True,
+            width=230,
+        )
+        st.metric(
+            "Vertido renovable (MWh/a)",
+            fmt(float((kpis.get("K-CURT") or {}).get("total_MWh", 0.0)) / weight, digits=1),
+            border=True,
+            width=230,
+        )
+
+    st.subheader("Detalle")
     tables = run.tables
-    tabs = st.tabs(
-        ["Flujos", "Capacidades", "Costes", "Despacho", "Almacenamiento", "Holguras", "Exportar"]
+    tab_dispatch, tab_costs, tab_flows, tab_caps, tab_storage, tab_slack, tab_export = st.tabs(
+        ["Despacho", "Costes", "Flujos", "Capacidades", "Almacenamiento", "Holguras", "Exportar"]
     )
 
     flows = tables["flows"]
     hours = int(flows["t"].max()) + 1
     days = max(1, hours // 24)
 
-    with tabs[0]:
+    with tab_flows:
         st.plotly_chart(
             viz.sankey_figure(
                 flows,
@@ -136,7 +146,7 @@ def render_run(  # noqa: PLR0915
             "almacenamientos aparecen como «carga» y «descarga», y la diferencia son sus pérdidas."
         )
 
-    with tabs[1]:
+    with tab_caps:
         caps = tables["capacities"]
         real = caps[~caps["component_id"].map(run.component_types).isin(GRID_TYPES)]
         shown = real.assign(
@@ -160,7 +170,7 @@ def render_run(  # noqa: PLR0915
         )
         st.caption("Los límites de importación y exportación de red figuran solo en la tabla.")
 
-    with tabs[2]:
+    with tab_costs:
         costs = tables["costs"]
         st.plotly_chart(
             viz.costs_figure(
@@ -190,7 +200,7 @@ def render_run(  # noqa: PLR0915
             },
         )
 
-    with tabs[3]:
+    with tab_dispatch:
         bus_ids = list(run.buses) or sorted(set(flows["target"]) & set(flows["source"]))
         col_bus, col_day = st.columns([1, 3])
         bus = col_bus.selectbox(
@@ -215,7 +225,7 @@ def render_run(  # noqa: PLR0915
             width="stretch",
         )
 
-    with tabs[4]:
+    with tab_storage:
         storage = tables["storage"]
         if storage.empty:
             st.caption("No hay almacenamientos en este escenario.")
@@ -228,7 +238,7 @@ def render_run(  # noqa: PLR0915
                 width="stretch",
             )
 
-    with tabs[5]:
+    with tab_slack:
         slack = api.slack_by_hour(run)
         if slack.empty:
             st.success("La solución no usa holgura: el balance se cumple con suministro real.")
@@ -241,7 +251,7 @@ def render_run(  # noqa: PLR0915
             st.plotly_chart(viz.slack_figure(slack, dark=dark), width="stretch")
             st.dataframe(energy.rename(columns={"value_MW": "energía (MWh)"}), hide_index=True)
 
-    with tabs[6]:
+    with tab_export:
         for name, label, mime in (
             (
                 "results.xlsx",

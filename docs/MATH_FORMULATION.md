@@ -148,11 +148,21 @@ Si la relajación es infactible o no acotada, el MILP también lo es y no se res
 | K-LCOH | Coste nivelado del calor | $\lambda_b$ del bus de calor |
 | K-SC | Autoconsumo | $\sum_t \max(0, G_t - X_t) / \sum_t G_t$, con $G$ la generación eléctrica local (renovables y salidas eléctricas de conversores, p. ej. CHP) y $X$ la exportación |
 | K-SS | Autosuficiencia | 1 − importación de red / demanda eléctrica total (incluida la de conversores) |
+| K-REN | Parte renovable | $(\sum_{f\in F^{res}} E_f + \sum_{f\in F^{bio}} E_f + \rho^{red}\sum_{f\in F^{imp}} E_f) / (\sum_{f\in F^{res}} E_f + \sum_{f\in F^{com}} E_f + \sum_{f\in F^{imp}} E_f)$ con $E_f=\sum_t P_{f,t}\Delta t$ (detalle abajo). Indefinido sin suministro |
 | K-CURT | Curtailment | $\sum(\overline{P}_f\pi_{f,t} - P_{f,t})\Delta t$ para las renovables curtailables |
 | K-FLH | Horas equivalentes | $\sum_t P_{f,t}\Delta t / (\overline{P}_f\, w)$ (h/a) para renovables, salidas de conversores y descarga de almacenamiento |
 | K-INV | Inversión inicial | $\sum c^{capex}\hat P + c^{fix} y$ en EUR (los términos de C-BUDGET), sin anualizar |
 | K-SLACK | Energía de holgura | $\sum \sigma\Delta t$ por bus. Si > 0, la ejecución es "no física" |
 | K-ABAT | Coste de abatimiento frente a una ejecución de referencia | $(C_s - C_{ref}) / (E_{ref} - E_s)$ en EUR/tCO2eq, con $C$ = K-COST anualizado sin el término O-CO2 y $E$ = K-CO2 anualizado. Indefinido si $|E_{ref} - E_s| \le 10^{-6}$ t. Se calcula al comparar (`api.abatement_costs`), no en cada ejecución |
+
+**Parte renovable K-REN** (`results/supply.py`). Se mide sobre la energía **primaria** que entra al sistema: generación renovable local efectivamente producida ($F^{res}$, sin vertidos), suministros de combustible ($F^{com}$, componentes `commodity`, de los que $F^{bio}\subseteq F^{com}$ son biocombustibles) e importaciones de red ($F^{imp}$), de todos los vectores y sumados en MWh sin ponderar.
+
+- Son renovables: los componentes `renewable` (FV, eólica y cualquier otro) y los `commodity` reconocidos como biomasa (incluidas leña, pellets y astillas), biogás o biometano y biocombustibles (HVO, biodiésel, bioetanol...).
+- La compra a red es renovable en la fracción $\rho^{red} = 0{,}503$ (50,3 %; referencia Red Eléctrica, dato del usuario: `defaults.GRID_RENEWABLE_SHARE`). Es la misma en todos los escenarios, también los de 2050 (red estable); no depende de la serie del factor de emisión ni lo modifica.
+- No son renovables: el resto de la compra a red, el gas natural, los derivados del petróleo y **cualquier `commodity` no reconocido** (p. ej. hidrógeno).
+- El dominio no tiene un atributo «renovable» para los combustibles: se clasifican por las palabras del id y de la descripción del componente, no por su factor de emisión.
+- No se cuentan las salidas de conversores ni la descarga de almacenamientos (sería contar dos veces), el calor ambiental de las bombas de calor ni la holgura. La energía exportada no se descuenta.
+- Se calcula en cada ejecución (`kpis.json`) y la pantalla «Resultados» lo recalcula a partir de `flows.parquet` y `scenario.resolved.yaml`, así que vale también para ejecuciones guardadas antes de existir.
 
 **Método de la energía para LCOE y LCOH** (`results/kpis.py::levelised_costs`). Para cada bus $b$, el coste nivelado $\lambda_b$ cumple
 

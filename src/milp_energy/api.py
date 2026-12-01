@@ -30,6 +30,7 @@ from milp_energy.domain import (
     Carrier,
     Catalog,
     Component,
+    Constraints,
     Scenario,
     TechnologyCategory,
     TimeSeriesTable,
@@ -64,6 +65,12 @@ from milp_energy.results.export import (
     read_run_tables,
     write_json,
     write_results,
+)
+from milp_energy.results.overview import (  # noqa: F401  (types used by the UI)
+    CapacityRow,
+    RunOverview,
+    SupplySource,
+    build_overview,
 )
 from milp_energy.scenarios import consumptions as cs
 from milp_energy.scenarios import diagram as dg
@@ -511,6 +518,39 @@ def load_run(project_root: Path, run_id: str) -> RunData:
     return RunData(
         run_id, run_dir, manifest, read_json(kpi_path), read_run_tables(run_dir), types, buses
     )
+
+
+def run_overview(run: RunData) -> RunOverview:
+    """Headline indicators, capacities and supply mix of a run with results."""
+    if run.kpis is None:
+        raise MilpEnergyError(f"run '{run.run_id}' has no results")
+    resolved = run.file(RESOLVED_SCENARIO)
+    data = (yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}) if resolved else {}
+    scenario = data.get("scenario", {})
+    constraints = Constraints.model_validate(scenario.get("constraints") or {})
+    return build_overview(
+        kpis=run.kpis,
+        flows=run.tables["flows"],
+        capacities=run.tables["capacities"],
+        scenario=scenario,
+        technologies=data.get("resolved_technologies") or {},
+        co2_cap_t=constraints.effective_co2_cap(),
+    )
+
+
+def reference_change(root: Path, run: RunData) -> tuple[bool, float | None]:
+    """(run of the reference scenario?, relative change of its annual emissions against the
+    latest valid run of the reference scenario; ``None`` if there is nothing to compare)."""
+    reference = ws.read_settings(root).reference_scenario
+    scenario_file = str(run.manifest.get("scenario_file") or "")
+    own = Path(scenario_file.replace("\\", "/")).stem or str(run.manifest.get("scenario"))
+    if reference is not None and own == reference:
+        return True, None
+    found = reference_emissions(root)
+    value = ((run.kpis or {}).get("K-CO2") or {}).get("annualised_t_per_a")
+    if found is None or value is None or found[0] <= 1e-9:
+        return False, None
+    return False, float(value) / found[0] - 1.0
 
 
 def read_run_log(project_root: Path, run_id: str, *, max_chars: int = 20_000) -> str:

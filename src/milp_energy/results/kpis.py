@@ -14,6 +14,7 @@ import pandas as pd
 
 from milp_energy.domain import Carrier, Scenario
 from milp_energy.results.checks import emissions, flow_capacities, investment_spend
+from milp_energy.results.supply import SOURCE_TYPES, renewable_share, source_family
 from milp_energy.solve import RawResults
 
 SLACK_KINDS = ("slack_shortage", "slack_excess")
@@ -192,6 +193,27 @@ def electricity_shares(raw: RawResults, scenario: Scenario) -> tuple[float, floa
     return sc, ss
 
 
+def supply_by_family(raw: RawResults, scenario: Scenario) -> dict[str, float]:
+    """Primary energy supplied per source family (MWh over the horizon), the terms of K-REN."""
+    energy = flow_energy(raw)
+    meta = flow_meta(raw)
+    out: dict[str, float] = {}
+    for component in scenario.components:
+        if component.type not in SOURCE_TYPES:
+            continue
+        family = source_family(
+            component.type,
+            component.id,
+            component.description,
+            getattr(component, "technology", ""),
+        )
+        assert family is not None
+        # slack flows have their own component ids, so these are only real supply
+        value = sum(energy[f] for f, m in meta.items() if m["component_id"] == component.id)
+        out[family] = out.get(family, 0.0) + value
+    return out
+
+
 def curtailment(raw: RawResults) -> dict[str, float]:
     """K-CURT per curtailable renewable flow: sum_t (capacity * pi_t - P_t) * dt (MWh)."""
     caps = _capacities(raw)
@@ -280,6 +302,7 @@ def compute_kpis(
         "levelised_cost_by_bus_EUR_per_MWh": lco,
         "K-SC": sc,
         "K-SS": ss,
+        "K-REN": renewable_share(supply_by_family(raw, scenario)),
         "K-CURT": {"total_MWh": sum(curt.values()), "by_flow_MWh": curt},
         "K-FLH": full_load_hours(raw),
         "K-SLACK": {"total_MWh": sum(slack.values()), "by_bus_MWh": slack},

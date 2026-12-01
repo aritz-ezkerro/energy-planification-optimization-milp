@@ -13,6 +13,11 @@ $p=@(& $f); $ids=$p.ProcessId
 $jobs=@(Get-CimInstance Win32_Process | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId -and $_.Name -match '^python' })
 $p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Milliseconds 500
+# ventana de escritorio (perfil propio de Edge); al cerrarse termina tambien el lanzador
+$e={ Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -match 'MILPEnergy' } }
+$w=@(& $e)
+if($w){ Get-Process -Id $w.ProcessId -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | ForEach-Object { [void]$_.CloseMainWindow() }; Start-Sleep -Seconds 3; @(& $e) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
+"ventana=$([int][bool]$w)"
 "paradas=$($p.Count) quedan=$(@(& $f).Count)"
 $jobs | ForEach-Object { "hijo (posible optimizacion en curso): PID $($_.ProcessId)" }
 ```
@@ -23,6 +28,7 @@ $jobs | ForEach-Object { "hijo (posible optimizacion en curso): PID $($_.Process
 |---|---|
 | `paradas=N quedan=0` | La app está parada. |
 | `paradas=0 quedan=0` | La app no estaba en marcha. |
+| `ventana=1` | Además se ha cerrado la ventana de escritorio. |
 | `quedan` mayor que 0 | Repite una vez; si sigue, informa con los PID. |
 | líneas `hijo (...)` | Esos procesos no se han detenido. Avisa y páralos solo si el usuario lo pide. |
 

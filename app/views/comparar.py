@@ -9,6 +9,7 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
+from results_dashboard import comparison_html
 from ui_state import (
     fmt,
     is_dark,
@@ -39,6 +40,7 @@ ROWS: list[tuple[str, str, dict[str, Any]]] = [
     ("LCOH (EUR/MWh)", "lcoh_EUR_per_MWh", {"digits": 1}),
     ("Autoconsumo", "self_consumption", {"percent": True}),
     ("Autosuficiencia", "self_sufficiency", {"percent": True}),
+    ("Parte renovable", "renewable_share", {"percent": True}),
     ("Vertido renovable (MWh/a)", "curtailment_MWh", {"digits": 2}),
 ]
 #: Rows about how the solver did, folded under «Detalles del solver».
@@ -56,6 +58,7 @@ BAR_KPIS = {
     "lcoh_EUR_per_MWh": ("LCOH", "EUR/MWh", 1.0),
     "self_consumption": ("Autoconsumo", "%", 100.0),
     "self_sufficiency": ("Autosuficiencia", "%", 100.0),
+    "renewable_share": ("Parte renovable", "%", 100.0),
     "curtailment_MWh": ("Vertido renovable", "MWh/a", 1.0),
 }
 
@@ -63,6 +66,11 @@ BAR_KPIS = {
 @st.cache_data(show_spinner="Cargando ejecuciones…")
 def comparison(project: str, run_ids: tuple[str, ...]) -> api.RunComparison:
     return api.compare_runs(Path(project), list(run_ids))
+
+
+@st.cache_data(show_spinner=False)
+def overview(project: str, run_id: str) -> api.RunOverview:
+    return api.run_overview(api.load_run(Path(project), run_id))
 
 
 def short_variant(variant: str) -> str:
@@ -215,6 +223,20 @@ if non_physical:
         icon=":material/warning:",
     )
 
+overviews = {i: overview(str(project), i) for i in kpis.index}
+kpis["renewable_share"] = pd.Series(
+    {i: o.renewable_share for i, o in overviews.items()}, dtype=float
+)
+
+st.subheader("Parámetros clave")
+st.html(comparison_html({labels[i]: o for i, o in overviews.items()}, labels[reference]))
+share = fmt(next(iter(overviews.values())).grid_renewable_share, percent=True)
+st.caption(
+    "Las variaciones de coste y emisiones son frente a la referencia elegida. La parte "
+    f"renovable cuenta la compra a la red como {share} renovable."
+)
+
+st.subheader("Detalle")
 st.dataframe(kpi_table(kpis, labels), width="stretch")
 with st.expander("Detalles del solver", icon=":material/settings:"):
     st.dataframe(kpi_table(kpis, labels, SOLVER_ROWS, head=False), width="stretch")
