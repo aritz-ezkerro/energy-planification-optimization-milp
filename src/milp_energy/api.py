@@ -10,6 +10,7 @@ import logging
 import re
 import tempfile
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
@@ -1382,6 +1383,67 @@ def diagram_report(scenario_path: Path, diagram: dg.Diagram) -> dg.DiagramReport
         techs = None
     return dg.validate(
         diagram, technologies=techs, series_columns=scenario_series_columns(scenario_path)
+    )
+
+
+Cell = cells.Cell
+CellLine = cells.CellLine
+roof_pv_limit_mw = cells.roof_pv_limit_mw
+cell_sections = cells.sections
+
+
+def design_cells(scenario_path: Path, diagram: dg.Diagram | None = None) -> list[Cell]:
+    """The cells of a scenario as designed: its entities, the equipment tagged with each and
+    the common one. Equipment is named by its catalogue technology, else its description."""
+    diagram = diagram or load_diagram(scenario_path)
+    spec = ws.load_consumptions(scenario_path)
+    try:
+        technologies = catalog_for_scenario(scenario_path)
+    except (MilpEnergyError, OSError, ValueError, yaml.YAMLError, PydanticValidationError):
+        technologies = {}
+    components = [b.data for b in diagram.blocks if not b.is_bus]
+    names = {
+        str(c["id"]): str(
+            technologies.get(str(c.get("technology")), {}).get("name")
+            or c.get("description")
+            or c["id"]
+        )
+        for c in components
+    }
+    return cells.build_cells(
+        [cells.EntityInfo.from_entity(e) for e in spec.entities],
+        components,
+        cells.design_sizes(components),
+        names,
+        carriers=diagram.buses(),
+        networks=cells.cell_networks(diagram, spec),
+    )
+
+
+def cell_port_options(
+    scenario_path: Path, diagram: dg.Diagram, entity_id: str | None, preset: str
+) -> dict[str, list[str]]:
+    """Buses each port of a new block may connect to (the ones of the cell first)."""
+    return cells.port_options(diagram, ws.load_consumptions(scenario_path), entity_id, preset)
+
+
+def add_cell_block(
+    scenario_path: Path,
+    diagram: dg.Diagram,
+    entity_id: str | None,
+    preset: str,
+    ports: Mapping[str, str],
+) -> tuple[dg.Diagram, str]:
+    """Add equipment to a cell (``None`` = common) connected to the chosen buses."""
+    return cells.add_to_cell(diagram, ws.load_consumptions(scenario_path), entity_id, preset, ports)
+
+
+def connect_heat_network(
+    scenario_path: Path, diagram: dg.Diagram, entity_ids: Sequence[str], label: str
+) -> tuple[dg.Diagram, str]:
+    """Join the heat buses of several cells into one named network."""
+    return cells.connect_heat_network(
+        diagram, ws.load_consumptions(scenario_path), entity_ids, label
     )
 
 

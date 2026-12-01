@@ -16,15 +16,17 @@ from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
 from milp_energy import defaults
-from milp_energy.domain import Component
+from milp_energy.domain import Carrier, Component
 from milp_energy.domain.components import Commodity, Demand, GridExport, GridImport, Storage
 from milp_energy.scenarios import diagram as dg
 from milp_energy.scenarios.consumptions import (
     CARRIER_NAMES,
     STRICT,
     BuildingType,
+    ConsumptionSpec,
     Entity,
     Sector,
+    demand_id,
 )
 from milp_energy.units import parse_value
 
@@ -318,4 +320,127 @@ def design_sizes(components: Sequence[Mapping[str, Any]]) -> dict[str, Sizing]:
             power = c.capacity
             maximum = power.upper_bound if power.invest else None
             out[c.id] = Sizing(power.existing, power.existing, maximum, "MW")
+    return out
+
+
+# --- editing by cell ---------------------------------------------------------------------------
+
+#: Vector of the bus of each storage preset.
+STORAGE_CARRIER: dict[str, str] = {"battery": "electricity", "heat_storage": "heat_lt"}
+#: Preset of the roof PV (its limit comes from the roof area, P-ROOF).
+ROOF_PV_PRESET = "pv"
+
+
+def _preset_kind(preset: str) -> str:
+    spec = defaults.BLOCK_PRESETS.get(preset)
+    if spec is None or "component" not in spec:
+        raise dg.DiagramError(f"unknown component preset '{preset}'")
+    return str(spec["component"]["type"])
+
+
+def cell_buses(diagram: dg.Diagram, spec: ConsumptionSpec, entity_id: str) -> dict[str, list[str]]:
+    """Vector -> buses (or groups) the demands of an entity are connected to, without repeats."""
+    entity = spec.entity(entity_id)
+    out: dict[str, list[str]] = {}
+    if entity is None:
+        return out
+    buses = diagram.buses()
+    for consumption in entity.consumptions:
+        block_id = demand_id(entity, consumption)
+        if not diagram.has(block_id):
+            continue
+        bus = diagram.block(block_id).data.get("bus")
+        if isinstance(bus, str) and bus in buses:
+            found = out.setdefault(buses[bus], [])
+            if bus not in found:
+                found.append(bus)
+    return out
+
+
+def port_options(
+    diagram: dg.Diagram, spec: ConsumptionSpec, entity_id: str | None, preset: str
+) -> dict[str, list[str]]:
+    """Buses each port of a new block of ``preset`` may take, first the ones of the cell.
+
+    A port whose vector the cell has no bus for (the fuel of a boiler) offers every bus of
+    that vector in the diagram; so does a block without cell.
+    """
+    kind = _preset_kind(preset)
+    in_cell = {} if entity_id is None else cell_buses(diagram, spec, entity_id)
+    all_buses = diagram.buses()
+    out: dict[str, list[str]] = {}
+    for port in dg.PORTS.get(kind, ("bus",)):
+        carrier = (
+            STORAGE_CARRIER.get(preset)
+            if kind == dg.STORAGE_TYPE
+            else dg.EXPECTED_CARRIER.get((kind, port))
+        )
+        every = [
+            b.id for b in diagram.column("bus") if carrier is None or all_buses[b.id] == carrier
+        ]
+        out[port] = (in_cell.get(carrier, []) if carrier else []) or every
+    return out
+
+
+def add_to_cell(
+    diagram: dg.Diagram,
+    spec: ConsumptionSpec,
+    entity_id: str | None,
+    preset: str,
+    ports: Mapping[str, str],
+) -> tuple[dg.Diagram, str]:
+    """New block of ``preset`` in a cell (``None`` = common), connected to the given buses.
+
+    A port without bus leaves the block as a draft. The roof PV takes its limit from the
+    roof area of the entity (P-ROOF).
+    """
+    kind = _preset_kind(preset)
+    new, block_id = dg.add_block(diagram, preset)
+    block = new.block(block_id)
+    if entity_id is not None:
+        block.data["entity"] = entity_id
+        entity = spec.entity(entity_id)
+        if preset == ROOF_PV_PRESET and entity is not None and entity.roof_area_m2:
+            limit = round(roof_pv_limit_mw(entity.roof_area_m2), 6)
+            block.data["capacity"] = {"invest": True, "max": f"{limit} MW"}
+    for port, bus in ports.items():
+        if not bus:
+            continue
+        into = port == "input" or kind in dg.LOAD_TYPES or kind == dg.STORAGE_TYPE
+        new = dg.connect(new, bus, block_id) if into else dg.connect(new, block_id, bus)
+    return new, block_id
+
+
+def connect_heat_network(
+    diagram: dg.Diagram, spec: ConsumptionSpec, entity_ids: Sequence[str], label: str
+) -> tuple[dg.Diagram, str]:
+    """Merge the ``heat_lt`` buses of the cells into one group named ``label``."""
+    heat = str(Carrier.HEAT_LT)
+    found: list[str] = []
+    for entity_id in entity_ids:
+        for bus in cell_buses(diagram, spec, entity_id).get(heat, []):
+            if bus not in found:
+                found.append(bus)
+    if len(found) < 2:
+        raise dg.DiagramError(
+            "una red de calor necesita al menos dos buses de calor distintos: elige "
+            "dos o más celdas con consumo de calor"
+        )
+    new, group = diagram, found[0]
+    for bus in found[1:]:
+        new, group = dg.merge_buses(new, bus, group)
+    new.labels[group] = label
+    return new, group
+
+
+def cell_networks(diagram: dg.Diagram, spec: ConsumptionSpec) -> dict[str, tuple[str, ...]]:
+    """Entity -> labels of the heat groups its demands are in (entities without one left out)."""
+    heat = str(Carrier.HEAT_LT)
+    out: dict[str, tuple[str, ...]] = {}
+    for entity in spec.entities:
+        groups = [
+            b for b in cell_buses(diagram, spec, entity.id).get(heat, []) if b in diagram.groups
+        ]
+        if groups:
+            out[entity.id] = tuple(diagram.labels.get(g, g) for g in groups)
     return out

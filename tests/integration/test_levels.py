@@ -284,3 +284,49 @@ def test_a_variability_case_has_the_entities_of_its_origin(tmp_path: Path) -> No
     assert api.ws.origin_scenario(scenario) == scenario
     assert api.ws.entity_snapshot(case) == api.ws.entity_snapshot(scenario) != []
     assert api.ws.entity_snapshot(scenario.parent / "variants" / "otra.yaml") == []
+
+
+def test_heat_pump_added_to_a_cell_connects_to_its_buses(tmp_path: Path) -> None:
+    _, scenario = _project(tmp_path)
+    assert api.apply_consumptions(scenario, _cells()) == []
+    d = api.load_diagram(scenario)
+    options = api.cell_port_options(scenario, d, "unifamiliar", "heat_pump")
+    assert options == {"input": ["bus_electricidad"], "output": ["bus_unifamiliar_heat_lt"]}
+    d, block = api.add_cell_block(
+        scenario, d, "unifamiliar", "heat_pump", {k: v[0] for k, v in options.items()}
+    )
+    data = d.block(block).data
+    assert (data["entity"], data["input"], data["output"]) == (
+        "unifamiliar",
+        "bus_electricidad",
+        "bus_unifamiliar_heat_lt",
+    )
+    assert api.save_diagram(scenario, d)[0]
+    uni = next(c for c in api.design_cells(scenario) if c.key == "unifamiliar")
+    assert [line.components for line in uni.equipment] == [(block,)]
+
+
+def test_roof_pv_of_a_cell_takes_the_p_roof_limit(tmp_path: Path) -> None:
+    _, scenario = _project(tmp_path)
+    assert api.apply_consumptions(scenario, _cells()) == []
+    d, block = api.add_cell_block(
+        scenario, api.load_diagram(scenario), "unifamiliar", "pv", {"bus": "bus_electricidad"}
+    )
+    assert d.block(block).data["capacity"] == {"invest": True, "max": "33.896802 MW"}
+    d, common = api.add_cell_block(scenario, d, None, "pv", {"bus": "bus_electricidad"})
+    assert "entity" not in d.block(common).data
+
+
+def test_heat_network_merges_the_heat_buses_of_its_cells(tmp_path: Path) -> None:
+    _, scenario = _project(tmp_path)
+    assert api.apply_consumptions(scenario, _cells()) == []
+    d, group = api.connect_heat_network(
+        scenario, api.load_diagram(scenario), ["unifamiliar", "multifamiliar"], "Red de calor"
+    )
+    assert sorted(dg.group_members(d, group)) == [
+        "bus_multifamiliar_heat_lt",
+        "bus_unifamiliar_heat_lt",
+    ]
+    assert d.labels[group] == "Red de calor"
+    with pytest.raises(dg.DiagramError):
+        api.connect_heat_network(scenario, d, ["unifamiliar"], "Otra")
