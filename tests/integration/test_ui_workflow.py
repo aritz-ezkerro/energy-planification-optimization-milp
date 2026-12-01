@@ -171,7 +171,7 @@ def test_consumption_page_keeps_circuit_and_roof_precision(tmp_path: Path) -> No
     assert entity.roof_area_m2 == 338968.02
 
 
-def test_consumption_page_transport_has_one_unit_and_no_buildings(tmp_path: Path) -> None:
+def test_consumption_page_transport_has_no_building_fields(tmp_path: Path) -> None:
     spec = copy.deepcopy(GUIDED_SPEC)
     spec["entities"][0].update(
         sector="domestico", building_type="unifamiliar", roof_area_m2="500 m**2"
@@ -180,13 +180,13 @@ def test_consumption_page_transport_has_one_unit_and_no_buildings(tmp_path: Path
     assert api.apply_consumptions(scenario, spec) == []
     at = _app(root, "consumos")
     next(s for s in at.selectbox if s.label == "Sector").set_value("transporte").run()
-    # only the second entity keeps the building widgets
-    assert len([s for s in at.selectbox if s.label == "Tipo de edificio"]) == 1
+    # only the second entity and the new-entity block keep the building widgets
+    assert len([s for s in at.selectbox if s.label == "Tipo de edificio"]) == 2
     assert len([n for n in at.number_input if n.label.startswith("Cubierta")]) == 1
     _button(at, "Guardar entidad").click().run()
     assert not at.exception, at.exception
     entity = api.load_consumptions(scenario).entities[0]
-    assert (entity.sector, entity.units) == ("transporte", 1)
+    assert (entity.sector, entity.units) == ("transporte", 25)  # demand is not dropped
     assert entity.building_type is None and entity.roof_area_m2 is None
     assert "Transporte" in {s.value for s in at.subheader}
 
@@ -200,6 +200,64 @@ def test_consumption_page_delete_lists_the_equipment(tmp_path: Path) -> None:
     _button(at, "Eliminar entidad").click().run()
     assert not at.exception, at.exception
     assert "Se borrarán también sus equipos: Caldera de A" in _texts(at)
+
+
+def test_consumption_page_keeps_full_precision(tmp_path: Path) -> None:
+    spec = copy.deepcopy(GUIDED_SPEC)
+    spec["entities"][0]["roof_area_m2"] = "338968.0212345 m**2"
+    spec["entities"][0]["consumptions"][0]["annual"] = "13.559894857142858 MWh"
+    root, scenario = designed_project(tmp_path)
+    assert api.apply_consumptions(scenario, spec) == []
+    at = _app(root, "consumos")
+    _button(at, "Guardar entidad").click().run()
+    assert not at.exception, at.exception
+    entity = api.load_consumptions(scenario).entities[0]
+    assert entity.consumptions[0].annual == 13.559894857142858
+    assert entity.roof_area_m2 == 338968.0212345
+
+
+def test_consumption_page_keeps_the_units_of_transport(tmp_path: Path) -> None:
+    spec = copy.deepcopy(GUIDED_SPEC)
+    spec["entities"][0]["sector"] = "transporte"  # units = 25, written by hand
+    root, scenario = designed_project(tmp_path)
+    assert api.apply_consumptions(scenario, spec) == []
+    at = _app(root, "consumos")
+    assert "× 25" in _texts(at)  # the hidden multiplier is stated
+    _button(at, "Guardar entidad").click().run()
+    assert not at.exception, at.exception
+    assert api.load_consumptions(scenario).entities[0].units == 25
+
+
+@pytest.mark.parametrize(
+    ("sector", "building_type", "units"),
+    [("servicios", "oficina", 4), ("transporte", None, 1), (None, None, 1)],
+)
+def test_consumption_page_new_entity_takes_a_sector(
+    tmp_path: Path, sector: str | None, building_type: str | None, units: int
+) -> None:
+    root, scenario = designed_project(tmp_path)
+    at = _app(root, "consumos")
+
+    def new(widgets: Any, prefix: str) -> list[Any]:
+        return [w for w in widgets if str(w.key).startswith(prefix)]
+
+    new(at.text_input, "new-name")[0].input("Nueva")
+    new(at.selectbox, "new-sector")[0].set_value(sector).run()
+    if sector == "transporte":
+        assert not new(at.selectbox, "new-type") and not new(at.number_input, "new-units")
+    elif building_type:
+        new(at.selectbox, "new-type")[0].set_value(building_type)
+        new(at.number_input, "new-units")[0].set_value(units)
+    _button(at, "Añadir entidad").click().run()
+    assert not at.exception, at.exception
+    entity = api.load_consumptions(scenario).entities[-1]
+    assert (entity.name, entity.sector, entity.building_type, entity.units) == (
+        "Nueva",
+        sector,
+        building_type,
+        units,
+    )
+    assert new(at.text_input, "new-name")[0].value == ""  # the block is cleared
 
 
 def test_design_page_merges_and_dissolves_buses(tmp_path: Path) -> None:

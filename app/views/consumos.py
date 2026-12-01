@@ -31,6 +31,7 @@ from milp_energy import api
 from milp_energy.viz import CARRIER_LABELS
 
 MESSAGE_KEY = "consumption_message"
+NEW_KEY = "consumption_new_entity"
 UNITS = {"kWh": 1e-3, "MWh": 1.0, "GWh": 1e3}
 ANNUAL = "Consumo anual por edificio"
 COLUMNS = ["id", "Nombre", "Vector", ANNUAL, "Unidad", "Perfil", "Circuito"]
@@ -127,7 +128,7 @@ def rows_to_consumptions(
             "id": cid if isinstance(cid, str) and cid in old else api.slug(name, fallback="c"),
             "name": name,
             "carrier": row.get("Vector") or "electricity",
-            "annual": f"{float(value):g} {row.get('Unidad') or 'MWh'}",
+            "annual": f"{float(value)!r} {row.get('Unidad') or 'MWh'}",
             "profile": profile,
         }
         circuit = row.get("Circuito")
@@ -190,6 +191,30 @@ def entity_title(entity: dict[str, Any], key: str) -> tuple[str, str]:
     return f":orange[{text} · incompleto]", ":material/error:"
 
 
+def sector_selector(container: Any, current: str | None, key: str) -> str | None:
+    sectors = [None, *api.SECTORS]
+    sector: str | None = container.selectbox(
+        "Sector",
+        sectors,
+        index=sectors.index(current),
+        format_func=lambda s: api.SECTOR_LABELS[s or api.UNCLASSIFIED],
+        key=key,
+    )
+    return sector
+
+
+def type_selector(container: Any, current: str | None, key: str) -> str | None:
+    types = [None, *api.BUILDING_TYPE_LABELS]
+    building_type: str | None = container.selectbox(
+        "Tipo de edificio",
+        types,
+        index=types.index(current),
+        format_func=lambda t: api.BUILDING_TYPE_LABELS.get(t, "Sin indicar"),
+        key=key,
+    )
+    return building_type
+
+
 def entity_editor(index: int, entity: dict[str, Any]) -> None:
     consumptions = entity.get("consumptions") or []
     key = f"entity-{index}-{digest(entity)}"
@@ -197,27 +222,16 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
     state = states.get(entity["id"])
     with st.expander(label, icon=icon, expanded=not consumptions or pending_edits(key, entity)):
         name = st.text_input("Nombre de la entidad", entity["name"], key=f"{key}-name")
-        sectors = [None, *api.SECTORS]
         c1, c2 = st.columns(2)
-        sector = c1.selectbox(
-            "Sector",
-            sectors,
-            index=sectors.index(entity.get("sector")),
-            format_func=lambda s: api.SECTOR_LABELS[s or api.UNCLASSIFIED],
-            key=f"{key}-sector",
-        )
-        # transport has no buildings: one unit, no type and no roof
+        sector = sector_selector(c1, entity.get("sector"), f"{key}-sector")
+        # transport has no buildings: no type, no roof and no number of buildings to edit; a
+        # multiplier it already has is kept, so that saving never drops demand
         transport = sector == api.TRANSPORT
-        building_type, n_units, roof = None, 1, None
+        building_type, n_units, roof = None, int(entity.get("units", 1)), None
+        if transport and n_units > 1:
+            st.caption(f"La demanda de esta entidad es el consumo anual × {n_units}.")
         if not transport:
-            types = [None, *api.BUILDING_TYPE_LABELS]
-            building_type = c2.selectbox(
-                "Tipo de edificio",
-                types,
-                index=types.index(entity.get("building_type")),
-                format_func=lambda t: api.BUILDING_TYPE_LABELS.get(t, "Sin indicar"),
-                key=f"{key}-type",
-            )
+            building_type = type_selector(c2, entity.get("building_type"), f"{key}-type")
             c3, c4 = st.columns(2)
             n_units = c3.number_input(
                 "Número de edificios",
@@ -253,7 +267,7 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
                     format_func=lambda c: CARRIER_LABELS.get(c, c).capitalize(),
                 ),
                 ANNUAL: st.column_config.NumberColumn(
-                    "Consumo anual" if transport else ANNUAL,
+                    "Consumo anual" if transport and n_units == 1 else ANNUAL,
                     min_value=0.0,
                     format="%.3f",
                     required=True,
@@ -327,6 +341,44 @@ def confirm_delete(index: int, entity: dict[str, Any]) -> None:
         st.rerun()
 
 
+def new_entity() -> None:
+    """Not an ``st.form``: the sector decides which fields are shown."""
+    # a new key suffix after each addition clears the widgets
+    nonce = st.session_state.setdefault(NEW_KEY, 0)
+    with st.container(border=True):
+        st.markdown("**Nueva entidad**")
+        name = st.text_input(
+            "Nombre", placeholder="p. ej. Residencial tipo A", key=f"new-name-{nonce}"
+        )
+        c1, c2, c3 = st.columns(3)
+        sector = sector_selector(c1, None, f"new-sector-{nonce}")
+        building_type, n_units = None, 1
+        if sector != api.TRANSPORT:
+            building_type = type_selector(c2, None, f"new-type-{nonce}")
+            n_units = c3.number_input(
+                "Número de edificios", min_value=1, value=1, key=f"new-units-{nonce}"
+            )
+        if st.button("Añadir entidad", icon=":material/add:", key="new-add"):
+            if not name.strip():
+                st.error("Pon un nombre a la entidad.")
+                return
+            new = copy.deepcopy(raw_spec)
+            new.setdefault("entities", []).append(
+                {
+                    "id": api.unique_slug(
+                        name, {e["id"] for e in new["entities"]}, fallback="entidad"
+                    ),
+                    "name": name.strip(),
+                    "units": int(n_units),
+                    "sector": sector,
+                    "building_type": building_type,
+                    "consumptions": [],
+                }
+            )
+            st.session_state[NEW_KEY] = nonce + 1
+            apply(new, f"Entidad «{name.strip()}»")
+
+
 def summary() -> None:
     table = api.consumption_table(spec)
     if table.empty:
@@ -348,27 +400,7 @@ for section in (*api.SECTORS, api.UNCLASSIFIED):
 if not entities:
     st.caption("Todavía no hay entidades. Añade la primera.")
 
-with st.form("new-entity", clear_on_submit=True):
-    st.markdown("**Nueva entidad**")
-    c1, c2 = st.columns([3, 1])
-    name = c1.text_input("Nombre", placeholder="p. ej. Residencial tipo A")
-    n_units = c2.number_input("Número de edificios", min_value=1, value=1)
-    if st.form_submit_button("Añadir entidad", icon=":material/add:"):
-        if not name.strip():
-            st.error("Pon un nombre a la entidad.")
-        else:
-            new = copy.deepcopy(raw_spec)
-            new.setdefault("entities", []).append(
-                {
-                    "id": api.unique_slug(
-                        name, {e["id"] for e in new["entities"]}, fallback="entidad"
-                    ),
-                    "name": name.strip(),
-                    "units": int(n_units),
-                    "consumptions": [],
-                }
-            )
-            apply(new, f"Entidad «{name.strip()}»")
+new_entity()
 
 st.subheader("Perfiles de este escenario")
 st.caption(
