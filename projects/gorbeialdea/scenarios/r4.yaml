@@ -16,7 +16,7 @@ constraints:
 solver:
   name: highs
   mip_gap: 0.01
-  time_limit: 1800 s
+  time_limit: 3600 s
   threads: 0
 timeseries: timeseries/r4.parquet
 buses:

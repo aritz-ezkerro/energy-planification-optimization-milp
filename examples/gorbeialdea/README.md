@@ -8,7 +8,7 @@ uv run python examples/gorbeialdea/build_project.py --base projects [--run]
 
 Genera `projects/gorbeialdea`, que se abre en la app desde «Mis proyectos». Si la carpeta ya
 existe, bórrala antes. `--run` resuelve además los cinco escenarios (unos 40 min en total; R2 y
-R4 son los más largos, unos 15 y 13 min).
+R4 son los más largos, unos 15 y 13 min). El límite de tiempo del solver es de 3600 s por escenario.
 
 Todos los valores están en `supuestos.yaml`, con su fuente; las series horarias, en `datos/`.
 

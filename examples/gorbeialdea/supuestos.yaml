@@ -6,7 +6,7 @@ proyecto:
   nombre: Gorbeialdea
   vida_util_anios: 25            # años. Encargo
   descripcion: Proyecto de ejemplo con la situación actual y cuatro relatos a 2050
-  limite_tiempo: "1800 s"        # Encargo
+  limite_tiempo: "3600 s"        # Encargo
 
 economia:
   tasa_descuento: 0.05           # [-]. SUPUESTO (valor por defecto de la app)
