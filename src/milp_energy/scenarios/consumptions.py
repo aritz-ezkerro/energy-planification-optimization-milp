@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 
 import numpy as np
@@ -34,7 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from milp_energy.domain import Carrier
 from milp_energy.domain.components import Identifier
-from milp_energy.domain.quantities import Energy
+from milp_energy.domain.quantities import Area, Energy
 from milp_energy.scenarios import diagram as dg
 
 FloatArray = npt.NDArray[np.float64]
@@ -50,6 +51,31 @@ BUS_PREFIX = "bus"
 _MAX_ID = 64
 
 
+class Sector(StrEnum):
+    """Sector an entity belongs to (v0.3)."""
+
+    DOMESTIC = "domestico"
+    SERVICES = "servicios"
+    INDUSTRY = "industria"
+    TRANSPORT = "transporte"
+
+
+class BuildingType(StrEnum):
+    """Type of the buildings of an entity (not used by transport)."""
+
+    SINGLE_FAMILY = "unifamiliar"
+    MULTI_FAMILY = "multifamiliar"
+    OFFICE = "oficina"
+    EDUCATION = "docencia"
+    RESTAURANT = "restaurante"
+    CARE_HOME = "residencia"
+    RETAIL = "comercio"
+    HOTEL = "hotel"
+    HEALTH = "salud"
+    INDUSTRIAL = "industrial"
+    OTHER = "otro"
+
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -62,6 +88,8 @@ class Consumption(_Model):
     annual: Energy
     #: Name of a profile of the project library (``timeseries/profiles.parquet``).
     profile: str = Field(min_length=1)
+    #: Free name of the circuit that supplies it (e.g. «Gas natural»); ``None`` = not set.
+    circuit: str | None = Field(default=None, min_length=1)
     #: Demand block id when it must differ from the default: only right after importing the
     #: demands of an old scenario; :func:`assign_ids` drops it (the id then follows the name).
     block: Identifier | None = None
@@ -73,6 +101,10 @@ class Entity(_Model):
     description: str = ""
     #: How many equal units (buildings, dwellings...) the entity stands for.
     units: int = Field(default=1, ge=1)
+    sector: Sector | None = None
+    building_type: BuildingType | None = None
+    #: Roof area of ALL the buildings of the entity (not per building), in m².
+    roof_area_m2: Area | None = None
     consumptions: list[Consumption] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -81,6 +113,17 @@ class Entity(_Model):
         dup = sorted({i for i in ids if ids.count(i) > 1})
         if dup:
             raise ValueError(f"entity '{self.id}': repeated consumption ids {dup}")
+        return self
+
+    @model_validator(mode="after")
+    def _transport_has_no_buildings(self) -> Entity:
+        if self.sector == Sector.TRANSPORT and (
+            self.building_type is not None or self.roof_area_m2 is not None
+        ):
+            raise ValueError(
+                f"entity '{self.id}': sector 'transporte' has no buildings; leave "
+                "'building_type' and 'roof_area_m2' empty"
+            )
         return self
 
 
@@ -354,6 +397,10 @@ def annual_energy(spec: ConsumptionSpec) -> pd.DataFrame:
     rows = [
         {
             "entity": e.name,
+            "entity_id": e.id,
+            "sector": None if e.sector is None else str(e.sector),
+            "building_type": None if e.building_type is None else str(e.building_type),
+            "circuit": c.circuit,
             "units": e.units,
             "consumption": c.name,
             "carrier": str(c.carrier),

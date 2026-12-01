@@ -128,7 +128,8 @@ class Scenario(_Strict):
     schema_version: Literal[1] = SCHEMA_VERSION
     name: Identifier
     description: str = ""
-    scale: Scale = Scale.DISTRICT
+    #: Written by older files only; accepted and ignored.
+    scale: Scale | None = None
     #: Path relative to the project root, or ``"default"`` for the packaged catalogue.
     catalog: str = DEFAULT_CATALOG
     time: TimeConfig = TimeConfig()

@@ -1,4 +1,4 @@
-"""Parámetros generales del escenario: lo que lo define (tasa de descuento, escala, horizonte)
+"""Parámetros generales del escenario: lo que lo define (tasa de descuento, horizonte)
 y la función objetivo (precio del CO₂). Va antes de Consumos; las restricciones, que limitan la
 solución, van después del diseño (ADR 0009)."""
 
@@ -58,10 +58,10 @@ st.markdown(
     "Detalles propios de este escenario que lo definen antes de recoger los consumos y diseñar "
     "el sistema. No limitan la solución: las restricciones se fijan después del diseño."
 )
-key = f"parameters:{path.name}:{digest([economics, time_cfg, raw.get('scale')])}"
+key = f"parameters:{path.name}:{digest([economics, time_cfg])}"
 with st.form(key):
     st.subheader("1. Parámetros del escenario")
-    p1, p2, p3 = st.columns(3)
+    p1, p2 = st.columns(2)
     discount = p1.number_input(
         "Tasa de descuento (%)",
         min_value=0.0,
@@ -71,14 +71,8 @@ with st.form(key):
         placeholder=f"p. ej. {100 * float(defaults.ECONOMICS['discount_rate']):g}",
         help="Para anualizar las inversiones (P-ANN-PRJ con la duración del proyecto).",
     )
-    scale = p2.selectbox(
-        "Escala",
-        ["district", "building"],
-        index=0 if raw.get("scale", defaults.PROJECT_SCALE) == "district" else 1,
-        format_func={"district": "Distrito", "building": "Edificio"}.__getitem__,
-    )
     periods = int(time_cfg.get("periods", defaults.TIME["periods"]))
-    p3.text_input(
+    p2.text_input(
         "Horizonte de operación",
         f"{periods} h (paso de 1 h)",
         disabled=True,
@@ -105,7 +99,6 @@ with st.form(key):
 
     if st.form_submit_button("Guardar", type="primary", icon=":material/save:"):
         new = copy.deepcopy(raw)
-        new["scale"] = scale
         new["economics"] = dict(economics)
         put(new["economics"], "discount_rate", None if discount is None else discount / 100.0)
         put(new["economics"], "co2_price", co2_price)

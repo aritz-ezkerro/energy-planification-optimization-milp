@@ -21,7 +21,6 @@ solver:
 timeseries: timeseries/base.parquet
 description: 'Comunidad energética sintética: viviendas y servicios con FV, batería,
   bomba de calor y caldera de gas de respaldo'
-scale: district
 buses:
 - id: bus_elec_res
   carrier: electricity

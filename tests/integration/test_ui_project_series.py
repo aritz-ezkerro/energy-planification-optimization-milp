@@ -36,7 +36,6 @@ def test_project_info_and_template_scenario(tmp_path: Path) -> None:
     api.create_project(root, template="building", name="p")
     info = api.project_info(root)
     assert info.name == "p"
-    assert info.scale == "building"
     assert [p.name for p in info.scenarios] == ["base.yaml"]
     assert info.scenario_series == {"base.yaml": "timeseries/base.parquet"}
     assert [p.name for p in info.timeseries] == ["base.parquet"]

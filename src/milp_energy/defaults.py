@@ -22,7 +22,6 @@ GRID_RENEWABLE_SOURCE: Final = "Red Eléctrica"
 PROJECT_NAME: Final = "mi_proyecto"
 #: Template used when creating a project or a scenario from the UI (see scenarios.templates).
 PROJECT_TEMPLATE: Final = "community"
-PROJECT_SCALE: Final = "district"
 PROJECT_CATALOG: Final = "default"
 SCENARIO_NAME: Final = "base"
 #: Economic life of a new project in years (P-ANN-PRJ).

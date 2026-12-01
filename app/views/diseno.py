@@ -445,11 +445,12 @@ def block_form(diagram: api.Diagram, block_id: str) -> None:
         values = {
             f: field_widget(f, kind, block.data, key)
             for f in api.COMPONENT_FIELDS.get(kind, [])
-            if f not in BUS_FIELDS and f != "id"
+            if f not in BUS_FIELDS and f not in ("id", "entity")
         }
         if st.button("Guardar bloque", type="primary", icon=":material/save:", key=key + "save"):
             new = build_component(kind, values)
             new["id"] = block_id  # ids are never typed: the block keeps its own
+            put(new, "entity", block.data.get("entity"))  # kept: not edited in this form
             apply(
                 diagram, api.dg.update_block, f"guardar «{name}»", block_id, new, saved=f"«{name}»"
             )
@@ -520,7 +521,7 @@ def add_dialog(diagram: api.Diagram, preset: str, index: int | None) -> None:
         values = {
             f: field_widget(f, kind, base, key)
             for f in api.COMPONENT_FIELDS.get(kind, [])
-            if f not in BUS_FIELDS and f not in ("id", "description")
+            if f not in BUS_FIELDS and f not in ("id", "description", "entity")
         }
         data = {k: v for k, v in build_component(kind, values).items() if k != "id"}
         put(data, "description", description.strip())

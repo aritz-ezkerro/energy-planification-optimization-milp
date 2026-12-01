@@ -153,7 +153,6 @@ def template_scenario(template: Template, *, name: str = "base") -> dict[str, An
             **common,
             "description": "Comunidad energética sintética: viviendas y servicios con FV, "
             "batería, bomba de calor y caldera de gas de respaldo",
-            "scale": "district",
             "buses": [
                 {"id": "bus_elec_res", "carrier": "electricity"},
                 {"id": "bus_elec_serv", "carrier": "electricity"},
@@ -166,7 +165,6 @@ def template_scenario(template: Template, *, name: str = "base") -> dict[str, An
         return {
             **common,
             "description": "Edificio terciario sintético: FV, bomba de calor, batería y caldera",
-            "scale": "building",
             "buses": [
                 {"id": "el", "carrier": "electricity"},
                 {"id": "heat", "carrier": "heat_lt"},
@@ -207,7 +205,6 @@ def template_scenario(template: Template, *, name: str = "base") -> dict[str, An
     return {
         **common,
         "description": "Distrito sintético: FV, bomba de calor, enfriadora y almacenes",
-        "scale": "district",
         "buses": [
             {"id": "el", "carrier": "electricity"},
             {"id": "heat", "carrier": "heat_lt"},

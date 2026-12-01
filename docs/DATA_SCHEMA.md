@@ -1,6 +1,6 @@
 # Esquema de datos — milp_energy
 
-`schema_version: 1`. Cualquier cambio incompatible incrementa la versión y añade una migración en `io/migrations.py`.
+`schema_version: 1`. La clave `scale` de ficheros anteriores se acepta en el escenario (y se ignora en `project.yaml`), pero ya no se escribe. Cualquier cambio incompatible incrementa la versión y añade una migración en `io/migrations.py`.
 
 ## 1. Unidades
 
@@ -23,7 +23,6 @@
 schema_version: 1
 name: distrito_base
 description: Distrito residencial de 300 viviendas, escenario base
-scale: district                 # building | district
 catalog: default                # "default" = catálogo incluido en el paquete; o ruta relativa a la raíz del proyecto
 
 time:
@@ -64,7 +63,8 @@ buses:
   - {id: cold, carrier: cold}
   - {id: gas,  carrier: natural_gas}
 
-components:
+components:                      # todos admiten `entity: <id de entidad>` (celda; sin él, común).
+                                 # El compilador lo ignora.
   - id: grid_import
     type: grid_import
     bus: el
@@ -172,7 +172,6 @@ schema_version: 2
 name: Barrio Norte              # nombre libre (la carpeta es su versión sin espacios)
 description: ''
 lifetime: 25.0 a                # duración del proyecto N (P-ANN-PRJ), común a todos los escenarios
-scale: district
 catalog: default
 reference_scenario: actual      # el «Escenario actual»: referencia de comparación (obligatorio)
 scenarios:                      # orden, título y descripción de cada escenarios/<id>.yaml
@@ -194,16 +193,22 @@ entities:
   - id: residencial_tipo_a      # se deriva del nombre al guardar; no se edita (ADR 0009)
     name: Residencial tipo A
     units: 25                   # nº de unidades iguales que representa
+    sector: domestico           # opcional: domestico | servicios | industria | transporte
+    building_type: multifamiliar  # opcional: unifamiliar | multifamiliar | oficina | docencia |
+                                #   restaurante | residencia | comercio | hotel | salud | industrial | otro
+    roof_area_m2: "12000 m**2"  # opcional: cubierta total del tipo (no por edificio)
     consumptions:
       - id: calefaccion         # también derivado del nombre
         name: Calefacción
         carrier: heat_lt
         annual: 9.0 MWh              # por unidad y año (kWh, MWh o GWh, de una lista)
         profile: calefaccion         # perfil de timeseries/profiles.parquet
+        # circuit: Gas natural       # opcional: nombre del circuito que lo abastece
         # block: demanda_calor       # solo justo tras importar: id de su demanda antigua
 hidden_profiles: [industria]      # perfiles quitados en este escenario (y en sus copias)
 ```
 
+- Con `sector: transporte` no se admiten `building_type` ni `roof_area_m2`.
 - **Ids que siguen a los nombres** (`consumptions.assign_ids`): al guardar, los ids de entidades y consumos se recalculan a partir de sus nombres (únicos en el escenario y en la entidad). Un cambio de nombre se propaga a la demanda, a su bus, a su columna de la serie, a las conexiones y fusiones del diagrama y a los casos de variabilidad.
 - El campo `group` (agrupación libre) se eliminó en ADR 0009: los ficheros antiguos se leen ignorándolo y se reescriben sin él al abrir el proyecto.
 

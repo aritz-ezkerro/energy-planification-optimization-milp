@@ -101,7 +101,6 @@ class ProjectSettings(BaseModel):
     description: str = ""
     #: Economic life of the project N in years (P-ANN-PRJ); shared by every scenario.
     lifetime: Years | None = None
-    scale: str = defaults.PROJECT_SCALE
     catalog: str = defaults.PROJECT_CATALOG
     #: Id of the current-state scenario, the reference of the comparisons.
     reference_scenario: str | None = None
@@ -274,7 +273,6 @@ def _from_template(base: Path, template: str, *, name: str, lifetime_years: floa
     settings = ProjectSettings(
         name=name.strip() or title,
         description=f"Copia del proyecto de referencia «{title}»",
-        scale="building" if template == "building" else defaults.PROJECT_SCALE,
         lifetime=lifetime_years if lifetime_years is not None else defaults.PROJECT_LIFETIME,
         reference_scenario=REFERENCE_ID,
         scenarios={REFERENCE_ID: ScenarioMeta(title=REFERENCE_TITLE)},
@@ -365,7 +363,6 @@ def _blank_scenario(scenario_id: str, description: str) -> dict[str, Any]:
         "schema_version": 1,
         "name": scenario_id,
         "description": description,
-        "scale": defaults.PROJECT_SCALE,
         "catalog": defaults.PROJECT_CATALOG,
         "time": dict(defaults.TIME),
         "economics": dict(defaults.ECONOMICS),

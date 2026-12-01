@@ -125,6 +125,9 @@ class Operation(_Strict):
 class _ComponentBase(_Strict):
     id: Identifier
     description: str = ""
+    #: Cell (entity of Consumos) the component belongs to; ``None`` = common. The compiler
+    #: ignores it: it only groups the diagram and the results.
+    entity: Identifier | None = None
 
 
 class _TechnologyComponent(_ComponentBase):

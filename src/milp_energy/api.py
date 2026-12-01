@@ -175,7 +175,6 @@ def create_project(root: Path, *, template: Template | None = None, name: str = 
     project = {
         "name": name or root.name,
         "description": f"Proyecto creado con la plantilla '{template}'" if template else "",
-        "scale": "building" if template == "building" else defaults.PROJECT_SCALE,
         "catalog": "default",
     }
     created = [root / PROJECT_FILE]
@@ -594,7 +593,6 @@ class ProjectInfo:
     root: Path
     name: str
     description: str
-    scale: str
     scenarios: list[Path]
     timeseries: list[Path]
     #: scenario file name -> referenced time-series file (relative), or None.
@@ -619,7 +617,6 @@ def project_info(root: Path) -> ProjectInfo:
         root=root,
         name=str(data.get("name", root.name)),
         description=str(data.get("description", "")),
-        scale=str(data.get("scale", "")),
         scenarios=scenarios,
         timeseries=list_timeseries(root),
         scenario_series=series,
@@ -1221,7 +1218,7 @@ def delete_derived_scenario(project_root: Path, path: Path) -> None:
     path.unlink()
 
 
-_NOT_OVERRIDABLE = {"id", "type", "technology", "description", "bus", "input", "output"}
+_NOT_OVERRIDABLE = {"id", "type", "technology", "description", "entity", "bus", "input", "output"}
 
 
 def override_paths(raw: dict[str, Any]) -> list[str]:
@@ -1391,7 +1388,6 @@ def restore_default_project(root: Path) -> None:
         {
             "name": name,
             "description": "",
-            "scale": defaults.PROJECT_SCALE,
             "catalog": defaults.PROJECT_CATALOG,
         },
     )
