@@ -741,7 +741,7 @@ def save_consumptions(
     if problems:
         return problems, changed
     write_demand_series(scenario_path, spec)
-    return [], cs.sync_diagram(changed or diagram, spec)
+    return [], cs.sync_diagram(changed or diagram, spec, moved=renames.moved)
 
 
 @dataclass

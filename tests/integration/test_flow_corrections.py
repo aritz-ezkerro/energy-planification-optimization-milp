@@ -52,7 +52,8 @@ def _two_entities() -> dict[str, Any]:
                         "electricity",
                         "12 MWh",
                         "oficina_electricidad",
-                    )
+                    ),
+                    _consumption("calor", "calor", "heat_lt", "5 MWh", "unifamiliar_calefaccion"),
                 ],
             ),
         ]
@@ -76,19 +77,19 @@ def test_renamed_entities_rename_their_demands_buses_and_series(tmp_path: Path) 
     ids = [(e.id, [c.id for c in e.consumptions]) for e in api.load_consumptions(scenario).entities]
     assert ids == [
         ("residencial", ["electricidad", "calefaccion", "acs"]),
-        ("servicios", ["electricidad"]),
+        ("servicios", ["electricidad", "calor"]),
     ]
     diagram = api.load_diagram(scenario)
     assert sorted(diagram.buses()) == [
-        "bus_residencial_electricity",
+        "bus_electricidad",
         "bus_residencial_heat_lt",
-        "bus_servicios_electricity",
+        "bus_servicios_heat_lt",
     ]
     assert not any("unifamiliar" in b.id for b in diagram.blocks)
     demands = {b.id: b.data["bus"] for b in diagram.blocks if b.kind == "demand"}
     assert demands["dem_residencial_calefaccion"] == demands["dem_residencial_acs"]
-    assert demands["dem_servicios_electricidad"] == "bus_servicios_electricity"
-    assert diagram.labels["bus_servicios_electricity"] == "Servicios · electricidad"
+    assert demands["dem_servicios_electricidad"] == "bus_electricidad"
+    assert diagram.labels["bus_servicios_heat_lt"] == "Servicios · calor"
     columns = api.scenario_series_columns(scenario) or set()
     assert {c for c in columns if c.startswith("dem_")} == set(demands)
     assert api.consumption_problems(scenario) == []
@@ -98,8 +99,8 @@ def test_renaming_keeps_a_merge_of_buses(tmp_path: Path) -> None:
     _, scenario = _project(tmp_path)
     assert api.apply_consumptions(scenario, _two_entities()) == []
     diagram = api.load_diagram(scenario)
-    el = [b for b, c in diagram.buses().items() if c == "electricity"]
-    merged, group = dg.merge_buses(diagram, el[1], el[0])
+    heat = [b for b, c in diagram.buses().items() if c == "heat_lt"]
+    merged, group = dg.merge_buses(diagram, heat[1], heat[0])
     assert api.save_diagram(scenario, merged)[0]
 
     saved = api.dump_consumptions(api.load_consumptions(scenario))
@@ -108,33 +109,33 @@ def test_renaming_keeps_a_merge_of_buses(tmp_path: Path) -> None:
     diagram = api.load_diagram(scenario)
     assert dg.is_group(diagram, group)
     assert sorted(dg.group_members(diagram, group)) == [
-        "bus_residencial_unifamiliar_electricity",
-        "bus_servicios_electricity",
+        "bus_residencial_unifamiliar_heat_lt",
+        "bus_servicios_heat_lt",
     ]
     restored = dg.split_group(diagram, group)
-    assert restored.block("dem_servicios_electricidad").data["bus"] == "bus_servicios_electricity"
+    assert restored.block("dem_servicios_calor").data["bus"] == "bus_servicios_heat_lt"
 
 
 def test_new_consumption_joins_the_group_of_its_entity_bus(tmp_path: Path) -> None:
     _, scenario = _project(tmp_path)
     assert api.apply_consumptions(scenario, _two_entities()) == []
     diagram = api.load_diagram(scenario)
-    el = [b for b, c in diagram.buses().items() if c == "electricity"]
-    merged, group = dg.merge_buses(diagram, el[1], el[0])
+    heat = [b for b, c in diagram.buses().items() if c == "heat_lt"]
+    merged, group = dg.merge_buses(diagram, heat[1], heat[0])
     assert api.save_diagram(scenario, merged)[0]
     saved = api.dump_consumptions(api.load_consumptions(scenario))
     saved["entities"][0]["consumptions"].append(
         {
-            "name": "Refrigeración",
-            "carrier": "electricity",
+            "name": "Suelo radiante",
+            "carrier": "heat_lt",
             "annual": "1 MWh",
-            "profile": "oficina_electricidad",
+            "profile": "unifamiliar_calefaccion",
             "id": "nuevo",
         }
     )
     assert api.apply_consumptions(scenario, saved) == []
     diagram = api.load_diagram(scenario)
-    assert diagram.block("dem_residencial_unifamiliar_refrigeracion").data["bus"] == group
+    assert diagram.block("dem_residencial_unifamiliar_suelo_radiante").data["bus"] == group
 
 
 def test_migration_moves_old_projects_to_the_new_ids(tmp_path: Path) -> None:
@@ -178,6 +179,7 @@ def test_migration_moves_old_projects_to_the_new_ids(tmp_path: Path) -> None:
         "bus_residencial_electricity",
         "bus_residencial_heat_lt",
         "bus_residencial_unifamiliar_electricity",
+        "bus_residencial_unifamiliar_heat_lt",
     ]
     assert api.consumption_problems(scenario) == []
     stamp = layout_path.stat().st_mtime_ns
