@@ -1414,6 +1414,7 @@ def diagram_report(scenario_path: Path, diagram: dg.Diagram) -> dg.DiagramReport
 
 Cell = cells.Cell
 CellLine = cells.CellLine
+CellLink = cells.CellLink
 roof_pv_limit_mw = cells.roof_pv_limit_mw
 cell_sections = cells.sections
 
@@ -1449,6 +1450,22 @@ def design_cells(scenario_path: Path, diagram: dg.Diagram | None = None) -> list
         carriers=diagram.buses(),
         networks=cells.cell_networks(diagram, spec),
     )
+
+
+def cell_owners(scenario_path: Path, diagram: dg.Diagram) -> dict[str, str]:
+    """Block id -> key of the cell it belongs to (entity id or the common one)."""
+    try:
+        spec = ws.load_consumptions(scenario_path)
+    except MilpEnergyError as exc:
+        raise MilpEnergyError(
+            f"no se pueden leer los consumos del escenario ({exc}); corrígelos en «Consumos»"
+        ) from exc
+    return cells.block_owners(diagram, spec)
+
+
+def cell_links(diagram: dg.Diagram, owners: Mapping[str, str]) -> list[CellLink]:
+    """Vectors exchanged between pairs of cells, one link per pair and vector."""
+    return cells.cell_links(diagram, owners)
 
 
 def cell_port_options(

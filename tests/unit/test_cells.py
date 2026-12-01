@@ -2,10 +2,13 @@
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pandas as pd
 import pytest
+import yaml
 
+from milp_energy import api
 from milp_energy.results import cells as rc
 from milp_energy.scenarios import cells as cl
 from milp_energy.scenarios import consumptions as cs
@@ -312,3 +315,26 @@ def test_cell_links_empty_entity_has_none() -> None:
     diagram, spec = _owner_fixture()
     links = cl.cell_links(diagram, cl.block_owners(diagram, spec))
     assert all("E" not in (link.source, link.target) for link in links)
+
+
+def _write_consumptions(tmp_path: Path, spec_raw: object | None, text: str | None = None) -> Path:
+    scenario = tmp_path / "scenarios" / "base.yaml"
+    path = tmp_path / "scenarios" / cs.CONSUMPTIONS_DIR / "base.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(text if text is not None else yaml.safe_dump(spec_raw), encoding="utf-8")
+    return scenario
+
+
+def test_api_cell_owners_broken_consumptions_raises(tmp_path: Path) -> None:
+    scenario = _write_consumptions(tmp_path, None, "entities: [oops\n")
+    with pytest.raises(api.MilpEnergyError, match="Consumos"):
+        api.cell_owners(scenario, dg.Diagram(blocks=[], groups={}))
+
+
+def test_api_cell_owners_matches_block_owners(tmp_path: Path) -> None:
+    diagram, spec = _owner_fixture()
+    scenario = _write_consumptions(tmp_path, spec.model_dump(mode="json"))
+    owners = api.cell_owners(scenario, diagram)
+    assert owners == cl.block_owners(diagram, spec)
+    links = api.cell_links(diagram, owners)
+    assert api.CellLink("A", cl.COMMON, "electricity") in links
