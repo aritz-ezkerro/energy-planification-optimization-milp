@@ -143,6 +143,9 @@ class Diagram:
     managed: list[str] = field(default_factory=list)
     #: Display name of generated buses (``bus id -> «Servicios · electricidad»``).
     labels: dict[str, str] = field(default_factory=dict)
+    #: Demand ids whose vector or circuit changed while the consumptions were incomplete:
+    #: ``scenarios.consumptions.sync_diagram`` places them again on the next complete save.
+    pending_moves: list[str] = field(default_factory=list)
 
     def block(self, block_id: str) -> Block:
         for b in self.blocks:
@@ -213,7 +216,15 @@ def from_scenario(raw: dict[str, Any], layout: dict[str, Any] | None = None) -> 
     }
     managed = [str(i) for i in layout.get("consumptions") or []]
     labels = {str(k): str(v) for k, v in (layout.get("labels") or {}).items()}
-    return Diagram(blocks=blocks, order=order, groups=groups, managed=managed, labels=labels)
+    pending = [str(i) for i in layout.get("pending_moves") or []]
+    return Diagram(
+        blocks=blocks,
+        order=order,
+        groups=groups,
+        managed=managed,
+        labels=labels,
+        pending_moves=pending,
+    )
 
 
 def is_draft(block: Block, buses: dict[str, str]) -> bool:
@@ -244,6 +255,8 @@ def to_scenario(raw: dict[str, Any], diagram: Diagram) -> tuple[dict[str, Any], 
         layout["consumptions"] = list(diagram.managed)
     if diagram.labels:
         layout["labels"] = dict(diagram.labels)
+    if diagram.pending_moves:
+        layout["pending_moves"] = list(diagram.pending_moves)
     return new, layout
 
 
@@ -404,7 +417,8 @@ def _rename_references(diagram: Diagram, old: str, new: str, *, bus: bool) -> No
 
 
 def rename_ids(diagram: Diagram, components: dict[str, str], buses: dict[str, str]) -> Diagram:
-    """Rename components and buses everywhere (ports, order, groups, managed, labels).
+    """Rename components and buses everywhere (ports, order, groups, managed, pending moves,
+    labels).
 
     Both mappings apply at once (old ids of the diagram as it is). A component that reads its
     own series column (``profile: ts:<old id>``) reads the renamed one. When several buses end
@@ -458,6 +472,7 @@ def rename_ids(diagram: Diagram, components: dict[str, str], buses: dict[str, st
         groups[bus(gid)] = {**group, "members": members, "links": links}
     new.groups = groups
     new.managed = list(dict.fromkeys(comp(i) for i in new.managed))
+    new.pending_moves = list(dict.fromkeys(comp(i) for i in new.pending_moves))
     new.labels = {bus(k): v for k, v in new.labels.items()}
     return new
 

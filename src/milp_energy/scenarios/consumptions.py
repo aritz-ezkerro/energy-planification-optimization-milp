@@ -25,6 +25,7 @@ project in ``timeseries/profiles.parquet``. Pure functions: no Streamlit, no sol
 
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from collections.abc import Collection
@@ -202,13 +203,30 @@ def dump_spec(spec: ConsumptionSpec) -> dict[str, Any]:
 # --- ids -------------------------------------------------------------------------------------
 
 
-def slug(text: str, *, fallback: str = "x") -> str:
-    """Identifier-safe free name: ``"Residencial tipo A"`` -> ``residencial_tipo_a``."""
+def slug(text: str, *, fallback: str = "x", limit: int | None = 40) -> str:
+    """Identifier-safe free name: ``"Residencial tipo A"`` -> ``residencial_tipo_a``.
+
+    Cut to ``limit`` characters (``None``: not cut)."""
     ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     out = re.sub(r"[^A-Za-z0-9]+", "_", ascii_text).strip("_").lower()
     if not out or not out[0].isalpha():
         out = f"{fallback}_{out}" if out else fallback
-    return out[:40]
+    return out if limit is None else out[:limit]
+
+
+def circuit_key(circuit: str | None) -> str | None:
+    """Identity of a circuit: names with the same slug («Gas natural», «gas-natural») are the
+    same circuit."""
+    return None if circuit is None else slug(circuit, fallback="circuito", limit=None)
+
+
+def _short_id(text: str) -> str:
+    """``text`` if it fits in an id; else its start plus a stable hash of all of it, so two
+    long ids that share their first characters stay different."""
+    if len(text) <= _MAX_ID:
+        return text
+    digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
+    return f"{text[: _MAX_ID - 9]}_{digest}"
 
 
 def unique_slug(text: str, taken: set[str], *, fallback: str = "x") -> str:
@@ -232,11 +250,16 @@ COMMON_ELECTRICITY_LABEL = "Electricidad (red común)"
 
 
 def own_bus_id(entity: Entity, carrier: str, circuit: str | None = None) -> str:
-    """Bus of the demands of one entity, vector and circuit (before any merge in Diseño)."""
+    """Bus of the demands of one entity, vector and circuit (before any merge in Diseño).
+
+    Circuits are told apart by :func:`circuit_key`; an id longer than 64 characters keeps a
+    hash of the whole id (:func:`_short_id`), so two circuits never share a bus by truncation.
+    """
     base = f"{BUS_PREFIX}_{entity.id}_{carrier}"
-    if circuit is not None:
-        base = f"{base}_{slug(circuit)}"
-    return base[:_MAX_ID]
+    key = circuit_key(circuit)
+    if key is not None:
+        base = f"{base}_{key}"
+    return _short_id(base)
 
 
 def default_bus_id(entity: Entity, consumption: Consumption) -> str:
@@ -332,7 +355,9 @@ def assign_ids(
             old_block, new_block = demand_id(old_e, old_c), demand_id(new_entity, new_c)
             if old_block != new_block:
                 renames.demands[old_block] = new_block
-            if old_c.carrier != new_c.carrier or old_c.circuit != new_c.circuit:
+            if old_c.carrier != new_c.carrier or circuit_key(old_c.circuit) != circuit_key(
+                new_c.circuit
+            ):
                 renames.moved.add(new_block)  # sync_diagram places its demand again
                 continue
             carrier = str(new_c.carrier)
@@ -454,7 +479,8 @@ def sync_diagram(
     ``diagram.managed`` are the demand ids this function created before (layout file).
     An existing demand keeps its bus (it may be a group) unless that bus is gone, carries
     another vector or the demand is in ``moved`` (its vector or circuit changed,
-    ``Renames.moved``). A new or moved demand goes (1) to the bus of another placed demand of
+    ``Renames.moved``) or in ``diagram.pending_moves`` (moved by an earlier, incomplete save;
+    cleared here). A new or moved demand goes (1) to the bus of another placed demand of
     the same entity, vector and circuit that is not in ``moved``, else (2) to
     :func:`default_bus_id` (the common electricity bus for electricity without a circuit), or
     to the vector group that bus was merged into. Removed consumptions lose their demand
@@ -463,7 +489,8 @@ def sync_diagram(
     """
     new = diagram.copy()
     wanted = {demand_id(e, c): (e, c) for e, c in spec.items()}
-    moved_ids = set(moved)
+    moved_ids = set(moved) | set(diagram.pending_moves)
+    new.pending_moves = []
     previous_buses = {str(new.block(b).data.get("bus")) for b in diagram.managed if new.has(b)}
     for block_id in diagram.managed:
         if block_id not in wanted and new.has(block_id):
@@ -510,11 +537,19 @@ def _bus_exists(diagram: dg.Diagram, bus_id: str) -> bool:
 
 
 def _set_bus_labels(diagram: dg.Diagram, spec: ConsumptionSpec) -> None:
-    """:func:`bus_label` of each own (vector, circuit) bus, and the common electricity one."""
+    """:func:`bus_label` of each own (vector, circuit) bus, and the common electricity one.
+
+    Circuit names with the same :func:`circuit_key` share a bus: the first name in
+    consumption order gives its label."""
     for e in spec.entities:
-        for carrier, circuit in {(str(c.carrier), c.circuit) for c in e.consumptions}:
-            diagram.labels[own_bus_id(e, carrier, circuit)] = bus_label(e, carrier, circuit)
-            if carrier == str(Carrier.ELECTRICITY) and circuit is None:
+        done: set[str] = set()
+        for c in e.consumptions:
+            carrier = str(c.carrier)
+            bus = own_bus_id(e, carrier, c.circuit)
+            if bus not in done:
+                done.add(bus)
+                diagram.labels[bus] = bus_label(e, carrier, c.circuit)
+            if carrier == str(Carrier.ELECTRICITY) and c.circuit is None:
                 diagram.labels[COMMON_ELECTRICITY_BUS] = COMMON_ELECTRICITY_LABEL
 
 
@@ -527,10 +562,12 @@ def _placed_sibling(
     """Another demand of the same entity, vector and circuit, not moved, already on a bus of
     that vector."""
     e, c = wanted[block_id]
-    key = (e.id, str(c.carrier), c.circuit)
+    key = (e.id, str(c.carrier), circuit_key(c.circuit))
     buses = diagram.buses()
     for other, (oe, oc) in wanted.items():
-        if other == block_id or other in moved or (oe.id, str(oc.carrier), oc.circuit) != key:
+        if other == block_id or other in moved:
+            continue
+        if (oe.id, str(oc.carrier), circuit_key(oc.circuit)) != key:
             continue
         if not diagram.has(other):
             continue

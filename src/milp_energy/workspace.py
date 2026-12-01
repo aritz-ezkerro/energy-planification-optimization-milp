@@ -739,6 +739,9 @@ def save_consumptions(
     root = _project_root(scenario_path)
     problems = cs.spec_problems(spec, load_profiles(root))
     if problems:
+        if renames.moved:  # the spec is written: keep the moves for the next complete save
+            changed = (changed or diagram).copy()
+            changed.pending_moves = sorted(set(changed.pending_moves) | renames.moved)
         return problems, changed
     write_demand_series(scenario_path, spec)
     return [], cs.sync_diagram(changed or diagram, spec, moved=renames.moved)
@@ -787,7 +790,8 @@ def set_profile_hidden(scenario_path: Path, name: str, *, hidden: bool) -> None:
 
 
 def _rename_series_columns(scenario_path: Path, mapping: dict[str, str]) -> None:
-    """Rename demand columns of the scenario's series (and of the layout's managed list)."""
+    """Rename demand columns of the scenario's series (and the layout's managed demands and
+    pending moves)."""
     table = scenario_series(scenario_path)
     if table is not None and set(mapping) & set(table.data.columns):
         data = table.data.rename(columns=mapping)
@@ -804,8 +808,10 @@ def _rename_series_columns(scenario_path: Path, mapping: dict[str, str]) -> None
         )
     layout_path = diagram_layout_path(scenario_path)
     layout = _read_yaml(layout_path)
-    if layout.get("consumptions"):
-        layout["consumptions"] = [mapping.get(str(c), str(c)) for c in layout["consumptions"]]
+    keys = [k for k in ("consumptions", "pending_moves") if layout.get(k)]
+    for key in keys:
+        layout[key] = [mapping.get(str(c), str(c)) for c in layout[key]]
+    if keys:
         _write_yaml(layout_path, layout)
 
 

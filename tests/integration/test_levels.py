@@ -108,6 +108,66 @@ def test_circuits_split_buses_and_are_never_merged_by_a_rename(tmp_path: Path) -
     assert bus["dem_unifamiliar_acs"] == "bus_unifamiliar_heat_lt_gasoleo_c"
 
 
+def _demand_buses(scenario: Path) -> dict[str, Any]:
+    return {b.id: b.data["bus"] for b in api.load_diagram(scenario).blocks if b.kind == "demand"}
+
+
+def _with_acs(tmp_path: Path) -> Path:
+    _, scenario = _project(tmp_path)
+    spec = _cells()
+    spec["entities"][0]["consumptions"].append(
+        _consumption("acs", "ACS", "heat_lt", "2 MWh", "unifamiliar_acs")
+    )
+    assert api.apply_consumptions(scenario, spec) == []
+    return scenario
+
+
+def test_circuit_change_saved_while_incomplete_applies_on_the_next_save(
+    tmp_path: Path,
+) -> None:
+    scenario = _with_acs(tmp_path)
+    saved = api.dump_consumptions(api.load_consumptions(scenario))
+    saved["entities"][0]["consumptions"][2]["circuit"] = "Gas natural"
+    saved["entities"][1]["consumptions"][0]["profile"] = "no_existe"
+    assert api.apply_consumptions(scenario, saved) != []  # written, not applied
+    saved = api.dump_consumptions(api.load_consumptions(scenario))
+    saved["entities"][1]["consumptions"][0]["profile"] = "oficina_electricidad"
+    assert api.apply_consumptions(scenario, saved) == []
+    bus = _demand_buses(scenario)
+    assert bus["dem_unifamiliar_acs"] == "bus_unifamiliar_heat_lt_gas_natural"
+    assert bus["dem_unifamiliar_calefaccion"] == "bus_unifamiliar_heat_lt"
+    assert api.load_diagram(scenario).pending_moves == []
+
+
+def test_long_circuit_ids_stay_different_after_an_entity_rename(tmp_path: Path) -> None:
+    scenario = _with_acs(tmp_path)
+    saved = api.dump_consumptions(api.load_consumptions(scenario))
+    heat = saved["entities"][0]["consumptions"]
+    heat[1]["circuit"], heat[2]["circuit"] = "Calefaccion central norte", "Calefaccion central sur"
+    assert api.apply_consumptions(scenario, saved) == []
+    saved = api.dump_consumptions(api.load_consumptions(scenario))
+    saved["entities"][0]["name"] = "Unifamiliar adosada del barrio antiguo de Gorbeia"
+    assert api.apply_consumptions(scenario, saved) == []
+    bus = {k: v for k, v in _demand_buses(scenario).items() if "adosada" in k}
+    heat_buses = [v for k, v in bus.items() if not k.endswith("electricidad")]
+    assert len(heat_buses) == 2 and len(set(heat_buses)) == 2
+    assert all(len(b) <= 64 for b in heat_buses)
+
+
+def test_circuit_names_with_the_same_slug_share_a_bus_and_the_first_label(
+    tmp_path: Path,
+) -> None:
+    scenario = _with_acs(tmp_path)
+    saved = api.dump_consumptions(api.load_consumptions(scenario))
+    heat = saved["entities"][0]["consumptions"]
+    heat[1]["circuit"], heat[2]["circuit"] = "Gas natural", "gas-natural"
+    assert api.apply_consumptions(scenario, saved) == []
+    bus = _demand_buses(scenario)
+    assert bus["dem_unifamiliar_calefaccion"] == bus["dem_unifamiliar_acs"]
+    label = api.load_diagram(scenario).labels[bus["dem_unifamiliar_acs"]]
+    assert label == "Unifamiliar · calor · Gas natural"
+
+
 def test_existing_separate_electricity_buses_are_kept(tmp_path: Path) -> None:
     root, scenario = _project(tmp_path)
     assert api.apply_consumptions(scenario, _cells()) == []
