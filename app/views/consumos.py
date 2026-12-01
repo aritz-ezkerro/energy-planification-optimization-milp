@@ -1,5 +1,6 @@
-"""Consumos: entidades (con nº de unidades iguales) y sus consumos con vector, consumo anual y
-perfil horario normalizado. La demanda horaria es anual × unidades × perfil.
+"""Consumos: entidades (con sector, tipo y número de edificios, y cubierta) y sus consumos con
+vector, consumo anual por edificio, perfil horario normalizado y circuito opcional. La demanda
+horaria es anual × edificios × perfil. La lista se agrupa por sector.
 
 Los ids no se escriben: siguen a los nombres (ADR 0009). Cada entidad muestra si está guardada
 y aplicada al escenario (verde), incompleta o con cambios sin guardar (ámbar).
@@ -31,7 +32,8 @@ from milp_energy.viz import CARRIER_LABELS
 
 MESSAGE_KEY = "consumption_message"
 UNITS = {"kWh": 1e-3, "MWh": 1.0, "GWh": 1e3}
-COLUMNS = ["id", "Nombre", "Vector", "Consumo anual por unidad", "Unidad", "Perfil"]
+ANNUAL = "Consumo anual por edificio"
+COLUMNS = ["id", "Nombre", "Vector", ANNUAL, "Unidad", "Perfil", "Circuito"]
 SHOWN = COLUMNS[1:]
 
 project = require_project()
@@ -42,9 +44,11 @@ api.ensure_consumptions(scenario)
 step_banner(steps()["consumos"])
 st.markdown(
     "Primero se recogen las demandas y después se diseña cómo abastecerlas. Agrupa en una "
-    "**entidad** los edificios con los mismos consumos e indica cuántos representa. Cada "
-    "consumo tiene un **vector**, un **consumo anual por unidad** y un **perfil horario** "
-    "normalizado (8760 valores que suman 1): demanda horaria = anual × unidades × perfil."
+    "**entidad** los edificios con los mismos consumos e indica su **sector** y cuántos "
+    "edificios son. Cada consumo tiene un **vector**, un **consumo anual por edificio** y un "
+    "**perfil horario** normalizado (8760 valores que suman 1): demanda horaria = anual × "
+    "edificios × perfil. El nivel sale de aquí: lo que pertenece a una entidad es del nivel "
+    "**edificio**; lo demás es **común**."
 )
 
 message = st.session_state.pop(MESSAGE_KEY, None)
@@ -88,9 +92,10 @@ def consumption_rows(entity: dict[str, Any]) -> pd.DataFrame:
                 "id": c["id"],
                 "Nombre": c["name"],
                 "Vector": c["carrier"],
-                "Consumo anual por unidad": float(value),
+                ANNUAL: float(value),
                 "Unidad": unit.strip() if unit.strip() in UNITS else "MWh",
                 "Perfil": c["profile"],
+                "Circuito": c.get("circuit"),
             }
         )
     return pd.DataFrame(rows, columns=COLUMNS)
@@ -109,7 +114,7 @@ def rows_to_consumptions(
             if any(row.get(k) not in (None, "") for k in SHOWN[1:]):
                 problems.append(f"fila {n}: falta el nombre")
             continue
-        value = row.get("Consumo anual por unidad")
+        value = row.get(ANNUAL)
         if value is None or pd.isna(value):
             problems.append(f"«{name}»: falta el consumo anual")
             continue
@@ -125,6 +130,9 @@ def rows_to_consumptions(
             "annual": f"{float(value):g} {row.get('Unidad') or 'MWh'}",
             "profile": profile,
         }
+        circuit = row.get("Circuito")
+        if isinstance(circuit, str) and circuit.strip():
+            consumption["circuit"] = circuit.strip()
         out.append(consumption)
     ids = [c["id"] for c in out]
     for c in out:  # new rows whose provisional id clashes keep apart until ids are assigned
@@ -132,6 +140,12 @@ def rows_to_consumptions(
             c["id"] = api.unique_slug(c["name"], set(ids), fallback="c")
             ids.append(c["id"])
     return out, problems
+
+
+def roof_area(entity: dict[str, Any]) -> float | None:
+    """Roof area in m² from the stored ``"<value> m**2"`` (``None`` = not set)."""
+    value = entity.get("roof_area_m2")
+    return None if value is None else float(str(value).split(" ")[0])
 
 
 def pending_edits(key: str, entity: dict[str, Any]) -> bool:
@@ -147,6 +161,9 @@ def pending_edits(key: str, entity: dict[str, Any]) -> bool:
             (f"{key}-name", entity["name"]),
             (f"{key}-units", int(entity.get("units", 1))),
             (f"{key}-description", entity.get("description", "")),
+            (f"{key}-sector", entity.get("sector")),
+            (f"{key}-type", entity.get("building_type")),
+            (f"{key}-roof", roof_area(entity)),
         )
     )
 
@@ -160,10 +177,11 @@ def entity_title(entity: dict[str, Any], key: str) -> tuple[str, str]:
         * UNITS.get(str(c.get("annual", "0 MWh")).split(" ")[-1], 1.0)
         for c in consumptions
     )
-    text = (
-        f"{entity['name']} · {plural(units, 'unidad', 'unidades')} · "
-        f"{plural(len(consumptions), 'consumo')} · {fmt(total * units, 'MWh/a')}"
-    )
+    parts = [entity["name"]]
+    if entity.get("sector") != api.TRANSPORT:
+        parts.append(plural(units, "edificio"))
+    parts += [plural(len(consumptions), "consumo"), fmt(total * units, "MWh/a")]
+    text = " · ".join(parts)
     state = states.get(entity["id"])
     if pending_edits(key, entity):
         return f":orange[{text} · cambios sin guardar]", ":material/edit_note:"
@@ -178,15 +196,43 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
     label, icon = entity_title(entity, key)
     state = states.get(entity["id"])
     with st.expander(label, icon=icon, expanded=not consumptions or pending_edits(key, entity)):
-        c1, c2 = st.columns([3, 1])
-        name = c1.text_input("Nombre de la entidad", entity["name"], key=f"{key}-name")
-        n_units = c2.number_input(
-            "Nº de unidades iguales",
-            min_value=1,
-            value=int(entity.get("units", 1)),
-            key=f"{key}-units",
-            help="Edificios o viviendas con los mismos consumos y características.",
+        name = st.text_input("Nombre de la entidad", entity["name"], key=f"{key}-name")
+        sectors = [None, *api.SECTORS]
+        c1, c2 = st.columns(2)
+        sector = c1.selectbox(
+            "Sector",
+            sectors,
+            index=sectors.index(entity.get("sector")),
+            format_func=lambda s: api.SECTOR_LABELS[s or api.UNCLASSIFIED],
+            key=f"{key}-sector",
         )
+        # transport has no buildings: one unit, no type and no roof
+        transport = sector == api.TRANSPORT
+        building_type, n_units, roof = None, 1, None
+        if not transport:
+            types = [None, *api.BUILDING_TYPE_LABELS]
+            building_type = c2.selectbox(
+                "Tipo de edificio",
+                types,
+                index=types.index(entity.get("building_type")),
+                format_func=lambda t: api.BUILDING_TYPE_LABELS.get(t, "Sin indicar"),
+                key=f"{key}-type",
+            )
+            c3, c4 = st.columns(2)
+            n_units = c3.number_input(
+                "Número de edificios",
+                min_value=1,
+                value=int(entity.get("units", 1)),
+                key=f"{key}-units",
+                help="Edificios con los mismos consumos y características.",
+            )
+            roof = c4.number_input(
+                "Cubierta (m², total del tipo)",
+                min_value=0.0,
+                value=roof_area(entity),
+                key=f"{key}-roof",
+                help="Superficie de cubierta de todos los edificios juntos. Vacío: sin dato.",
+            )
         description = st.text_input(
             "Descripción", entity.get("description", ""), key=f"{key}-description"
         )
@@ -206,13 +252,19 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
                     default="electricity",
                     format_func=lambda c: CARRIER_LABELS.get(c, c).capitalize(),
                 ),
-                "Consumo anual por unidad": st.column_config.NumberColumn(
-                    min_value=0.0, format="%.3f", required=True
+                ANNUAL: st.column_config.NumberColumn(
+                    "Consumo anual" if transport else ANNUAL,
+                    min_value=0.0,
+                    format="%.3f",
+                    required=True,
                 ),
                 "Unidad": st.column_config.SelectboxColumn(
                     "Unidad", options=list(UNITS), default="MWh", required=True
                 ),
                 "Perfil": st.column_config.SelectboxColumn(options=profile_names, required=True),
+                "Circuito": st.column_config.TextColumn(
+                    help="Opcional: circuito que lo abastece (p. ej. Gas natural)."
+                ),
             },
         )
         if state is not None and state.problems and not pending_edits(key, entity):
@@ -239,6 +291,9 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
                     "name": name.strip(),
                     "description": description,
                     "units": int(n_units),
+                    "sector": sector,
+                    "building_type": building_type,
+                    "roof_area_m2": None if roof is None else f"{float(roof)!r} m**2",
                     "consumptions": rows,
                 }
                 apply(new, f"Entidad «{name.strip()}»")
@@ -254,6 +309,9 @@ def confirm_delete(index: int, entity: dict[str, Any]) -> None:
         + (f" con sus {plural(count, 'consumo')}." if count else ".")
     )
     st.caption("Sus demandas desaparecen también del diagrama de «Diseño del sistema».")
+    equipment = api.entity_blocks(scenario, entity["id"])
+    if equipment:
+        st.markdown(f"Se borrarán también sus equipos: {', '.join(equipment)}.")
     c1, c2 = st.columns(2)
     if c1.button("Eliminar", type="primary", icon=":material/delete:", width="stretch"):
         new = copy.deepcopy(raw_spec)
@@ -280,17 +338,21 @@ def summary() -> None:
 
 
 summary()
-st.subheader("Entidades")
-for i, entity in enumerate(raw_spec.get("entities") or []):
-    entity_editor(i, entity)
-if not raw_spec.get("entities"):
+entities = list(enumerate(raw_spec.get("entities") or []))
+for section in (*api.SECTORS, api.UNCLASSIFIED):
+    members = [(i, e) for i, e in entities if (e.get("sector") or api.UNCLASSIFIED) == section]
+    if members:
+        st.subheader(api.SECTOR_LABELS[section])
+        for i, entity in members:
+            entity_editor(i, entity)
+if not entities:
     st.caption("Todavía no hay entidades. Añade la primera.")
 
 with st.form("new-entity", clear_on_submit=True):
     st.markdown("**Nueva entidad**")
     c1, c2 = st.columns([3, 1])
     name = c1.text_input("Nombre", placeholder="p. ej. Residencial tipo A")
-    n_units = c2.number_input("Nº de unidades iguales", min_value=1, value=1)
+    n_units = c2.number_input("Número de edificios", min_value=1, value=1)
     if st.form_submit_button("Añadir entidad", icon=":material/add:"):
         if not name.strip():
             st.error("Pon un nombre a la entidad.")

@@ -1,5 +1,6 @@
 """Pages of the guided workflow (ADR 0008) with Streamlit's AppTest."""
 
+import copy
 import importlib
 import sys
 from pathlib import Path
@@ -10,7 +11,7 @@ from streamlit.testing.v1 import AppTest
 
 from milp_energy import api
 from milp_energy.scenarios import diagram as dg
-from tests.conftest import designed_project
+from tests.conftest import GUIDED_SPEC, designed_project
 
 APP = Path(__file__).resolve().parents[2] / "app"
 if str(APP) not in sys.path:
@@ -140,6 +141,65 @@ def test_consumption_page_adds_an_entity(tmp_path: Path) -> None:
     assert [e.name for e in api.load_consumptions(scenario).entities][-1] == "Oficinas"
     # an entity without consumptions keeps the step incomplete
     assert api.step_states(root, scenario, record=False)["consumos"].status == api.INCOMPLETE
+
+
+def test_consumption_page_saves_sector_type_and_roof(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path)
+    at = _app(root, "consumos")
+    next(s for s in at.selectbox if s.label == "Sector").set_value("domestico").run()
+    next(s for s in at.selectbox if s.label == "Tipo de edificio").set_value("unifamiliar")
+    next(n for n in at.number_input if n.label.startswith("Cubierta")).set_value(500.0)
+    next(b for b in at.button if b.label == "Guardar entidad").click().run()
+    assert not at.exception, at.exception
+    entity = api.load_consumptions(scenario).entities[0]
+    assert (entity.sector, entity.building_type) == ("domestico", "unifamiliar")
+    assert entity.roof_area_m2 == pytest.approx(500.0)
+    assert {"Doméstico", "Sin clasificar"} <= {s.value for s in at.subheader}
+
+
+def test_consumption_page_keeps_circuit_and_roof_precision(tmp_path: Path) -> None:
+    spec = copy.deepcopy(GUIDED_SPEC)
+    spec["entities"][0]["roof_area_m2"] = "338968.02 m**2"
+    spec["entities"][0]["consumptions"][1]["circuit"] = "Gas natural"
+    root, scenario = designed_project(tmp_path)
+    assert api.apply_consumptions(scenario, spec) == []
+    at = _app(root, "consumos")
+    _button(at, "Guardar entidad").click().run()
+    assert not at.exception, at.exception
+    entity = api.load_consumptions(scenario).entities[0]
+    assert [c.circuit for c in entity.consumptions] == [None, "Gas natural"]
+    assert entity.roof_area_m2 == 338968.02
+
+
+def test_consumption_page_transport_has_one_unit_and_no_buildings(tmp_path: Path) -> None:
+    spec = copy.deepcopy(GUIDED_SPEC)
+    spec["entities"][0].update(
+        sector="domestico", building_type="unifamiliar", roof_area_m2="500 m**2"
+    )
+    root, scenario = designed_project(tmp_path)
+    assert api.apply_consumptions(scenario, spec) == []
+    at = _app(root, "consumos")
+    next(s for s in at.selectbox if s.label == "Sector").set_value("transporte").run()
+    # only the second entity keeps the building widgets
+    assert len([s for s in at.selectbox if s.label == "Tipo de edificio"]) == 1
+    assert len([n for n in at.number_input if n.label.startswith("Cubierta")]) == 1
+    _button(at, "Guardar entidad").click().run()
+    assert not at.exception, at.exception
+    entity = api.load_consumptions(scenario).entities[0]
+    assert (entity.sector, entity.units) == ("transporte", 1)
+    assert entity.building_type is None and entity.roof_area_m2 is None
+    assert "Transporte" in {s.value for s in at.subheader}
+
+
+def test_consumption_page_delete_lists_the_equipment(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path)
+    diagram, boiler = dg.add_block(api.load_diagram(scenario), "boiler")
+    diagram.block(boiler).data.update(entity="residencial_a", description="Caldera de A")
+    assert api.save_diagram(scenario, diagram)[0]
+    at = _app(root, "consumos")
+    _button(at, "Eliminar entidad").click().run()
+    assert not at.exception, at.exception
+    assert "Se borrarán también sus equipos: Caldera de A" in _texts(at)
 
 
 def test_design_page_merges_and_dissolves_buses(tmp_path: Path) -> None:

@@ -9,6 +9,23 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 
 from milp_energy.scenarios import diagram as dg
+from milp_energy.scenarios.consumptions import BuildingType, Sector
+
+#: Sectors in the order the lists are grouped by.
+SECTORS: tuple[str, ...] = tuple(str(s) for s in Sector)
+#: Section of the entities without sector.
+UNCLASSIFIED = "sin_clasificar"
+#: Section of what belongs to no entity; always the last one.
+COMMON = "comunes"
+SECTOR_LABELS: dict[str, str] = {
+    str(Sector.DOMESTIC): "Doméstico",
+    str(Sector.SERVICES): "Servicios",
+    str(Sector.INDUSTRY): "Industria",
+    str(Sector.TRANSPORT): "Transporte",
+    UNCLASSIFIED: "Sin clasificar",
+    COMMON: "Comunes y externos",
+}
+BUILDING_TYPE_LABELS: dict[str, str] = {str(t): str(t).capitalize() for t in BuildingType}
 
 
 def entity_blocks(diagram: dg.Diagram, entity_id: str) -> list[str]:

@@ -26,7 +26,7 @@ Herramienta local que permite definir un sistema energético (edificio o distrit
 | UC-9 | Exportar resultados (Excel, Parquet, `.lp`, manifest). |
 | UC-10 | (v0.2, ADR 0008) Abrir un proyecto existente, crear uno nuevo o copiar uno de referencia, y fijar sus parámetros comunes (nombre, descripción, duración en años). |
 | UC-11 | Gestionar escenarios (escenario actual obligatorio como referencia, crear, duplicar, editar, eliminar). |
-| UC-12 | Introducir consumos por entidades (con nº de unidades iguales) con vector, valor anual y perfil horario normalizado; la unión de vectores entre entidades se decide en el diseño (ADR 0009). |
+| UC-12 | Introducir consumos por entidades (sector, tipo y número de edificios, cubierta y circuito) con vector, valor anual y perfil horario normalizado; la unión de vectores entre entidades se decide en el diseño (ADR 0009). |
 | UC-13 | Agrupar y disolver vectores en el diseño del sistema para que varios consumos compartan un suministro. |
 | UC-14 | Fijar restricciones por escenario: presupuesto de inversión, autosuficiencia eléctrica mínima, tope o reducción de CO₂. |
 | UC-15 | Analizar la variabilidad de un parámetro (± %) y ver sus resultados por separado; comparar los escenarios simulados del proyecto. |
