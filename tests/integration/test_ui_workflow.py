@@ -339,3 +339,15 @@ def test_results_and_comparison_pages(tmp_path: Path) -> None:
     at = _app(root, "comparar")
     assert not at.exception, at.exception
     assert any("Escenario actual" in str(d.value) for d in at.dataframe) or at.multiselect
+
+
+def test_results_and_comparison_show_solutions_per_building(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, periods=48, spec=SECTOR_SPEC)
+    summary = api.run_scenario(scenario)
+    assert str(summary.status) == "succeeded", summary.message
+    at = _app(root, "resultados")
+    assert not at.exception, at.exception
+    assert "Soluciones por edificio" in [s.value for s in at.subheader]
+    at = _app(root, "comparar")
+    assert not at.exception, at.exception
+    assert "Por celda" in [t.label for t in at.tabs]

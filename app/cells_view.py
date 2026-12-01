@@ -51,7 +51,35 @@ def cell_table(cell: api.Cell) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=list(COLUMNS))
 
 
-def render_cell(cell: api.Cell, *, key: str, add: Callable[[api.Cell], None] | None = None) -> None:
+def result_table(cell: api.Cell) -> pd.DataFrame:
+    """Installed equipment of a cell in a run: existing, new and total; the average per
+    building only where the cell has buildings (not the common equipment nor transport)."""
+    per_building = cell.units is not None
+    rows: list[tuple[str, ...]] = []
+    for line in cell.equipment:
+        row = (
+            line.label,
+            _value(line.existing, line.unit),
+            _value(line.total - line.existing, line.unit),
+            _value(line.total, line.unit),
+        )
+        if per_building:
+            average = cell.per_building(line.total)
+            assert average is not None
+            row += (_value(average, line.unit),)
+        rows.append(row)
+    columns = ["Equipo", "Existente", "Nuevo", "Total"] + (["Media por edificio"] * per_building)
+    return pd.DataFrame(rows, columns=columns)
+
+
+def render_cell(
+    cell: api.Cell,
+    *,
+    key: str,
+    add: Callable[[api.Cell], None] | None = None,
+    table_of: Callable[[api.Cell], pd.DataFrame] = cell_table,
+    empty: str = "Sin consumos ni equipos todavía.",
+) -> None:
     with st.container(border=True, key=f"{key}:{cell.key}"):
         title = f"**{cell.name}**"
         if cell.units is not None:
@@ -59,9 +87,9 @@ def render_cell(cell: api.Cell, *, key: str, add: Callable[[api.Cell], None] | N
         st.markdown(title)
         if cell.networks:
             st.caption("Conectada a: " + ", ".join(cell.networks))
-        table = cell_table(cell)
+        table = table_of(cell)
         if table.empty:
-            st.caption("Sin consumos ni equipos todavía.")
+            st.caption(empty)
         else:
             st.dataframe(table, hide_index=True, width="stretch")
         if add is not None:
@@ -73,9 +101,11 @@ def render_sections(
     *,
     key: str,
     add: Callable[[api.Cell], None] | None = None,
+    table_of: Callable[[api.Cell], pd.DataFrame] = cell_table,
+    empty: str = "Sin consumos ni equipos todavía.",
 ) -> None:
     """One subheader per section and one box per cell; ``add`` draws the cell's add form."""
     for _section, label, cells in sections:
         st.subheader(label)
         for cell in cells:
-            render_cell(cell, key=key, add=add)
+            render_cell(cell, key=key, add=add, table_of=table_of, empty=empty)

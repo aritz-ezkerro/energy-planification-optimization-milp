@@ -9,6 +9,7 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
+from cells_view import power_text
 from results_dashboard import comparison_html
 from ui_state import (
     fmt,
@@ -66,6 +67,25 @@ BAR_KPIS = {
 @st.cache_data(show_spinner="Cargando ejecuciones…")
 def comparison(project: str, run_ids: tuple[str, ...]) -> api.RunComparison:
     return api.compare_runs(Path(project), list(run_ids))
+
+
+@st.cache_data(show_spinner=False)
+def cell_comparison(project: str, run_ids: tuple[str, ...]) -> pd.DataFrame:
+    return api.compare_cells(Path(project), list(run_ids))
+
+
+def cell_table(table: pd.DataFrame, labels: dict[str, str]) -> pd.DataFrame:
+    """Installed equipment per cell, one column per run, as text (kW/MW by size)."""
+    runs = [c for c in table.columns if c in labels]
+    out = table[["section", "cell", "equipment"]].rename(
+        columns={"section": "Sector", "cell": "Celda", "equipment": "Equipo"}
+    )
+    for run_id in runs:
+        out[labels[run_id]] = [
+            "—" if pd.isna(v) else power_text(float(v), str(u))
+            for v, u in zip(table[run_id], table["unit"], strict=True)
+        ]
+    return out
 
 
 @st.cache_data(show_spinner=False)
@@ -252,7 +272,7 @@ st.download_button(
     icon=":material/download:",
 )
 
-tabs = st.tabs(["Coste y emisiones", "Capacidades", "Un KPI"])
+tabs = st.tabs(["Coste y emisiones", "Capacidades", "Por celda", "Un KPI"])
 with tabs[0]:
     st.plotly_chart(viz.tradeoff_figure(kpis, labels, dark=dark), width="stretch")
     st.plotly_chart(viz.comparison_costs_figure(data.costs, labels, dark=dark), width="stretch")
@@ -267,6 +287,16 @@ with tabs[1]:
                 width="stretch",
             )
 with tabs[2]:
+    by_cell = cell_comparison(str(project), tuple(kpis.index))
+    if by_cell.empty:
+        st.info("Ninguna de las ejecuciones tiene equipos instalados que mostrar.")
+    else:
+        st.caption(
+            "Capacidad total instalada (existente + nueva) de cada equipo en cada celda; «—» si "
+            "la ejecución no lo tiene. Los equipos comunes y externos van en su propia sección."
+        )
+        st.dataframe(cell_table(by_cell, labels), hide_index=True, width="stretch")
+with tabs[3]:
     column = st.selectbox(
         "KPI", list(BAR_KPIS), format_func=lambda c: f"{BAR_KPIS[c][0]} ({BAR_KPIS[c][1]})"
     )

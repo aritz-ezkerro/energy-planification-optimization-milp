@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import cells_view
 import pandas as pd
 import streamlit as st
 from results_dashboard import overview_html
@@ -53,7 +54,7 @@ def _named(table: pd.DataFrame, names: dict[str, str], types: dict[str, str]) ->
     return out
 
 
-def render_run(  # noqa: PLR0915
+def render_run(  # noqa: PLR0912, PLR0915
     project: Path, run_id: str, *, key: str = "run", names: dict[str, str] | None = None
 ) -> None:
     """Everything about ``run_id``; widget keys are prefixed with ``key``. ``names`` maps
@@ -90,6 +91,22 @@ def render_run(  # noqa: PLR0915
     operation = sum(float(by_type.get(k, 0.0)) for k in ("var", "co2", "startup")) / weight
     overview, is_reference, co2_change = load_overview(str(project), run_id)
     st.html(overview_html(overview, is_reference=is_reference, co2_change=co2_change, dark=dark))
+
+    st.subheader("Soluciones por edificio")
+    run_cells = api.run_cells(run)
+    if any(cell.equipment for cell in run_cells):
+        st.caption(
+            "Equipos instalados en cada tipo de edificio: lo que ya existía, lo nuevo y el total, "
+            "con la media por edificio. Los equipos comunes y externos solo muestran el total."
+        )
+        cells_view.render_sections(
+            api.cell_sections(run_cells),
+            key=f"{key}-cells",
+            table_of=cells_view.result_table,
+            empty="Sin equipos instalados.",
+        )
+    else:
+        st.caption("Esta ejecución no tiene equipos que asignar a un tipo de edificio.")
 
     st.subheader("Más indicadores")
     demand = kpis.get("demand_by_bus_MWh") or {}
