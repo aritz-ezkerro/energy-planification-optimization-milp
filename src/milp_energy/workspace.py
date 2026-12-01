@@ -777,18 +777,7 @@ def entity_snapshot(scenario_path: Path) -> list[dict[str, Any]]:
     except MilpEnergyError as exc:
         log.warning("no entity snapshot: %s", exc)
         return []
-    out: list[dict[str, Any]] = []
-    for e in spec.entities:
-        annual: dict[str, float] = {}
-        for c in e.consumptions:
-            carrier = str(c.carrier)
-            annual[carrier] = annual.get(carrier, 0.0) + c.annual * e.units
-        data = e.model_dump(
-            mode="json",
-            include={"id", "name", "sector", "building_type", "units", "roof_area_m2"},
-        )
-        out.append({**data, "annual_MWh": annual})
-    return out
+    return [cells.EntityInfo.from_entity(e).to_snapshot() for e in spec.entities]
 
 
 @dataclass

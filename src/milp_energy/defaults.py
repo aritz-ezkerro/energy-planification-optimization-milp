@@ -17,6 +17,13 @@ GRID_RENEWABLE_SHARE: Final = 0.503
 #: Source of the figure (value given by the user, with Red Eléctrica as reference).
 GRID_RENEWABLE_SOURCE: Final = "Red Eléctrica"
 
+# --- Cubierta ----------------------------------------------------------------------------------
+
+#: PV installed per square metre of roof used (kWp/m²) and share of the roof that can be used
+#: (P-ROOF). Source: assumptions of the Gorbeialdea example.
+ROOF_PV_DENSITY_KWP_PER_M2: Final = 0.2
+ROOF_PV_USABLE_SHARE: Final = 0.5
+
 # --- Paso 1: Proyecto --------------------------------------------------------------------------
 
 PROJECT_NAME: Final = "mi_proyecto"

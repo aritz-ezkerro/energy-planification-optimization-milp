@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import copy
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -320,6 +321,22 @@ def delete_block(diagram: Diagram, block_id: str) -> Diagram:
             for port in PORTS.get(b.kind, ()):
                 if b.data.get(port) == block_id:
                     del b.data[port]
+    return new
+
+
+def remove_blocks(diagram: Diagram, block_ids: Collection[str]) -> Diagram:
+    """Delete component blocks and what vector groups and pending moves remember of them.
+
+    ``managed`` is kept: it lists the series columns the next complete save has to drop.
+    """
+    new = diagram.copy()
+    for block_id in block_ids:
+        if not new.has(block_id):
+            continue
+        new = delete_block(new, block_id)
+        for group in new.groups.values():
+            (group.get("links") or {}).pop(block_id, None)
+    new.pending_moves = [i for i in new.pending_moves if i not in set(block_ids)]
     return new
 
 

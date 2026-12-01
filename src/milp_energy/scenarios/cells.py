@@ -1,15 +1,32 @@
 """Cells (entities of Consumos) and the equipment tagged with them (v0.3).
 
 A component of the diagram belongs to a cell through its ``entity`` field; without it the
-component is common. Pure functions: no Streamlit, no solph, no I/O.
+component is common. :func:`build_cells` is the one model of "what each building type has",
+used both with the design (:func:`design_sizes`) and with the results of a run. Pure
+functions: no Streamlit, no solph, no I/O.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, NamedTuple
 
+from pydantic import TypeAdapter
+from pydantic import ValidationError as PydanticValidationError
+
+from milp_energy import defaults
+from milp_energy.domain import Component
+from milp_energy.domain.components import Commodity, Demand, GridExport, GridImport, Storage
 from milp_energy.scenarios import diagram as dg
-from milp_energy.scenarios.consumptions import BuildingType, Sector
+from milp_energy.scenarios.consumptions import (
+    CARRIER_NAMES,
+    STRICT,
+    BuildingType,
+    Entity,
+    Sector,
+)
+from milp_energy.units import parse_value
 
 #: Sectors in the order the lists are grouped by.
 SECTORS: tuple[str, ...] = tuple(str(s) for s in Sector)
@@ -42,7 +59,7 @@ def retag_blocks(
     (``renames``: old entity id -> new one, applied at once). Both use the old ids, so an
     entity that takes the id of a removed one does not take its equipment.
     """
-    new = remove_blocks(diagram, [i for e in removed for i in entity_blocks(diagram, e)])
+    new = dg.remove_blocks(diagram, [i for e in removed for i in entity_blocks(diagram, e)])
     for block in new.blocks:
         tag = block.data.get("entity")
         if isinstance(tag, str) and tag in renames:
@@ -50,17 +67,255 @@ def retag_blocks(
     return new
 
 
-def remove_blocks(diagram: dg.Diagram, block_ids: Collection[str]) -> dg.Diagram:
-    """Delete component blocks and what vector groups and pending moves remember of them.
+_COMPONENT: TypeAdapter[Component] = TypeAdapter(Component)
 
-    ``managed`` is kept: it lists the series columns the next complete save has to drop.
+
+def roof_pv_limit_mw(roof_area_m2: float) -> float:
+    """Largest roof PV of a cell in MW, from the roof area of all its buildings."""
+    kwp = roof_area_m2 * defaults.ROOF_PV_DENSITY_KWP_PER_M2 * defaults.ROOF_PV_USABLE_SHARE
+    return kwp / 1000  # P-ROOF
+
+
+class Sizing(NamedTuple):
+    """Capacity of one component, in ``unit`` (``"MW"`` or ``"MWh"``)."""
+
+    existing: float
+    total: float
+    #: Largest total the model may reach; ``None`` = no investment.
+    maximum: float | None
+    unit: str
+
+
+@dataclass(frozen=True)
+class EntityInfo:
+    """What a cell needs to know of an entity of Consumos (kept with each run)."""
+
+    id: str
+    name: str
+    sector: str | None
+    building_type: str | None
+    units: int
+    #: Roof area of all the buildings of the entity, in m².
+    roof_area_m2: float | None
+    #: Annual energy of all the units per vector (MWh/a).
+    annual_mwh: dict[str, float]
+
+    @classmethod
+    def from_entity(cls, entity: Entity) -> EntityInfo:
+        annual: dict[str, float] = {}
+        for c in entity.consumptions:
+            carrier = str(c.carrier)
+            annual[carrier] = annual.get(carrier, 0.0) + c.annual * entity.units
+        return cls(
+            id=entity.id,
+            name=entity.name,
+            sector=None if entity.sector is None else str(entity.sector),
+            building_type=None if entity.building_type is None else str(entity.building_type),
+            units=entity.units,
+            roof_area_m2=entity.roof_area_m2,
+            annual_mwh=annual,
+        )
+
+    @classmethod
+    def from_snapshot(cls, data: Mapping[str, Any]) -> EntityInfo:
+        """Read an item of ``entities.json`` (the area may carry its unit)."""
+        area = data.get("roof_area_m2")
+        return cls(
+            id=str(data["id"]),
+            name=str(data.get("name") or data["id"]),
+            sector=data.get("sector"),
+            building_type=data.get("building_type"),
+            units=int(data.get("units", 1)),
+            roof_area_m2=None if area is None else parse_value(area, "m**2", allow_bare=True),
+            annual_mwh={str(k): float(v) for k, v in (data.get("annual_MWh") or {}).items()},
+        )
+
+    def to_snapshot(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "sector": self.sector,
+            "building_type": self.building_type,
+            "units": self.units,
+            "roof_area_m2": self.roof_area_m2,
+            "annual_MWh": dict(self.annual_mwh),
+        }
+
+    @property
+    def section(self) -> str:
+        return self.sector if self.sector in SECTORS else UNCLASSIFIED
+
+
+@dataclass(frozen=True)
+class CellLine:
+    """One technology (or one demand vector) of a cell, added over its components."""
+
+    label: str
+    carrier: str
+    unit: str
+    existing: float
+    total: float
+    maximum: float | None
+    components: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Cell:
+    key: str
+    name: str
+    section: str
+    building_type: str | None
+    #: Number of buildings; ``None`` = only totals make sense (transport, common, unknown).
+    units: int | None
+    equipment: tuple[CellLine, ...]
+    demand: tuple[CellLine, ...]
+    networks: tuple[str, ...] = ()
+
+    def per_building(self, value: float) -> float | None:
+        """Average per building of a total of the cell."""
+        return None if self.units is None else value / self.units
+
+
+def _output_bus(component: Mapping[str, Any]) -> str:
+    for port in ("output", "output_el", "bus"):
+        if component.get(port):
+            return str(component[port])
+    return ""
+
+
+def _line(label: str, carrier: str, unit: str, parts: Sequence[tuple[str, Sizing]]) -> CellLine:
+    maximum = None
+    if any(s.maximum is not None for _, s in parts):
+        # a part without investment can only reach what it already has
+        maximum = sum(s.total if s.maximum is None else s.maximum for _, s in parts)
+    return CellLine(
+        label=label,
+        carrier=carrier,
+        unit=unit,
+        existing=sum(s.existing for _, s in parts),
+        total=sum(s.total for _, s in parts),
+        maximum=maximum,
+        components=tuple(i for i, _ in parts),
+    )
+
+
+def build_cells(
+    entities: Sequence[EntityInfo],
+    components: Sequence[Mapping[str, Any]],
+    sizes: Mapping[str, Sizing],
+    names: Mapping[str, str],
+    *,
+    carriers: Mapping[str, str],
+    networks: Mapping[str, tuple[str, ...]] | None = None,
+    min_total: float | None = None,
+) -> list[Cell]:
+    """One cell per entity (even without equipment) plus the common one, in section order.
+
+    ``sizes`` and ``names`` are keyed by component id (components without size are left
+    out), ``carriers`` by bus id and ``networks`` by cell key. Equipment lines are added by
+    (name, unit); ``min_total`` hides the ones below it. Demands are not equipment: the
+    demand lines of a cell come from the annual energy of its entity.
     """
-    new = diagram.copy()
-    for block_id in block_ids:
-        if not new.has(block_id):
+    networks = networks or {}
+    known = {e.id: e for e in entities}
+    # cell key -> (label, unit) -> carrier and (component id, size)
+    parts: dict[str | None, dict[tuple[str, str], tuple[str, list[tuple[str, Sizing]]]]] = {}
+    unknown: list[str] = []
+    for component in components:
+        component_id = str(component.get("id", ""))
+        size = sizes.get(component_id)
+        if component.get("type") == "demand" or size is None:
             continue
-        new = dg.delete_block(new, block_id)
-        for group in new.groups.values():
-            (group.get("links") or {}).pop(block_id, None)
-    new.pending_moves = [i for i in new.pending_moves if i not in set(block_ids)]
-    return new
+        tag = component.get("entity")
+        key = str(tag) if tag else None
+        if key is not None and key not in known and key not in unknown:
+            unknown.append(key)
+        label = names.get(component_id, component_id)
+        carrier = carriers.get(_output_bus(component), "")
+        lines = parts.setdefault(key, {})
+        lines.setdefault((label, size.unit), (carrier, []))[1].append((component_id, size))
+
+    def equipment(key: str | None) -> tuple[CellLine, ...]:
+        found = (
+            _line(label, carrier, unit, items)
+            for (label, unit), (carrier, items) in parts.get(key, {}).items()
+        )
+        return tuple(x for x in found if min_total is None or x.total >= min_total)
+
+    cells = [
+        Cell(
+            key=e.id,
+            name=e.name,
+            section=e.section,
+            building_type=e.building_type,
+            units=None if e.sector == str(Sector.TRANSPORT) else e.units,
+            equipment=equipment(e.id),
+            demand=tuple(
+                CellLine(
+                    label=f"Consumo {CARRIER_NAMES.get(carrier, carrier)}",
+                    carrier=carrier,
+                    unit="MWh/a",
+                    existing=value,
+                    total=value,
+                    maximum=None,
+                    components=(),
+                )
+                for carrier, value in e.annual_mwh.items()
+            ),
+            networks=networks.get(e.id, ()),
+        )
+        for e in entities
+    ]
+    cells += [
+        Cell(key, key, UNCLASSIFIED, None, None, equipment(key), (), networks.get(key, ()))
+        for key in unknown
+    ]
+    order = (*SECTORS, UNCLASSIFIED)
+    cells.sort(key=lambda c: order.index(c.section))  # stable: input order within a section
+    common = Cell(
+        COMMON,
+        SECTOR_LABELS[COMMON],
+        COMMON,
+        None,
+        None,
+        equipment(None),
+        (),
+        networks.get(COMMON, ()),
+    )
+    return [*cells, common]
+
+
+def sections(cells: Sequence[Cell]) -> list[tuple[str, str, list[Cell]]]:
+    """(key, label, cells) by section; empty sections are left out, except the common one."""
+    out: list[tuple[str, str, list[Cell]]] = []
+    for key in (*SECTORS, UNCLASSIFIED, COMMON):
+        group = [c for c in cells if c.section == key]
+        if group or key == COMMON:
+            out.append((key, SECTOR_LABELS[key], group))
+    return out
+
+
+def design_sizes(components: Sequence[Mapping[str, Any]]) -> dict[str, Sizing]:
+    """Sizes of the components as designed; the ones that do not validate are left out.
+
+    Technologies: what exists now, and the largest total if it may invest. Grids and
+    supplies: their connection limit (0 if unlimited). Demands have no size.
+    """
+    out: dict[str, Sizing] = {}
+    for raw in components:
+        try:
+            c = _COMPONENT.validate_python(dict(raw), context=STRICT)
+        except PydanticValidationError:
+            continue
+        if isinstance(c, GridImport | GridExport | Commodity):
+            limit = c.max_power or 0.0
+            out[c.id] = Sizing(limit, limit, None, "MW")
+        elif isinstance(c, Storage):
+            energy = c.capacity
+            maximum = energy.upper_bound if energy.invest else None
+            out[c.id] = Sizing(energy.existing_energy, energy.existing_energy, maximum, "MWh")
+        elif not isinstance(c, Demand):
+            power = c.capacity
+            maximum = power.upper_bound if power.invest else None
+            out[c.id] = Sizing(power.existing, power.existing, maximum, "MW")
+    return out
