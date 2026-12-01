@@ -271,6 +271,25 @@ def test_design_page_merges_and_dissolves_buses(tmp_path: Path) -> None:
     assert len([c for c in diagram.buses().values() if c == "heat_lt"]) == 2
 
 
+SECTOR_SPEC = copy.deepcopy(GUIDED_SPEC)
+SECTOR_SPEC["entities"][0] |= {"sector": "domestico", "building_type": "unifamiliar"}
+
+
+def test_design_cells_tab_adds_equipment_to_a_cell(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
+    at = _app(root, "diseno")
+    assert not at.exception, at.exception
+    assert {"Doméstico", "Comunes y externos"} <= {s.value for s in at.subheader}
+    assert "Conexiones" in [t.label for t in at.tabs]
+    at.selectbox(key="cell-add:residencial_a:preset").set_value("heat_pump").run()
+    _button(at, "Añadir a «Residencial A»").click().run()
+    assert not at.exception, at.exception
+    tagged = [
+        b for b in api.load_diagram(scenario).blocks if b.data.get("entity") == "residencial_a"
+    ]
+    assert [b.kind for b in tagged] == ["heat_pump"]
+
+
 def test_constraints_page_saves_budget(tmp_path: Path) -> None:
     root, scenario = designed_project(tmp_path)
     at = _app(root, "restricciones")

@@ -15,6 +15,7 @@ from typing import Any
 
 import streamlit as st
 import yaml
+from cells_view import render_sections
 from components.flow_editor import flow_editor
 from forms import digest, put, show, show_save_message
 from quantity import number_input, quantity_input, split
@@ -46,6 +47,7 @@ SERIES_FIELDS = ("price", "emission_factor", "profile", "cop", "eer")
 CONSTANT = "(valor constante)"
 LABELS = {
     "description": "Nombre",
+    "entity": "Celda",
     "bus": "Bus",
     "input": "Bus de entrada",
     "output": "Bus de salida",
@@ -92,6 +94,7 @@ OVERRIDE_LABELS = {
     "efficiency_charge": "Rendimiento de carga",
     "efficiency_discharge": "Rendimiento de descarga",
 }
+COMMON_SECTION = "comunes"
 PENDING_KEY = "diagram_pending_add"
 DELETE_KEY = "diagram_pending_delete"
 
@@ -124,10 +127,10 @@ path, entry = require_scenario(project)
 dark = is_dark()
 step_banner(steps()["diseno"])
 st.markdown(
-    "Añade las tecnologías y redes que abastecen los consumos y conéctalas a los buses de cada "
-    "vector. Cada entidad empieza con un bus por vector; **arrastra un bus sobre otro del mismo "
-    "vector** para que compartan un sistema de suministro (agrupación) y usa el **clic "
-    "derecho** sobre una agrupación para disolverla."
+    "Añade los equipos de cada tipo de edificio en **Celdas** (cada celda es un tipo de edificio "
+    "o lo común y externo). En **Conexiones** conecta las tecnologías a los buses de cada vector: "
+    "**arrastra un bus sobre otro del mismo vector** para que compartan un sistema de "
+    "suministro (agrupación) y usa el **clic derecho** sobre una agrupación para disolverla."
 )
 
 message = st.session_state.pop(MESSAGE_KEY, None)
@@ -145,8 +148,8 @@ except (api.MilpEnergyError, yaml.YAMLError) as exc:
 technologies = api.catalog_for_scenario(path) if raw else {}
 series_columns = sorted(api.scenario_series_columns(path) or [])
 
-tab_diagram, tab_series, tab_catalog = st.tabs(
-    ["Diagrama", "Series de suministro", "Catálogo de tecnologías"],
+tab_cells, tab_diagram, tab_series, tab_catalog = st.tabs(
+    ["Celdas", "Conexiones", "Series de suministro", "Catálogo de tecnologías"],
     key="design_tab",
     on_change="rerun",
 )
@@ -336,9 +339,26 @@ def group_widget(field: str, kind: str, comp: dict[str, Any], key: str) -> Any:
     return overrides_widget(kind, dict(comp.get("overrides") or {}), key + "ovr.")
 
 
+def entity_widget(current: Any, key: str) -> Any:
+    """Cell of a component: «Común» (``None``) or one of the entities, by name."""
+    names = {c.key: c.name for c in api.design_cells(path) if c.section != COMMON_SECTION}
+    options: list[str | None] = [None, *names]
+    if current and current not in names:
+        options.append(str(current))
+    return st.selectbox(
+        LABELS["entity"],
+        options,
+        index=options.index(current) if current in options else 0,
+        format_func=lambda e: "Común" if e is None else names.get(e, str(e)),
+        key=key + "entity",
+    )
+
+
 def field_widget(field: str, kind: str, comp: dict[str, Any], key: str) -> Any:
     """One form widget for ``field`` of a component; returns the value to save."""
     label = LABELS.get(field, field)
+    if field == "entity":
+        return entity_widget(comp.get("entity"), key)
     if field in ("technology", "overrides", "capacity", "operation"):
         return group_widget(field, kind, comp, key)
     if field == "curtailable":
@@ -445,12 +465,11 @@ def block_form(diagram: api.Diagram, block_id: str) -> None:
         values = {
             f: field_widget(f, kind, block.data, key)
             for f in api.COMPONENT_FIELDS.get(kind, [])
-            if f not in BUS_FIELDS and f not in ("id", "entity")
+            if f not in BUS_FIELDS and f != "id"
         }
         if st.button("Guardar bloque", type="primary", icon=":material/save:", key=key + "save"):
             new = build_component(kind, values)
             new["id"] = block_id  # ids are never typed: the block keeps its own
-            put(new, "entity", block.data.get("entity"))  # kept: not edited in this form
             apply(
                 diagram, api.dg.update_block, f"guardar «{name}»", block_id, new, saved=f"«{name}»"
             )
@@ -755,6 +774,86 @@ def diagram_tab() -> None:
         block_form(diagram, str(st.session_state[SELECTED_KEY]))
 
 
+CELL_PRESETS = [
+    p
+    for p, spec in defaults.BLOCK_PRESETS.items()
+    if "component" in spec and spec["component"]["type"] != "demand"
+]
+
+
+def add_form(diagram: api.Diagram, cell: api.Cell) -> None:
+    """«Añadir equipo» of one cell (the common one when ``cell`` is not an entity)."""
+    entity = None if cell.section == COMMON_SECTION else cell.key
+    base = f"cell-add:{cell.key}"
+    with st.expander("Añadir equipo", icon=":material/add:"):
+        preset = st.selectbox(
+            "Equipo",
+            CELL_PRESETS,
+            format_func=lambda p: (
+                f"{defaults.BLOCK_PRESETS[p]['group']} · {defaults.BLOCK_PRESETS[p]['label']}"
+            ),
+            key=f"{base}:preset",
+        )
+        ports: dict[str, str] = {}
+        for port, buses in api.cell_port_options(path, diagram, entity, preset).items():
+            if len(buses) > 1:
+                ports[port] = st.selectbox(
+                    LABELS.get(port, port),
+                    buses,
+                    format_func=lambda b: diagram.labels.get(b, b),
+                    key=f"{base}:{preset}:{port}",
+                )
+            elif buses:
+                ports[port] = buses[0]
+        if st.button(f"Añadir a «{cell.name}»", icon=":material/add:", key=f"{base}:add"):
+            try:
+                new, block_id = api.add_cell_block(path, diagram, entity, preset, ports)
+            except api.DiagramError as exc:
+                st.error(f"No se puede añadir: {exc}")
+                return
+            persist(path, new, f"«{name_of(new, block_id)}» añadido a «{cell.name}»")
+
+
+def heat_network_form(diagram: api.Diagram) -> None:
+    """Join the heat buses of several cells into one network."""
+    with st.expander("Red de calor común", icon=":material/device_hub:"):
+        heat_network_fields(diagram)
+
+
+def heat_network_fields(diagram: api.Diagram) -> None:
+    names = {c.key: c.name for c in api.design_cells(path, diagram) if c.section != COMMON_SECTION}
+    chosen = st.multiselect(
+        "Celdas conectadas",
+        list(names),
+        format_func=lambda k: names[k],
+        key="cell-network:cells",
+    )
+    label = st.text_input("Nombre de la red", "Red de calor", key="cell-network:name")
+    if st.button("Conectar a la red de calor", icon=":material/link:", key="cell-network:go"):
+        try:
+            new, group = api.connect_heat_network(path, diagram, chosen, label.strip())
+        except api.DiagramError as exc:
+            st.error(f"No se puede conectar: {exc}")
+            return
+        persist(path, new, f"red de calor «{name_of(new, group)}»")
+
+
+def cells_tab() -> None:
+    diagram = api.load_diagram(path)
+    st.caption(
+        "Equipos de cada celda: lo que se instala en cada tipo de edificio y lo común. "
+        "El equipo se conecta a los buses de su celda; ajústalo después en «Conexiones»."
+    )
+    sections = api.cell_sections(api.design_cells(path, diagram))
+
+    def add(cell: api.Cell) -> None:
+        add_form(diagram, cell)
+        if cell.section == COMMON_SECTION:
+            heat_network_form(diagram)
+
+    render_sections(sections, key="cell", add=add)
+
+
 def yaml_section() -> None:
     text = path.read_text(encoding="utf-8")
     with st.form(f"yaml:{path.name}:{digest(text)}", border=False):
@@ -771,6 +870,8 @@ def yaml_section() -> None:
                     save(path, parsed, "YAML")
 
 
+with tab_cells:
+    cells_tab()
 with tab_diagram:
     diagram_tab()
 with tab_series:
