@@ -9,6 +9,7 @@ import pytest
 from milp_energy.results import cells as rc
 from milp_energy.scenarios import cells as cl
 from milp_energy.scenarios import consumptions as cs
+from milp_energy.scenarios import diagram as dg
 
 
 def test_p_roof_limit() -> None:
@@ -214,3 +215,100 @@ def test_run_cells_and_compare_cells() -> None:
 def test_grid_without_connection_limit_has_no_size() -> None:
     sizes = cl.design_sizes([{"id": "g", "type": "grid_import", "bus": "e", "price": "1 EUR/MWh"}])
     assert sizes == {}
+
+
+# --- block owners and links between cells -----------------------------------------------------
+
+
+def _owner_fixture() -> tuple[dg.Diagram, cs.ConsumptionSpec]:
+    def entity(eid: str) -> dict[str, object]:
+        return {
+            "id": eid,
+            "name": eid,
+            "consumptions": [
+                {
+                    "id": "elec",
+                    "name": "Elec",
+                    "carrier": "electricity",
+                    "annual": "1 MWh",
+                    "profile": "p",
+                },
+                {
+                    "id": "heat",
+                    "name": "Heat",
+                    "carrier": "heat_lt",
+                    "annual": "1 MWh",
+                    "profile": "p",
+                },
+            ],
+        }
+
+    spec, problems = cs.parse_spec({"entities": [entity("A"), entity("B"), entity("E")]})
+    assert spec is not None, problems
+    blocks = [
+        dg.Block("bus_electricidad", "bus", {"id": "bus_electricidad", "carrier": "electricity"}),
+        dg.Block("heat_A", "bus", {"id": "heat_A", "carrier": "heat_lt"}),
+        dg.Block("heat_B", "bus", {"id": "heat_B", "carrier": "heat_lt"}),
+        dg.Block("heat_net", "bus", {"id": "heat_net", "carrier": "heat_lt"}),
+    ]
+    for ent, heat in (("A", "heat_A"), ("B", "heat_B")):
+        for cons, bus in (("elec", "bus_electricidad"), ("heat", heat)):
+            did = f"dem_{ent}_{cons}"
+            blocks.append(dg.Block(did, "demand", {"id": did, "type": "demand", "bus": bus}))
+    # a heat group joining the heat buses of B and the network; E has no demand blocks
+    blocks.append(
+        dg.Block("boiler_A", "converter", {"id": "boiler_A", "output": "heat_A", "entity": "A"})
+    )
+    blocks.append(
+        dg.Block("boiler_A2", "converter", {"id": "boiler_A2", "output": "heat_A", "entity": "A"})
+    )
+    blocks.append(
+        dg.Block("pv_A", "pv", {"id": "pv_A", "output_el": "bus_electricidad", "entity": "A"})
+    )
+    blocks.append(dg.Block("pv_x", "pv", {"id": "pv_x", "output_el": "heat_A", "entity": "zzz"}))
+    blocks.append(dg.Block("grid", "grid_import", {"id": "grid", "bus": "bus_electricidad"}))
+    diagram = dg.Diagram(blocks=blocks, groups={"heat_net": {"members": [], "links": {}}})
+    return diagram, spec
+
+
+def test_block_owners_tagged_component() -> None:
+    diagram, spec = _owner_fixture()
+    owners = cl.block_owners(diagram, spec)
+    assert owners["boiler_A"] == "A"
+    assert owners["grid"] == cl.COMMON
+
+
+def test_block_owners_shared_bus_is_common() -> None:
+    diagram, spec = _owner_fixture()
+    owners = cl.block_owners(diagram, spec)
+    assert owners["bus_electricidad"] == cl.COMMON
+    assert owners["heat_net"] == cl.COMMON  # a group
+    assert owners["heat_A"] == "A"
+    assert owners["dem_B_heat"] == "B"
+
+
+def test_block_owners_unknown_entity_tag_is_common() -> None:
+    diagram, spec = _owner_fixture()
+    assert cl.block_owners(diagram, spec)["pv_x"] == cl.COMMON
+
+
+def test_cell_links_equipment_to_common_bus() -> None:
+    diagram, spec = _owner_fixture()
+    links = cl.cell_links(diagram, cl.block_owners(diagram, spec))
+    assert cl.CellLink("A", cl.COMMON, "electricity") in links
+
+
+def test_cell_links_dedup() -> None:
+    diagram, spec = _owner_fixture()
+    diagram.blocks.append(
+        dg.Block("pv_A2", "pv", {"id": "pv_A2", "output_el": "bus_electricidad", "entity": "A"})
+    )
+    links = cl.cell_links(diagram, cl.block_owners(diagram, spec))
+    assert links.count(cl.CellLink("A", cl.COMMON, "electricity")) == 1
+    assert len(links) == len(set(links))
+
+
+def test_cell_links_empty_entity_has_none() -> None:
+    diagram, spec = _owner_fixture()
+    links = cl.cell_links(diagram, cl.block_owners(diagram, spec))
+    assert all("E" not in (link.source, link.target) for link in links)

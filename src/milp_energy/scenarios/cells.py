@@ -446,3 +446,58 @@ def cell_networks(diagram: dg.Diagram, spec: ConsumptionSpec) -> dict[str, tuple
         if groups:
             out[entity.id] = tuple(diagram.labels.get(g, g) for g in groups)
     return out
+
+
+# --- owners and links ----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CellLink:
+    """Energy of one vector between two cells (keys in lexicographic order, no repeats)."""
+
+    source: str
+    target: str
+    carrier: str
+
+
+def block_owners(diagram: dg.Diagram, spec: ConsumptionSpec) -> dict[str, str]:
+    """Block id -> key of its cell (entity id or :data:`COMMON`).
+
+    A component belongs to the entity it is tagged with (if the spec has it), a managed
+    demand to the entity that generates it. A bus belongs to the only entity whose demands
+    touch it; with several, or if it is a group, or with none, it is common.
+    """
+    entities = {e.id for e in spec.entities}
+    owners: dict[str, str] = {}
+    demands = {demand_id(e, c): e.id for e in spec.entities for c in e.consumptions}
+    touching: dict[str, set[str]] = {}
+    for entity in spec.entities:
+        for found in cell_buses(diagram, spec, entity.id).values():
+            for bus in found:
+                touching.setdefault(bus, set()).add(entity.id)
+    for block in diagram.blocks:
+        if block.is_bus:
+            cells = touching.get(block.id, set())
+            single = len(cells) == 1 and block.id not in diagram.groups
+            owners[block.id] = next(iter(cells)) if single else COMMON
+        elif block.id in demands:
+            owners[block.id] = demands[block.id]
+        else:
+            tag = block.data.get("entity")
+            owners[block.id] = tag if isinstance(tag, str) and tag in entities else COMMON
+    return owners
+
+
+def cell_links(diagram: dg.Diagram, owners: Mapping[str, str]) -> list[CellLink]:
+    """One link per pair of cells and vector joined by an edge between different owners."""
+    buses = diagram.buses()
+    found: dict[CellLink, None] = {}
+    for edge in diagram.edges():
+        a = owners.get(edge.source, COMMON)
+        b = owners.get(edge.target, COMMON)
+        if a == b:
+            continue
+        bus = edge.source if edge.source in buses else edge.target
+        first, second = sorted((a, b))
+        found[CellLink(first, second, buses[bus])] = None
+    return list(found)
