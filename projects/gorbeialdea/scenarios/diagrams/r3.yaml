@@ -5,74 +5,133 @@ order:
   - suministro_hvo
   - fv_suelo
   - eolica
-  - bdc_domestico
-  - bdc_servicios
-  - bdc_industria
-  - resistencia_industria
+  - bdc_unifamiliar
+  - bdc_multifamiliar
+  - bdc_oficina
+  - bdc_docencia
+  - bdc_restaurante
+  - bdc_residencia
+  - bdc_comercio
+  - bdc_hotel
+  - bdc_salud
+  - bdc_industrial
+  - resistencia_industrial
   - suministro_biogas
   - caldera_biogas
   - cogeneracion_biogas
   - bateria_grande
   bus:
-  - grupo_electricity_2
-  - bus_domestico_heat_lt
-  - bus_servicios_heat_lt
-  - bus_industria_heat_lt
-  - bus_transporte_pesado_natural_gas
+  - bus_electricidad
+  - grupo_heat_lt_1
+  - bus_oficina_heat_lt
+  - bus_docencia_heat_lt
+  - bus_restaurante_heat_lt
+  - bus_residencia_heat_lt
+  - bus_comercio_heat_lt
+  - bus_hotel_heat_lt
+  - bus_salud_heat_lt
+  - bus_industrial_heat_lt
+  - bus_pesado_natural_gas
   - bus_biogas
   load:
-  - dem_domestico_electricidad
-  - dem_domestico_calefaccion
-  - dem_domestico_acs
-  - dem_servicios_electricidad
-  - dem_servicios_calefaccion
-  - dem_servicios_acs
-  - dem_industria_electricidad
-  - dem_industria_calor_de_proceso
-  - dem_transporte_ligero_electricidad
-  - dem_transporte_pesado_electricidad
-  - dem_transporte_pesado_combustible
+  - dem_unifamiliar_electricidad
+  - dem_unifamiliar_calefaccion
+  - dem_unifamiliar_acs
+  - dem_multifamiliar_electricidad
+  - dem_multifamiliar_calefaccion
+  - dem_multifamiliar_acs
+  - dem_oficina_electricidad
+  - dem_oficina_calefaccion
+  - dem_oficina_acs
+  - dem_docencia_electricidad
+  - dem_docencia_calefaccion
+  - dem_docencia_acs
+  - dem_restaurante_electricidad
+  - dem_restaurante_calefaccion
+  - dem_restaurante_acs
+  - dem_residencia_electricidad
+  - dem_residencia_calefaccion
+  - dem_residencia_acs
+  - dem_comercio_electricidad
+  - dem_comercio_calefaccion
+  - dem_comercio_acs
+  - dem_hotel_electricidad
+  - dem_hotel_calefaccion
+  - dem_hotel_acs
+  - dem_salud_electricidad
+  - dem_salud_calefaccion
+  - dem_salud_acs
+  - dem_industrial_electricidad
+  - dem_industrial_calor_de_proceso
+  - dem_ligero_electricidad
+  - dem_pesado_electricidad
+  - dem_pesado_combustible
   - red_venta
 groups:
-  grupo_electricity_2:
+  grupo_heat_lt_1:
     members:
-    - id: bus_domestico_electricity
-      carrier: electricity
-    - id: bus_servicios_electricity
-      carrier: electricity
-    - id: bus_industria_electricity
-      carrier: electricity
-    - id: bus_transporte_ligero_electricity
-      carrier: electricity
-    - id: bus_transporte_pesado_electricity
-      carrier: electricity
+    - id: bus_unifamiliar_heat_lt
+      carrier: heat_lt
+    - id: bus_multifamiliar_heat_lt
+      carrier: heat_lt
     links:
-      dem_domestico_electricidad:
-        bus: bus_domestico_electricity
-      dem_servicios_electricidad:
-        bus: bus_servicios_electricity
-      dem_industria_electricidad:
-        bus: bus_industria_electricity
-      dem_transporte_ligero_electricidad:
-        bus: bus_transporte_ligero_electricity
-      dem_transporte_pesado_electricidad:
-        bus: bus_transporte_pesado_electricity
+      dem_unifamiliar_calefaccion:
+        bus: bus_unifamiliar_heat_lt
+      dem_unifamiliar_acs:
+        bus: bus_unifamiliar_heat_lt
+      bdc_unifamiliar:
+        output: bus_unifamiliar_heat_lt
+      dem_multifamiliar_calefaccion:
+        bus: bus_multifamiliar_heat_lt
+      dem_multifamiliar_acs:
+        bus: bus_multifamiliar_heat_lt
+      bdc_multifamiliar:
+        output: bus_multifamiliar_heat_lt
 consumptions:
-- dem_domestico_electricidad
-- dem_domestico_calefaccion
-- dem_domestico_acs
-- dem_servicios_electricidad
-- dem_servicios_calefaccion
-- dem_servicios_acs
-- dem_industria_electricidad
-- dem_industria_calor_de_proceso
-- dem_transporte_ligero_electricidad
-- dem_transporte_pesado_electricidad
-- dem_transporte_pesado_combustible
+- dem_unifamiliar_electricidad
+- dem_unifamiliar_calefaccion
+- dem_unifamiliar_acs
+- dem_multifamiliar_electricidad
+- dem_multifamiliar_calefaccion
+- dem_multifamiliar_acs
+- dem_oficina_electricidad
+- dem_oficina_calefaccion
+- dem_oficina_acs
+- dem_docencia_electricidad
+- dem_docencia_calefaccion
+- dem_docencia_acs
+- dem_restaurante_electricidad
+- dem_restaurante_calefaccion
+- dem_restaurante_acs
+- dem_residencia_electricidad
+- dem_residencia_calefaccion
+- dem_residencia_acs
+- dem_comercio_electricidad
+- dem_comercio_calefaccion
+- dem_comercio_acs
+- dem_hotel_electricidad
+- dem_hotel_calefaccion
+- dem_hotel_acs
+- dem_salud_electricidad
+- dem_salud_calefaccion
+- dem_salud_acs
+- dem_industrial_electricidad
+- dem_industrial_calor_de_proceso
+- dem_ligero_electricidad
+- dem_pesado_electricidad
+- dem_pesado_combustible
 labels:
-  bus_domestico_heat_lt: Doméstico · calor
-  bus_servicios_heat_lt: Servicios · calor
-  bus_industria_heat_lt: Industria · calor
-  bus_transporte_pesado_natural_gas: Gasóleo A / HVO
-  grupo_electricity_2: Electricidad
+  bus_electricidad: Electricidad (red común)
+  bus_unifamiliar_heat_lt: Unifamiliar · calor
+  bus_multifamiliar_heat_lt: Multifamiliar · calor
+  bus_oficina_heat_lt: Oficina · calor
+  bus_docencia_heat_lt: Docencia · calor
+  bus_restaurante_heat_lt: Restaurante · calor
+  bus_residencia_heat_lt: Residencia · calor
+  bus_comercio_heat_lt: Comercio · calor
+  bus_hotel_heat_lt: Hotel · calor
+  bus_salud_heat_lt: Salud · calor
+  bus_industrial_heat_lt: Industrial · calor
+  bus_pesado_natural_gas: Gasóleo A / HVO
+  grupo_heat_lt_1: Red de calor biogás
   bus_biogas: Biogás

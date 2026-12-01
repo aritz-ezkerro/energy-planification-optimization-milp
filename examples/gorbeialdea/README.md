@@ -7,38 +7,52 @@ uv run python examples/gorbeialdea/build_project.py --base projects [--run]
 ```
 
 Genera `projects/gorbeialdea`, que se abre en la app desde «Mis proyectos». Si la carpeta ya
-existe, bórrala antes. `--run` resuelve además los cinco escenarios (unos 25 min en total).
+existe, bórrala antes. `--run` resuelve además los cinco escenarios (unos 40 min en total; R2 y
+R4 son los más largos, unos 15 y 13 min).
 
 Todos los valores están en `supuestos.yaml`, con su fuente; las series horarias, en `datos/`.
 
 ## Qué se modela
 
-- Un solo nodo y un año de 8760 h. Una sola red eléctrica, con los precios de compra y venta
-  de REE y un factor de 0,11 t/MWh en todos los escenarios (también en 2050).
-- **Actual:** una entidad y un bus de calor por sector y combustible, con su caldera existente
-  (1,2 veces la punta), sin inversión. El transporte es energía final sobre su combustible.
-- **2050** (CO₂ a 200 EUR/t, sin objetivo ni tope de emisiones):
+- Un solo nodo y un año de 8760 h. Una sola red eléctrica común (`bus_electricidad`), con los
+  precios de compra y venta de REE y un factor de 0,11 t/MWh en todos los escenarios (también en
+  2050).
+- **Celdas por tipo de edificio.** Cada sector se divide en sus tipos de edificio (doméstico:
+  unifamiliar y multifamiliar; servicios: oficina, docencia, restaurante, residencia, comercio,
+  hotel y salud; industria: industrial), con su número de edificios y sus m² de cubierta
+  (`tipos_edificio`). El transporte son dos celdas, «Ligero» y «Pesado». Los edificios NC (3159)
+  y Desconocido (2) quedan fuera.
+- **Reparto del consumo:** la demanda de cada sector (por vector y combustible) se reparte entre
+  sus tipos en proporción a los m² de cubierta; el consumo de cada celda se escribe por edificio
+  y se multiplica por el número de edificios. Las cifras por sector no cambian.
+- **Curvas:** cada tipo usa sus perfiles de electricidad, calefacción y ACS; comercio usa los de
+  oficina, y residencia y salud los de hotel; la industria, su perfil único. El calor se reparte
+  entre calefacción y ACS (doméstico 75/25, servicios 80/20) y la leña es solo calefacción.
+- **Actual:** en cada celda, un circuito de calor por combustible con su caldera existente
+  (1,2 veces la punta del circuito), sin inversión. Los suministros de combustible son comunes.
+  El transporte es energía final sobre su combustible.
+- **2050** (CO₂ a 200 EUR/t, sin objetivo ni tope de emisiones). Equipos de celda: calderas,
+  bombas de calor, resistencia industrial y FV de cubierta. Comunes: FV en suelo, eólica y
+  minieólica, baterías, red, suministros y biogás.
 
-| Escenario | Tecnologías disponibles | Autosuficiencia mínima |
-|---|---|---|
-| R1 | FV en cubierta, minieólica, bombas de calor, biomasa, biogás, batería | sin restricción |
-| R2 | FV en cubierta y suelo, minieólica, red de calor (biomasa, bomba de calor, depósito), batería | 0,70 |
-| R3 | FV en suelo, eólica grande, bombas de calor, resistencia en industria, biogás, batería grande | 0,50 |
-| R4 | FV en cubierta, bombas de calor, batería de respaldo, calderas existentes | 0,40 |
+| Escenario | Equipos de cada celda | Comunes | Autosuficiencia mínima |
+|---|---|---|---|
+| R1 | FV de cubierta, bomba de calor, caldera de biomasa | minieólica, biomasa, biogás (caldera y cogeneración) en una red de calor de las celdas domésticas, batería | sin restricción |
+| R2 | FV de cubierta; la industrial, además, caldera de biomasa y bomba de calor | red de calor de las celdas domésticas y de servicios (caldera de biomasa, bomba de calor y depósito), FV en suelo, minieólica, batería comunitaria | 0,70 |
+| R3 | bomba de calor; la industrial, además, resistencia | FV en suelo, eólica grande, biogás en una red de calor de las celdas domésticas, batería grande | 0,50 |
+| R4 | FV de cubierta, bomba de calor, calderas existentes de cada combustible | batería de respaldo | 0,40 |
 
 Solo R1 reduce la demanda (edificios: calor -30 %, electricidad -20 %).
 
-## Supuestos principales
-
-- Costes y vidas útiles de las tecnologías añadidas, precio del biogás (60 EUR/MWh) y de la
-  biomasa (como la leña): **supuestos**. El resto del catálogo es el provisional de la app.
-- El biogás se limita a 3 MW de combustible, compartidos entre caldera y cogeneración, y calienta
-  el bus doméstico.
-- COP constante: 3,0 en edificios y 2,5 en industria.
-- La industria tiene bomba de calor en R1 a R4, además de biomasa en R1 y R2.
-- En 2050 el combustible del transporte puede ser gasóleo A o HVO: elige el optimizador. Con
-  200 EUR/t, el HVO (180 EUR/MWh) es más barato que el gasóleo A (unos 203 EUR/MWh).
-- Situación actual sin precio de CO₂ y tasa de descuento del 5 % en todos los escenarios.
+- **FV de cubierta (P-ROOF):** el límite de cada celda es m² de cubierta × 0,2 kWp/m² × 0,5
+  útil; en total suman 80 MW (antes, un solo límite de 80 MW).
+- **Límites por sector repartidos:** las bombas de calor (60 MW por sector) y las calderas de
+  biomasa (100 MW por sector) se reparten entre las celdas del sector en proporción a su punta
+  de calor, de modo que el total del sector no cambia. Los equipos comunes de la red de calor de
+  R2 conservan su límite entero.
+- **Redes de calor:** en R1 y R3 el biogás calienta una red común de las celdas domésticas, que
+  conservan sus equipos propios. En R2 las celdas domésticas y de servicios no tienen equipo de
+  calor propio: lo pone la red.
 
 ## Qué NO se puede modelar
 
@@ -51,13 +65,18 @@ Solo R1 reduce la demanda (edificios: calor -30 %, electricidad -20 %).
 - **Redes:** la red de calor es un único balance, sin pérdidas ni coste de tuberías.
 - **Temperaturas:** un solo nivel de calor; los hornos y el calor de proceso no se distinguen,
   y el COP no cambia con el tiempo.
-- **Recursos:** no hay límite anual de biomasa, HVO ni superficie para FV (solo potencia máxima).
+- **Recursos:** no hay límite anual de biomasa ni HVO, ni de superficie para la FV en suelo
+  (solo potencia máxima).
+- **Edificios uno a uno:** cada celda representa todos los edificios de un tipo; la media por
+  edificio es el total entre el número de edificios, no el tamaño de un equipo comercial. La
+  electricidad es común: el autoconsumo solo se conoce para el conjunto.
 - **Batería de respaldo (R4):** 84 MWh es el tamaño mínimo *si se construye*; el modelo puede no
   construirla, y no hay reserva de respaldo.
 - Multiperiodo (trayectoria 2025-2050) y varios nodos.
 
 ## Al leer los resultados
 
-La venta de excedentes se paga al precio de REE y no hay límite de superficie: en R2 y R3 las
-renovables llegan a su máximo y la venta toca los 200 MW, de modo que el coste anual depende
-mucho de esos ingresos.
+La venta de excedentes se paga al precio de REE: en R2 y R3 las renovables llegan a su máximo
+y la venta a su límite, de modo que el coste anual depende mucho de esos ingresos. En
+Resultados, «Soluciones por edificio» muestra lo instalado en cada celda (total y media por
+edificio) y lo común.

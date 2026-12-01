@@ -6,105 +6,231 @@ columns:
     unit_internal: EUR/MWh
     unit_source: EUR/kWh
     source: REE y factores de capacidad (examples/gorbeialdea/datos)
-    imported_at: '2026-11-30'
+    imported_at: '2026-12-01'
     filled: null
   price_export:
     unit_internal: EUR/MWh
     unit_source: EUR/kWh
     source: REE y factores de capacidad (examples/gorbeialdea/datos)
-    imported_at: '2026-11-30'
+    imported_at: '2026-12-01'
     filled: null
   ef_grid:
     unit_internal: t/MWh
     unit_source: t/MWh
     source: REE y factores de capacidad (examples/gorbeialdea/datos)
-    imported_at: '2026-11-30'
+    imported_at: '2026-12-01'
     filled: null
   pv_cf:
     unit_internal: '-'
     unit_source: '-'
     source: REE y factores de capacidad (examples/gorbeialdea/datos)
-    imported_at: '2026-11-30'
+    imported_at: '2026-12-01'
     filled: null
   wind_cf:
     unit_internal: '-'
     unit_source: '-'
     source: REE y factores de capacidad (examples/gorbeialdea/datos)
-    imported_at: '2026-11-30'
+    imported_at: '2026-12-01'
     filled: null
   wind_small_cf:
     unit_internal: '-'
     unit_source: '-'
     source: REE y factores de capacidad (examples/gorbeialdea/datos)
-    imported_at: '2026-11-30'
+    imported_at: '2026-12-01'
     filled: null
-  dem_domestico_electricidad:
+  dem_unifamiliar_electricidad:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_domestico_calefaccion:
+  dem_unifamiliar_calefaccion:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_domestico_acs:
+  dem_unifamiliar_acs:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_servicios_electricidad:
+  dem_multifamiliar_electricidad:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_servicios_calefaccion:
+  dem_multifamiliar_calefaccion:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_servicios_acs:
+  dem_multifamiliar_acs:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_industria_electricidad:
+  dem_oficina_electricidad:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_industria_calor_de_proceso:
+  dem_oficina_calefaccion:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_transporte_ligero_electricidad:
+  dem_oficina_acs:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_transporte_ligero_combustible:
+  dem_docencia_electricidad:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_transporte_pesado_electricidad:
+  dem_docencia_calefaccion:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_transporte_pesado_combustible:
+  dem_docencia_acs:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_restaurante_electricidad:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_restaurante_calefaccion:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_restaurante_acs:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_residencia_electricidad:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_residencia_calefaccion:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_residencia_acs:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_comercio_electricidad:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_comercio_calefaccion:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_comercio_acs:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_hotel_electricidad:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_hotel_calefaccion:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_hotel_acs:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_salud_electricidad:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_salud_calefaccion:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_salud_acs:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_industrial_electricidad:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_industrial_calor_de_proceso:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_ligero_electricidad:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_ligero_combustible:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_pesado_electricidad:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_pesado_combustible:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'

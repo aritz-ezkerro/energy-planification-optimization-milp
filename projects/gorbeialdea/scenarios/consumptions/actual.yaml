@@ -1,173 +1,505 @@
 schema_version: 1
 entities:
-- id: domestico
-  name: Doméstico
+- id: unifamiliar
+  name: Unifamiliar
   description: ''
-  units: 1
+  units: 3880
+  sector: domestico
+  building_type: unifamiliar
+  roof_area_m2: 338968.02 m**2
   consumptions:
   - id: electricidad
     name: Electricidad
     carrier: electricity
-    annual: 13380.0 MWh
+    annual: 3.218954 MWh
     profile: unifamiliar_electricidad
-- id: servicios
-  name: Servicios
+  - id: calefaccion_gas_natural
+    name: Calefacción Gas natural
+    carrier: heat_lt
+    annual: 0.825128 MWh
+    profile: unifamiliar_calefaccion
+    circuit: Gas natural
+  - id: acs_gas_natural
+    name: ACS Gas natural
+    carrier: heat_lt
+    annual: 0.275043 MWh
+    profile: unifamiliar_acs
+    circuit: Gas natural
+  - id: calefaccion_gasoleo_c
+    name: Calefacción Gasóleo C
+    carrier: heat_lt
+    annual: 2.4494 MWh
+    profile: unifamiliar_calefaccion
+    circuit: Gasóleo C
+  - id: acs_gasoleo_c
+    name: ACS Gasóleo C
+    carrier: heat_lt
+    annual: 0.816467 MWh
+    profile: unifamiliar_acs
+    circuit: Gasóleo C
+  - id: calefaccion_glp
+    name: Calefacción GLP
+    carrier: heat_lt
+    annual: 2.004629 MWh
+    profile: unifamiliar_calefaccion
+    circuit: GLP
+  - id: acs_glp
+    name: ACS GLP
+    carrier: heat_lt
+    annual: 0.66821 MWh
+    profile: unifamiliar_acs
+    circuit: GLP
+  - id: calefaccion_lena
+    name: Calefacción Leña
+    carrier: heat_lt
+    annual: 0.635611 MWh
+    profile: unifamiliar_calefaccion
+    circuit: Leña
+- id: multifamiliar
+  name: Multifamiliar
   description: ''
-  units: 1
+  units: 264
+  sector: domestico
+  building_type: multifamiliar
+  roof_area_m2: 24167.18 m**2
   consumptions:
   - id: electricidad
     name: Electricidad
     carrier: electricity
-    annual: 47707.0 MWh
+    annual: 3.372949 MWh
+    profile: multifamiliar_electricidad
+  - id: calefaccion_gas_natural
+    name: Calefacción Gas natural
+    carrier: heat_lt
+    annual: 0.864602 MWh
+    profile: multifamiliar_calefaccion
+    circuit: Gas natural
+  - id: acs_gas_natural
+    name: ACS Gas natural
+    carrier: heat_lt
+    annual: 0.288201 MWh
+    profile: multifamiliar_acs
+    circuit: Gas natural
+  - id: calefaccion_gasoleo_c
+    name: Calefacción Gasóleo C
+    carrier: heat_lt
+    annual: 2.56658 MWh
+    profile: multifamiliar_calefaccion
+    circuit: Gasóleo C
+  - id: acs_gasoleo_c
+    name: ACS Gasóleo C
+    carrier: heat_lt
+    annual: 0.855527 MWh
+    profile: multifamiliar_acs
+    circuit: Gasóleo C
+  - id: calefaccion_glp
+    name: Calefacción GLP
+    carrier: heat_lt
+    annual: 2.100531 MWh
+    profile: multifamiliar_calefaccion
+    circuit: GLP
+  - id: acs_glp
+    name: ACS GLP
+    carrier: heat_lt
+    annual: 0.700177 MWh
+    profile: multifamiliar_acs
+    circuit: GLP
+  - id: calefaccion_lena
+    name: Calefacción Leña
+    carrier: heat_lt
+    annual: 0.666019 MWh
+    profile: multifamiliar_calefaccion
+    circuit: Leña
+- id: oficina
+  name: Oficina
+  description: ''
+  units: 147
+  sector: servicios
+  building_type: oficina
+  roof_area_m2: 14174.52 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 81.731693 MWh
     profile: oficina_electricidad
-- id: industria
-  name: Industria
+  - id: calefaccion_gas_natural
+    name: Calefacción Gas natural
+    carrier: heat_lt
+    annual: 33.120977 MWh
+    profile: oficina_calefaccion
+    circuit: Gas natural
+  - id: acs_gas_natural
+    name: ACS Gas natural
+    carrier: heat_lt
+    annual: 8.280244 MWh
+    profile: oficina_acs
+    circuit: Gas natural
+  - id: calefaccion_gasoleo_c
+    name: Calefacción Gasóleo C
+    carrier: heat_lt
+    annual: 7.972553 MWh
+    profile: oficina_calefaccion
+    circuit: Gasóleo C
+  - id: acs_gasoleo_c
+    name: ACS Gasóleo C
+    carrier: heat_lt
+    annual: 1.993138 MWh
+    profile: oficina_acs
+    circuit: Gasóleo C
+  - id: calefaccion_glp
+    name: Calefacción GLP
+    carrier: heat_lt
+    annual: 2.138075 MWh
+    profile: oficina_calefaccion
+    circuit: GLP
+  - id: acs_glp
+    name: ACS GLP
+    carrier: heat_lt
+    annual: 0.534519 MWh
+    profile: oficina_acs
+    circuit: GLP
+- id: docencia
+  name: Docencia
   description: ''
-  units: 1
+  units: 34
+  sector: servicios
+  building_type: docencia
+  roof_area_m2: 939.85 m**2
   consumptions:
   - id: electricidad
     name: Electricidad
     carrier: electricity
-    annual: 109579.0 MWh
+    annual: 23.430367 MWh
+    profile: docencia_electricidad
+  - id: calefaccion_gas_natural
+    name: Calefacción Gas natural
+    carrier: heat_lt
+    annual: 9.49493 MWh
+    profile: docencia_calefaccion
+    circuit: Gas natural
+  - id: acs_gas_natural
+    name: ACS Gas natural
+    carrier: heat_lt
+    annual: 2.373732 MWh
+    profile: docencia_acs
+    circuit: Gas natural
+  - id: calefaccion_gasoleo_c
+    name: Calefacción Gasóleo C
+    carrier: heat_lt
+    annual: 2.285525 MWh
+    profile: docencia_calefaccion
+    circuit: Gasóleo C
+  - id: acs_gasoleo_c
+    name: ACS Gasóleo C
+    carrier: heat_lt
+    annual: 0.571381 MWh
+    profile: docencia_acs
+    circuit: Gasóleo C
+  - id: calefaccion_glp
+    name: Calefacción GLP
+    carrier: heat_lt
+    annual: 0.612931 MWh
+    profile: docencia_calefaccion
+    circuit: GLP
+  - id: acs_glp
+    name: ACS GLP
+    carrier: heat_lt
+    annual: 0.153233 MWh
+    profile: docencia_acs
+    circuit: GLP
+- id: restaurante
+  name: Restaurante
+  description: ''
+  units: 34
+  sector: servicios
+  building_type: restaurante
+  roof_area_m2: 4620.74 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 115.19459 MWh
+    profile: restaurante_electricidad
+  - id: calefaccion_gas_natural
+    name: Calefacción Gas natural
+    carrier: heat_lt
+    annual: 46.681493 MWh
+    profile: restaurante_calefaccion
+    circuit: Gas natural
+  - id: acs_gas_natural
+    name: ACS Gas natural
+    carrier: heat_lt
+    annual: 11.670373 MWh
+    profile: restaurante_acs
+    circuit: Gas natural
+  - id: calefaccion_gasoleo_c
+    name: Calefacción Gasóleo C
+    carrier: heat_lt
+    annual: 11.236706 MWh
+    profile: restaurante_calefaccion
+    circuit: Gasóleo C
+  - id: acs_gasoleo_c
+    name: ACS Gasóleo C
+    carrier: heat_lt
+    annual: 2.809177 MWh
+    profile: restaurante_acs
+    circuit: Gasóleo C
+  - id: calefaccion_glp
+    name: Calefacción GLP
+    carrier: heat_lt
+    annual: 3.013454 MWh
+    profile: restaurante_calefaccion
+    circuit: GLP
+  - id: acs_glp
+    name: ACS GLP
+    carrier: heat_lt
+    annual: 0.753363 MWh
+    profile: restaurante_acs
+    circuit: GLP
+- id: residencia
+  name: Residencia
+  description: ''
+  units: 21
+  sector: servicios
+  building_type: residencia
+  roof_area_m2: 4308.0 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 173.882497 MWh
+    profile: hotel_electricidad
+  - id: calefaccion_gas_natural
+    name: Calefacción Gas natural
+    carrier: heat_lt
+    annual: 70.464199 MWh
+    profile: hotel_calefaccion
+    circuit: Gas natural
+  - id: acs_gas_natural
+    name: ACS Gas natural
+    carrier: heat_lt
+    annual: 17.61605 MWh
+    profile: hotel_acs
+    circuit: Gas natural
+  - id: calefaccion_gasoleo_c
+    name: Calefacción Gasóleo C
+    carrier: heat_lt
+    annual: 16.961444 MWh
+    profile: hotel_calefaccion
+    circuit: Gasóleo C
+  - id: acs_gasoleo_c
+    name: ACS Gasóleo C
+    carrier: heat_lt
+    annual: 4.240361 MWh
+    profile: hotel_acs
+    circuit: Gasóleo C
+  - id: calefaccion_glp
+    name: Calefacción GLP
+    carrier: heat_lt
+    annual: 4.548711 MWh
+    profile: hotel_calefaccion
+    circuit: GLP
+  - id: acs_glp
+    name: ACS GLP
+    carrier: heat_lt
+    annual: 1.137178 MWh
+    profile: hotel_acs
+    circuit: GLP
+- id: comercio
+  name: Comercio
+  description: ''
+  units: 13
+  sector: servicios
+  building_type: comercio
+  roof_area_m2: 29647.66 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 1933.065353 MWh
+    profile: oficina_electricidad
+  - id: calefaccion_gas_natural
+    name: Calefacción Gas natural
+    carrier: heat_lt
+    annual: 783.356025 MWh
+    profile: oficina_calefaccion
+    circuit: Gas natural
+  - id: acs_gas_natural
+    name: ACS Gas natural
+    carrier: heat_lt
+    annual: 195.839006 MWh
+    profile: oficina_acs
+    circuit: Gas natural
+  - id: calefaccion_gasoleo_c
+    name: Calefacción Gasóleo C
+    carrier: heat_lt
+    annual: 188.561698 MWh
+    profile: oficina_calefaccion
+    circuit: Gasóleo C
+  - id: acs_gasoleo_c
+    name: ACS Gasóleo C
+    carrier: heat_lt
+    annual: 47.140425 MWh
+    profile: oficina_acs
+    circuit: Gasóleo C
+  - id: calefaccion_glp
+    name: Calefacción GLP
+    carrier: heat_lt
+    annual: 50.568377 MWh
+    profile: oficina_calefaccion
+    circuit: GLP
+  - id: acs_glp
+    name: ACS GLP
+    carrier: heat_lt
+    annual: 12.642094 MWh
+    profile: oficina_acs
+    circuit: GLP
+- id: hotel
+  name: Hotel
+  description: ''
+  units: 8
+  sector: servicios
+  building_type: hotel
+  roof_area_m2: 2194.49 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 232.510777 MWh
+    profile: hotel_electricidad
+  - id: calefaccion_gas_natural
+    name: Calefacción Gas natural
+    carrier: heat_lt
+    annual: 94.222742 MWh
+    profile: hotel_calefaccion
+    circuit: Gas natural
+  - id: acs_gas_natural
+    name: ACS Gas natural
+    carrier: heat_lt
+    annual: 23.555685 MWh
+    profile: hotel_acs
+    circuit: Gas natural
+  - id: calefaccion_gasoleo_c
+    name: Calefacción Gasóleo C
+    carrier: heat_lt
+    annual: 22.680365 MWh
+    profile: hotel_calefaccion
+    circuit: Gasóleo C
+  - id: acs_gasoleo_c
+    name: ACS Gasóleo C
+    carrier: heat_lt
+    annual: 5.670091 MWh
+    profile: hotel_acs
+    circuit: Gasóleo C
+  - id: calefaccion_glp
+    name: Calefacción GLP
+    carrier: heat_lt
+    annual: 6.082408 MWh
+    profile: hotel_calefaccion
+    circuit: GLP
+  - id: acs_glp
+    name: ACS GLP
+    carrier: heat_lt
+    annual: 1.520602 MWh
+    profile: hotel_acs
+    circuit: GLP
+- id: salud
+  name: Salud
+  description: ''
+  units: 3
+  sector: servicios
+  building_type: salud
+  roof_area_m2: 398.44 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 112.57479 MWh
+    profile: hotel_electricidad
+  - id: calefaccion_gas_natural
+    name: Calefacción Gas natural
+    carrier: heat_lt
+    annual: 45.619844 MWh
+    profile: hotel_calefaccion
+    circuit: Gas natural
+  - id: acs_gas_natural
+    name: ACS Gas natural
+    carrier: heat_lt
+    annual: 11.404961 MWh
+    profile: hotel_acs
+    circuit: Gas natural
+  - id: calefaccion_gasoleo_c
+    name: Calefacción Gasóleo C
+    carrier: heat_lt
+    annual: 10.981157 MWh
+    profile: hotel_calefaccion
+    circuit: Gasóleo C
+  - id: acs_gasoleo_c
+    name: ACS Gasóleo C
+    carrier: heat_lt
+    annual: 2.745289 MWh
+    profile: hotel_acs
+    circuit: Gasóleo C
+  - id: calefaccion_glp
+    name: Calefacción GLP
+    carrier: heat_lt
+    annual: 2.944921 MWh
+    profile: hotel_calefaccion
+    circuit: GLP
+  - id: acs_glp
+    name: ACS GLP
+    carrier: heat_lt
+    annual: 0.73623 MWh
+    profile: hotel_acs
+    circuit: GLP
+- id: industrial
+  name: Industrial
+  description: ''
+  units: 1050
+  sector: industria
+  building_type: industrial
+  roof_area_m2: 380595.96 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 104.360952 MWh
     profile: industria
-- id: domestico_gas_natural
-  name: Doméstico Gas natural
-  description: ''
-  units: 1
-  consumptions:
-  - id: calefaccion
-    name: Calefacción
+  - id: calor_de_proceso_gas_natural
+    name: Calor de proceso Gas natural
     carrier: heat_lt
-    annual: 3429.75 MWh
-    profile: unifamiliar_calefaccion
-  - id: acs
-    name: ACS
-    carrier: heat_lt
-    annual: 1143.25 MWh
-    profile: unifamiliar_acs
-- id: domestico_gasoleo_c
-  name: Doméstico Gasóleo C
-  description: ''
-  units: 1
-  consumptions:
-  - id: calefaccion
-    name: Calefacción
-    carrier: heat_lt
-    annual: 10181.25 MWh
-    profile: unifamiliar_calefaccion
-  - id: acs
-    name: ACS
-    carrier: heat_lt
-    annual: 3393.75 MWh
-    profile: unifamiliar_acs
-- id: domestico_glp
-  name: Doméstico GLP
-  description: ''
-  units: 1
-  consumptions:
-  - id: calefaccion
-    name: Calefacción
-    carrier: heat_lt
-    annual: 8332.5 MWh
-    profile: unifamiliar_calefaccion
-  - id: acs
-    name: ACS
-    carrier: heat_lt
-    annual: 2777.5 MWh
-    profile: unifamiliar_acs
-- id: domestico_lena
-  name: Doméstico Leña
-  description: ''
-  units: 1
-  consumptions:
-  - id: calefaccion
-    name: Calefacción
-    carrier: heat_lt
-    annual: 2642.0 MWh
-    profile: unifamiliar_calefaccion
-- id: servicios_gas_natural
-  name: Servicios Gas natural
-  description: ''
-  units: 1
-  consumptions:
-  - id: calefaccion
-    name: Calefacción
-    carrier: heat_lt
-    annual: 19332.8 MWh
-    profile: oficina_calefaccion
-  - id: acs
-    name: ACS
-    carrier: heat_lt
-    annual: 4833.2 MWh
-    profile: hotel_acs
-- id: servicios_gasoleo_c
-  name: Servicios Gasóleo C
-  description: ''
-  units: 1
-  consumptions:
-  - id: calefaccion
-    name: Calefacción
-    carrier: heat_lt
-    annual: 4653.6 MWh
-    profile: oficina_calefaccion
-  - id: acs
-    name: ACS
-    carrier: heat_lt
-    annual: 1163.4 MWh
-    profile: hotel_acs
-- id: servicios_glp
-  name: Servicios GLP
-  description: ''
-  units: 1
-  consumptions:
-  - id: calefaccion
-    name: Calefacción
-    carrier: heat_lt
-    annual: 1248.0 MWh
-    profile: oficina_calefaccion
-  - id: acs
-    name: ACS
-    carrier: heat_lt
-    annual: 312.0 MWh
-    profile: hotel_acs
-- id: industria_gas_natural
-  name: Industria Gas natural
-  description: ''
-  units: 1
-  consumptions:
-  - id: calor_de_proceso
-    name: Calor de proceso
-    carrier: heat_lt
-    annual: 54283.0 MWh
+    annual: 51.698095 MWh
     profile: industria
-- id: turismos_diesel
-  name: Turismos diésel
+    circuit: Gas natural
+- id: ligero
+  name: Ligero
   description: ''
   units: 1
+  sector: transporte
   consumptions:
-  - id: combustible
-    name: Combustible
+  - id: gasoleo_a
+    name: Gasóleo A
     carrier: natural_gas
     annual: 85418.0 MWh
     profile: transporte_ligero
-- id: turismos_y_motos_gasolina
-  name: Turismos y motos gasolina
-  description: ''
-  units: 1
-  consumptions:
-  - id: combustible
-    name: Combustible
+    circuit: Gasóleo A
+  - id: gasolina
+    name: Gasolina
     carrier: natural_gas
     annual: 8190.0 MWh
     profile: transporte_ligero
-- id: furgonetas_y_camiones_diesel
-  name: Furgonetas y camiones diésel
+    circuit: Gasolina
+- id: pesado
+  name: Pesado
   description: ''
   units: 1
+  sector: transporte
   consumptions:
-  - id: combustible
-    name: Combustible
+  - id: gasoleo_a
+    name: Gasóleo A
     carrier: natural_gas
     annual: 60374.0 MWh
     profile: transporte_pesado
+    circuit: Gasóleo A
 hidden_profiles: []

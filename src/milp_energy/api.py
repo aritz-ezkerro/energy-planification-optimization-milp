@@ -1653,8 +1653,19 @@ def create_from_reference(
 ) -> Path:
     """Independent copy of a reference project (template key or project folder), ready to use."""
     root = ws.create_from_reference(base, reference, name=name, lifetime_years=lifetime_years)
+    classes = ws.REFERENCE_SECTORS.get(reference)
     for entry in ws.list_scenario_entries(root):
         ensure_consumptions(entry.path)
+        if classes is None:
+            continue
+        sector, building_type = classes
+        raw = cs.dump_spec(ws.load_consumptions(entry.path))
+        for entity in raw.get("entities", []):
+            entity["sector"] = sector
+            entity["building_type"] = building_type
+        problems = apply_consumptions(entry.path, raw)
+        if problems:
+            log.warning("sector of the reference %s not applied: %s", reference, problems)
     return root
 
 

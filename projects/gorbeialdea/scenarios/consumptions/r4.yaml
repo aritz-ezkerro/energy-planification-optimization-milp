@@ -1,64 +1,235 @@
 schema_version: 1
 entities:
-- id: domestico
-  name: Doméstico
+- id: unifamiliar
+  name: Unifamiliar
   description: ''
-  units: 1
+  units: 3880
+  sector: domestico
+  building_type: unifamiliar
+  roof_area_m2: 338968.02 m**2
   consumptions:
   - id: electricidad
     name: Electricidad
     carrier: electricity
-    annual: 13380.0 MWh
+    annual: 3.218954 MWh
     profile: unifamiliar_electricidad
   - id: calefaccion
     name: Calefacción
     carrier: heat_lt
-    annual: 24585.5 MWh
+    annual: 5.914768 MWh
     profile: unifamiliar_calefaccion
   - id: acs
     name: ACS
     carrier: heat_lt
-    annual: 7314.5 MWh
+    annual: 1.759719 MWh
     profile: unifamiliar_acs
-- id: servicios
-  name: Servicios
+- id: multifamiliar
+  name: Multifamiliar
   description: ''
-  units: 1
+  units: 264
+  sector: domestico
+  building_type: multifamiliar
+  roof_area_m2: 24167.18 m**2
   consumptions:
   - id: electricidad
     name: Electricidad
     carrier: electricity
-    annual: 47707.0 MWh
+    annual: 3.372949 MWh
+    profile: multifamiliar_electricidad
+  - id: calefaccion
+    name: Calefacción
+    carrier: heat_lt
+    annual: 6.197731 MWh
+    profile: multifamiliar_calefaccion
+  - id: acs
+    name: ACS
+    carrier: heat_lt
+    annual: 1.843904 MWh
+    profile: multifamiliar_acs
+- id: oficina
+  name: Oficina
+  description: ''
+  units: 147
+  sector: servicios
+  building_type: oficina
+  roof_area_m2: 14174.52 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 81.731693 MWh
     profile: oficina_electricidad
   - id: calefaccion
     name: Calefacción
     carrier: heat_lt
-    annual: 25234.4 MWh
+    annual: 43.231606 MWh
     profile: oficina_calefaccion
   - id: acs
     name: ACS
     carrier: heat_lt
-    annual: 6308.6 MWh
-    profile: hotel_acs
-- id: industria
-  name: Industria
+    annual: 10.807902 MWh
+    profile: oficina_acs
+- id: docencia
+  name: Docencia
   description: ''
-  units: 1
+  units: 34
+  sector: servicios
+  building_type: docencia
+  roof_area_m2: 939.85 m**2
   consumptions:
   - id: electricidad
     name: Electricidad
     carrier: electricity
-    annual: 109579.0 MWh
+    annual: 23.430367 MWh
+    profile: docencia_electricidad
+  - id: calefaccion
+    name: Calefacción
+    carrier: heat_lt
+    annual: 12.393386 MWh
+    profile: docencia_calefaccion
+  - id: acs
+    name: ACS
+    carrier: heat_lt
+    annual: 3.098346 MWh
+    profile: docencia_acs
+- id: restaurante
+  name: Restaurante
+  description: ''
+  units: 34
+  sector: servicios
+  building_type: restaurante
+  roof_area_m2: 4620.74 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 115.19459 MWh
+    profile: restaurante_electricidad
+  - id: calefaccion
+    name: Calefacción
+    carrier: heat_lt
+    annual: 60.931653 MWh
+    profile: restaurante_calefaccion
+  - id: acs
+    name: ACS
+    carrier: heat_lt
+    annual: 15.232913 MWh
+    profile: restaurante_acs
+- id: residencia
+  name: Residencia
+  description: ''
+  units: 21
+  sector: servicios
+  building_type: residencia
+  roof_area_m2: 4308.0 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 173.882497 MWh
+    profile: hotel_electricidad
+  - id: calefaccion
+    name: Calefacción
+    carrier: heat_lt
+    annual: 91.974353 MWh
+    profile: hotel_calefaccion
+  - id: acs
+    name: ACS
+    carrier: heat_lt
+    annual: 22.993588 MWh
+    profile: hotel_acs
+- id: comercio
+  name: Comercio
+  description: ''
+  units: 13
+  sector: servicios
+  building_type: comercio
+  roof_area_m2: 29647.66 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 1933.065353 MWh
+    profile: oficina_electricidad
+  - id: calefaccion
+    name: Calefacción
+    carrier: heat_lt
+    annual: 1022.4861 MWh
+    profile: oficina_calefaccion
+  - id: acs
+    name: ACS
+    carrier: heat_lt
+    annual: 255.621525 MWh
+    profile: oficina_acs
+- id: hotel
+  name: Hotel
+  description: ''
+  units: 8
+  sector: servicios
+  building_type: hotel
+  roof_area_m2: 2194.49 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 232.510777 MWh
+    profile: hotel_electricidad
+  - id: calefaccion
+    name: Calefacción
+    carrier: heat_lt
+    annual: 122.985515 MWh
+    profile: hotel_calefaccion
+  - id: acs
+    name: ACS
+    carrier: heat_lt
+    annual: 30.746379 MWh
+    profile: hotel_acs
+- id: salud
+  name: Salud
+  description: ''
+  units: 3
+  sector: servicios
+  building_type: salud
+  roof_area_m2: 398.44 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 112.57479 MWh
+    profile: hotel_electricidad
+  - id: calefaccion
+    name: Calefacción
+    carrier: heat_lt
+    annual: 59.545921 MWh
+    profile: hotel_calefaccion
+  - id: acs
+    name: ACS
+    carrier: heat_lt
+    annual: 14.88648 MWh
+    profile: hotel_acs
+- id: industrial
+  name: Industrial
+  description: ''
+  units: 1050
+  sector: industria
+  building_type: industrial
+  roof_area_m2: 380595.96 m**2
+  consumptions:
+  - id: electricidad
+    name: Electricidad
+    carrier: electricity
+    annual: 104.360952 MWh
     profile: industria
   - id: calor_de_proceso
     name: Calor de proceso
     carrier: heat_lt
-    annual: 54283.0 MWh
+    annual: 51.698095 MWh
     profile: industria
-- id: transporte_ligero
-  name: Transporte ligero
+- id: ligero
+  name: Ligero
   description: ''
   units: 1
+  sector: transporte
   consumptions:
   - id: electricidad
     name: Electricidad
@@ -70,10 +241,11 @@ entities:
     carrier: natural_gas
     annual: 28082.4 MWh
     profile: transporte_ligero
-- id: transporte_pesado
-  name: Transporte pesado
+- id: pesado
+  name: Pesado
   description: ''
   units: 1
+  sector: transporte
   consumptions:
   - id: electricidad
     name: Electricidad

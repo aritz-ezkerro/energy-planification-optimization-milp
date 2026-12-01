@@ -32,26 +32,43 @@ suministros:                     # precio en EUR/MWh, emisiones en t/MWh (energ�
   biomasa: {nombre: Biomasa, precio: 45, emisiones: 0.0, fuente: "SUPUESTO (igual que la leña)"}
   biogas: {nombre: Biogás local, precio: 60, emisiones: 0.0, potencia_max: "3 MW", fuente: "precio SUPUESTO; 3 MW del Encargo, aplicados al combustible de entrada (SUPUESTO)"}
 
-# Demandas actuales en MWh/a: calor útil (= final x rendimiento), electricidad final y
-# energía final del transporte. Encargo (también los perfiles y su reparto).
+# Tipos de edificio de cada sector: número de edificios y m2 de cubierta (total del tipo).
+# Encargo. Quedan fuera NC (3159 edificios) y Desconocido (2): sin cubierta ni consumo asignado.
+# Docencia sale a 28 m2 de cubierta por edificio: dato a revisar.
+# El consumo de cada sector (por vector y combustible) se reparte entre sus tipos en proporción
+# a los m2 de cubierta (SUPUESTO). «curvas»: prefijo de los perfiles del tipo (<curvas>_electricidad,
+# _calefaccion y _acs; «industria» es un perfil único). Comercio usa las de oficina; residencia y
+# salud, las de hotel (SUPUESTO: no hay curvas propias en la biblioteca).
+# La FV de cubierta de cada tipo se limita con P-ROOF: m2 x 0,2 kWp/m2 x 0,5 útil (SUPUESTOS);
+# en total 800014.86 m2 -> 80,0 MW.
+tipos_edificio:
+  unifamiliar: {sector: domestico, nombre: Unifamiliar, edificios: 3880, cubierta_m2: 338968.02, curvas: unifamiliar}
+  multifamiliar: {sector: domestico, nombre: Multifamiliar, edificios: 264, cubierta_m2: 24167.18, curvas: multifamiliar}
+  oficina: {sector: servicios, nombre: Oficina, edificios: 147, cubierta_m2: 14174.52, curvas: oficina}
+  docencia: {sector: servicios, nombre: Docencia, edificios: 34, cubierta_m2: 939.85, curvas: docencia}
+  restaurante: {sector: servicios, nombre: Restaurante, edificios: 34, cubierta_m2: 4620.74, curvas: restaurante}
+  residencia: {sector: servicios, nombre: Residencia, edificios: 21, cubierta_m2: 4308.00, curvas: hotel}
+  comercio: {sector: servicios, nombre: Comercio, edificios: 13, cubierta_m2: 29647.66, curvas: oficina}
+  hotel: {sector: servicios, nombre: Hotel, edificios: 8, cubierta_m2: 2194.49, curvas: hotel}
+  salud: {sector: servicios, nombre: Salud, edificios: 3, cubierta_m2: 398.44, curvas: hotel}
+  industrial: {sector: industria, nombre: Industrial, edificios: 1050, cubierta_m2: 380595.96, curvas: industria}
+
+# Demandas actuales en MWh/a de cada sector: calor útil (= final x rendimiento), electricidad
+# final y energía final del transporte. Encargo (también el reparto del calor).
 demanda_actual:
-  electricidad:
-    domestico: {MWh: 13380, perfil: unifamiliar_electricidad}
-    servicios: {MWh: 47707, perfil: oficina_electricidad}
-    industria: {MWh: 109579, perfil: industria}
+  electricidad: {domestico: 13380, servicios: 47707, industria: 109579}
   calor:
     domestico: {gas_natural: 4573, gasoleo_c: 13575, glp: 11110, lena: 2642}
     servicios: {gas_natural: 24166, gasoleo_c: 5817, glp: 1560}
     industria: {gas_natural: 54283}
-  perfiles_calor:                # [reparto (-), perfil] de cada demanda de calor
-    domestico: {Calefacción: [0.75, unifamiliar_calefaccion], ACS: [0.25, unifamiliar_acs]}
-    servicios: {Calefacción: [0.80, oficina_calefaccion], ACS: [0.20, hotel_acs]}
-    industria: {Calor de proceso: [1.0, industria]}
-    lena: {Calefacción: [1.0, unifamiliar_calefaccion]}
-  transporte:
-    turismos_diesel: {nombre: Turismos diésel, MWh: 85418, perfil: transporte_ligero, grupo: ligero, combustible: gasoleo_a}
-    gasolina: {nombre: Turismos y motos gasolina, MWh: 8190, perfil: transporte_ligero, grupo: ligero, combustible: gasolina}
-    pesado: {nombre: Furgonetas y camiones diésel, MWh: 60374, perfil: transporte_pesado, grupo: pesado, combustible: gasoleo_a}
+  reparto_calor:                 # [-] cuota de cada uso; la leña es solo calefacción
+    domestico: {calefaccion: 0.75, acs: 0.25}
+    servicios: {calefaccion: 0.80, acs: 0.20}
+    industria: {proceso: 1.0}
+  transporte:                    # «celda»: celda de transporte (Ligero o Pesado)
+    turismos_diesel: {nombre: Turismos diésel, MWh: 85418, perfil: transporte_ligero, celda: ligero, combustible: gasoleo_a}
+    gasolina: {nombre: Turismos y motos gasolina, MWh: 8190, perfil: transporte_ligero, celda: ligero, combustible: gasolina}
+    pesado: {nombre: Furgonetas y camiones diésel, MWh: 60374, perfil: transporte_pesado, celda: pesado, combustible: gasoleo_a}
 
 calderas_existentes:             # rendimientos del Encargo (gas: catálogo por defecto, 0.92)
   gas_natural: {tecnologia: gas_boiler, rendimiento: 0.92}
@@ -92,19 +109,14 @@ cop:                             # [-] constante. Encargo
   edificios: 3.0
   industria: 2.5
 
-maximos:                         # capacidad nueva máxima
-  # Superficie de cubierta (m2, datos del usuario): unifamiliar 338968.02; industrial 380595.96;
-  # docencia 939.85; oficina 14174.52; restaurante 4620.74; multifamiliar 24167.18; hotel 2194.49;
-  # residencia 4308.00; comercio 29647.66; salud 398.44. Total 800014.86 m2 x 0.2 kWp/m2 (SUPUESTO,
-  # 160 MW si toda fuera útil; se toma útil el 50 % (SUPUESTO) = 80 MW.
-  fv_cubierta: "80 MW"
+maximos:                         # capacidad nueva máxima (FV de cubierta: P-ROOF por tipo)
   fv_suelo: "300 MW"             # Encargo
   minieolica: "50 MW"            # Encargo
   eolica: "200 MW"               # Encargo
-  bomba_calor: "60 MW"           # Encargo (cada una)
+  bomba_calor: "60 MW"           # Encargo (por sector; se reparte entre sus tipos según su punta de calor)
   bateria: "1000 MWh"            # Encargo
   red: "200 MW"                  # Encargo (compra y venta)
-  caldera: "100 MW"              # SUPUESTO (biomasa y biogás)
+  caldera: "100 MW"              # SUPUESTO (biomasa por sector, repartida como las bombas de calor; biogás)
   cogeneracion: "10 MW"          # SUPUESTO (potencia eléctrica; la limita el biogás)
   resistencia: "60 MW"           # SUPUESTO
   deposito: "1000 MWh"           # SUPUESTO

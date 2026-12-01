@@ -1,7 +1,6 @@
 schema_version: 1
 name: r2
 description: FV, minieólica, red de calor con biomasa y baterías comunitarias
-scale: district
 catalog: catalog.yaml
 time:
   year: 2025
@@ -21,88 +20,193 @@ solver:
   threads: 0
 timeseries: timeseries/r2.parquet
 buses:
-- id: bus_industria_heat_lt
-  carrier: heat_lt
-- id: grupo_electricity_2
+- id: bus_electricidad
   carrier: electricity
+- id: bus_industrial_heat_lt
+  carrier: heat_lt
 - id: grupo_natural_gas_1
   carrier: natural_gas
-- id: grupo_heat_lt_1
+- id: grupo_heat_lt_2
   carrier: heat_lt
 - carrier: natural_gas
   id: bus_biomasa
 components:
-- id: dem_domestico_electricidad
+- id: dem_unifamiliar_electricidad
   type: demand
-  description: Doméstico · Electricidad
-  profile: ts:dem_domestico_electricidad
-  bus: grupo_electricity_2
-- id: dem_domestico_calefaccion
+  description: Unifamiliar · Electricidad
+  profile: ts:dem_unifamiliar_electricidad
+  bus: bus_electricidad
+- id: dem_unifamiliar_calefaccion
   type: demand
-  description: Doméstico · Calefacción
-  profile: ts:dem_domestico_calefaccion
-  bus: grupo_heat_lt_1
-- id: dem_domestico_acs
+  description: Unifamiliar · Calefacción
+  profile: ts:dem_unifamiliar_calefaccion
+  bus: grupo_heat_lt_2
+- id: dem_unifamiliar_acs
   type: demand
-  description: Doméstico · ACS
-  profile: ts:dem_domestico_acs
-  bus: grupo_heat_lt_1
-- id: dem_servicios_electricidad
+  description: Unifamiliar · ACS
+  profile: ts:dem_unifamiliar_acs
+  bus: grupo_heat_lt_2
+- id: dem_multifamiliar_electricidad
   type: demand
-  description: Servicios · Electricidad
-  profile: ts:dem_servicios_electricidad
-  bus: grupo_electricity_2
-- id: dem_servicios_calefaccion
+  description: Multifamiliar · Electricidad
+  profile: ts:dem_multifamiliar_electricidad
+  bus: bus_electricidad
+- id: dem_multifamiliar_calefaccion
   type: demand
-  description: Servicios · Calefacción
-  profile: ts:dem_servicios_calefaccion
-  bus: grupo_heat_lt_1
-- id: dem_servicios_acs
+  description: Multifamiliar · Calefacción
+  profile: ts:dem_multifamiliar_calefaccion
+  bus: grupo_heat_lt_2
+- id: dem_multifamiliar_acs
   type: demand
-  description: Servicios · ACS
-  profile: ts:dem_servicios_acs
-  bus: grupo_heat_lt_1
-- id: dem_industria_electricidad
+  description: Multifamiliar · ACS
+  profile: ts:dem_multifamiliar_acs
+  bus: grupo_heat_lt_2
+- id: dem_oficina_electricidad
   type: demand
-  description: Industria · Electricidad
-  profile: ts:dem_industria_electricidad
-  bus: grupo_electricity_2
-- id: dem_industria_calor_de_proceso
+  description: Oficina · Electricidad
+  profile: ts:dem_oficina_electricidad
+  bus: bus_electricidad
+- id: dem_oficina_calefaccion
   type: demand
-  description: Industria · Calor de proceso
-  profile: ts:dem_industria_calor_de_proceso
-  bus: bus_industria_heat_lt
-- id: dem_transporte_ligero_electricidad
+  description: Oficina · Calefacción
+  profile: ts:dem_oficina_calefaccion
+  bus: grupo_heat_lt_2
+- id: dem_oficina_acs
   type: demand
-  description: Transporte ligero · Electricidad
-  profile: ts:dem_transporte_ligero_electricidad
-  bus: grupo_electricity_2
-- id: dem_transporte_ligero_combustible
+  description: Oficina · ACS
+  profile: ts:dem_oficina_acs
+  bus: grupo_heat_lt_2
+- id: dem_docencia_electricidad
   type: demand
-  description: Transporte ligero · Combustible
-  profile: ts:dem_transporte_ligero_combustible
+  description: Docencia · Electricidad
+  profile: ts:dem_docencia_electricidad
+  bus: bus_electricidad
+- id: dem_docencia_calefaccion
+  type: demand
+  description: Docencia · Calefacción
+  profile: ts:dem_docencia_calefaccion
+  bus: grupo_heat_lt_2
+- id: dem_docencia_acs
+  type: demand
+  description: Docencia · ACS
+  profile: ts:dem_docencia_acs
+  bus: grupo_heat_lt_2
+- id: dem_restaurante_electricidad
+  type: demand
+  description: Restaurante · Electricidad
+  profile: ts:dem_restaurante_electricidad
+  bus: bus_electricidad
+- id: dem_restaurante_calefaccion
+  type: demand
+  description: Restaurante · Calefacción
+  profile: ts:dem_restaurante_calefaccion
+  bus: grupo_heat_lt_2
+- id: dem_restaurante_acs
+  type: demand
+  description: Restaurante · ACS
+  profile: ts:dem_restaurante_acs
+  bus: grupo_heat_lt_2
+- id: dem_residencia_electricidad
+  type: demand
+  description: Residencia · Electricidad
+  profile: ts:dem_residencia_electricidad
+  bus: bus_electricidad
+- id: dem_residencia_calefaccion
+  type: demand
+  description: Residencia · Calefacción
+  profile: ts:dem_residencia_calefaccion
+  bus: grupo_heat_lt_2
+- id: dem_residencia_acs
+  type: demand
+  description: Residencia · ACS
+  profile: ts:dem_residencia_acs
+  bus: grupo_heat_lt_2
+- id: dem_comercio_electricidad
+  type: demand
+  description: Comercio · Electricidad
+  profile: ts:dem_comercio_electricidad
+  bus: bus_electricidad
+- id: dem_comercio_calefaccion
+  type: demand
+  description: Comercio · Calefacción
+  profile: ts:dem_comercio_calefaccion
+  bus: grupo_heat_lt_2
+- id: dem_comercio_acs
+  type: demand
+  description: Comercio · ACS
+  profile: ts:dem_comercio_acs
+  bus: grupo_heat_lt_2
+- id: dem_hotel_electricidad
+  type: demand
+  description: Hotel · Electricidad
+  profile: ts:dem_hotel_electricidad
+  bus: bus_electricidad
+- id: dem_hotel_calefaccion
+  type: demand
+  description: Hotel · Calefacción
+  profile: ts:dem_hotel_calefaccion
+  bus: grupo_heat_lt_2
+- id: dem_hotel_acs
+  type: demand
+  description: Hotel · ACS
+  profile: ts:dem_hotel_acs
+  bus: grupo_heat_lt_2
+- id: dem_salud_electricidad
+  type: demand
+  description: Salud · Electricidad
+  profile: ts:dem_salud_electricidad
+  bus: bus_electricidad
+- id: dem_salud_calefaccion
+  type: demand
+  description: Salud · Calefacción
+  profile: ts:dem_salud_calefaccion
+  bus: grupo_heat_lt_2
+- id: dem_salud_acs
+  type: demand
+  description: Salud · ACS
+  profile: ts:dem_salud_acs
+  bus: grupo_heat_lt_2
+- id: dem_industrial_electricidad
+  type: demand
+  description: Industrial · Electricidad
+  profile: ts:dem_industrial_electricidad
+  bus: bus_electricidad
+- id: dem_industrial_calor_de_proceso
+  type: demand
+  description: Industrial · Calor de proceso
+  profile: ts:dem_industrial_calor_de_proceso
+  bus: bus_industrial_heat_lt
+- id: dem_ligero_electricidad
+  type: demand
+  description: Ligero · Electricidad
+  profile: ts:dem_ligero_electricidad
+  bus: bus_electricidad
+- id: dem_ligero_combustible
+  type: demand
+  description: Ligero · Combustible
+  profile: ts:dem_ligero_combustible
   bus: grupo_natural_gas_1
-- id: dem_transporte_pesado_electricidad
+- id: dem_pesado_electricidad
   type: demand
-  description: Transporte pesado · Electricidad
-  profile: ts:dem_transporte_pesado_electricidad
-  bus: grupo_electricity_2
-- id: dem_transporte_pesado_combustible
+  description: Pesado · Electricidad
+  profile: ts:dem_pesado_electricidad
+  bus: bus_electricidad
+- id: dem_pesado_combustible
   type: demand
-  description: Transporte pesado · Combustible
-  profile: ts:dem_transporte_pesado_combustible
+  description: Pesado · Combustible
+  profile: ts:dem_pesado_combustible
   bus: grupo_natural_gas_1
 - price: ts:price_import
   emission_factor: ts:ef_grid
   max_power: 200 MW
   id: red_compra
   type: grid_import
-  bus: grupo_electricity_2
+  bus: bus_electricidad
 - price: ts:price_export
   max_power: 30 MW
   id: red_venta
   type: grid_export
-  bus: grupo_electricity_2
+  bus: bus_electricidad
 - description: Gasóleo A
   price: 150 EUR/MWh
   emission_factor: 0.267 t/MWh
@@ -115,14 +219,96 @@ components:
   id: suministro_hvo
   type: commodity
   bus: grupo_natural_gas_1
-- technology: pv_rooftop
+- id: fv_cubierta_unifamiliar
+  type: renewable
+  technology: pv_rooftop
   profile: ts:pv_cf
   capacity:
     invest: true
-    max: 80 MW
-  id: fv_cubierta
+    max: 33.896802 MW
+  entity: unifamiliar
+  bus: bus_electricidad
+- id: fv_cubierta_multifamiliar
   type: renewable
-  bus: grupo_electricity_2
+  technology: pv_rooftop
+  profile: ts:pv_cf
+  capacity:
+    invest: true
+    max: 2.416718 MW
+  entity: multifamiliar
+  bus: bus_electricidad
+- id: fv_cubierta_oficina
+  type: renewable
+  technology: pv_rooftop
+  profile: ts:pv_cf
+  capacity:
+    invest: true
+    max: 1.417452 MW
+  entity: oficina
+  bus: bus_electricidad
+- id: fv_cubierta_docencia
+  type: renewable
+  technology: pv_rooftop
+  profile: ts:pv_cf
+  capacity:
+    invest: true
+    max: 0.093985 MW
+  entity: docencia
+  bus: bus_electricidad
+- id: fv_cubierta_restaurante
+  type: renewable
+  technology: pv_rooftop
+  profile: ts:pv_cf
+  capacity:
+    invest: true
+    max: 0.462074 MW
+  entity: restaurante
+  bus: bus_electricidad
+- id: fv_cubierta_residencia
+  type: renewable
+  technology: pv_rooftop
+  profile: ts:pv_cf
+  capacity:
+    invest: true
+    max: 0.4308 MW
+  entity: residencia
+  bus: bus_electricidad
+- id: fv_cubierta_comercio
+  type: renewable
+  technology: pv_rooftop
+  profile: ts:pv_cf
+  capacity:
+    invest: true
+    max: 2.964766 MW
+  entity: comercio
+  bus: bus_electricidad
+- id: fv_cubierta_hotel
+  type: renewable
+  technology: pv_rooftop
+  profile: ts:pv_cf
+  capacity:
+    invest: true
+    max: 0.219449 MW
+  entity: hotel
+  bus: bus_electricidad
+- id: fv_cubierta_salud
+  type: renewable
+  technology: pv_rooftop
+  profile: ts:pv_cf
+  capacity:
+    invest: true
+    max: 0.039844 MW
+  entity: salud
+  bus: bus_electricidad
+- id: fv_cubierta_industrial
+  type: renewable
+  technology: pv_rooftop
+  profile: ts:pv_cf
+  capacity:
+    invest: true
+    max: 38.059596 MW
+  entity: industrial
+  bus: bus_electricidad
 - technology: pv_ground
   profile: ts:pv_cf
   capacity:
@@ -130,7 +316,7 @@ components:
     max: 60 MW
   id: fv_suelo
   type: renewable
-  bus: grupo_electricity_2
+  bus: bus_electricidad
 - technology: wind_small
   profile: ts:wind_small_cf
   capacity:
@@ -138,7 +324,7 @@ components:
     max: 5 MW
   id: minieolica
   type: renewable
-  bus: grupo_electricity_2
+  bus: bus_electricidad
 - description: Biomasa
   price: 45 EUR/MWh
   emission_factor: 0.0 t/MWh
@@ -152,7 +338,7 @@ components:
   id: caldera_biomasa_central
   type: boiler
   input: bus_biomasa
-  output: grupo_heat_lt_1
+  output: grupo_heat_lt_2
 - technology: heat_pump_air_water
   cop: 3.0
   capacity:
@@ -160,36 +346,38 @@ components:
     max: 60 MW
   id: bdc_red_calor
   type: heat_pump
-  input: grupo_electricity_2
-  output: grupo_heat_lt_1
+  input: bus_electricidad
+  output: grupo_heat_lt_2
 - technology: water_tank_heat
   capacity:
     invest: true
     max_energy: 1000 MWh
   id: deposito_red_calor
   type: storage
-  bus: grupo_heat_lt_1
+  bus: grupo_heat_lt_2
 - technology: biomass_boiler
   capacity:
     invest: true
-    max: 100 MW
-  id: caldera_biomasa_industria
+    max: 100.0 MW
+  entity: industrial
+  id: caldera_biomasa_industrial
   type: boiler
   input: bus_biomasa
-  output: bus_industria_heat_lt
+  output: bus_industrial_heat_lt
 - technology: hp_industrial
   cop: 2.5
   capacity:
     invest: true
-    max: 60 MW
-  id: bdc_industria
+    max: 60.0 MW
+  entity: industrial
+  id: bdc_industrial
   type: heat_pump
-  input: grupo_electricity_2
-  output: bus_industria_heat_lt
+  input: bus_electricidad
+  output: bus_industrial_heat_lt
 - technology: li_ion
   capacity:
     invest: true
     max_energy: 1000 MWh
   id: bateria_comunitaria
   type: storage
-  bus: grupo_electricity_2
+  bus: bus_electricidad

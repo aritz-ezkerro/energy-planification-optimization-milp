@@ -2,7 +2,6 @@ schema_version: 2
 name: Gorbeialdea
 description: Proyecto de ejemplo con la situación actual y cuatro relatos a 2050
 lifetime: 25.0 a
-scale: district
 catalog: default
 reference_scenario: actual
 scenarios:

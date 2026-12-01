@@ -2,115 +2,266 @@ order:
   tech:
   - red_compra
   - suministro_gas_natural
-  - caldera_domestico_gas_natural
+  - caldera_unifamiliar_gas_natural
   - suministro_gasoleo_c
-  - caldera_domestico_gasoleo_c
+  - caldera_unifamiliar_gasoleo_c
   - suministro_glp
-  - caldera_domestico_glp
+  - caldera_unifamiliar_glp
   - suministro_lena
-  - caldera_domestico_lena
-  - caldera_servicios_gas_natural
-  - caldera_servicios_gasoleo_c
-  - caldera_servicios_glp
-  - caldera_industria_gas_natural
+  - caldera_unifamiliar_lena
+  - caldera_multifamiliar_gas_natural
+  - caldera_multifamiliar_gasoleo_c
+  - caldera_multifamiliar_glp
+  - caldera_multifamiliar_lena
+  - caldera_oficina_gas_natural
+  - caldera_oficina_gasoleo_c
+  - caldera_oficina_glp
+  - caldera_docencia_gas_natural
+  - caldera_docencia_gasoleo_c
+  - caldera_docencia_glp
+  - caldera_restaurante_gas_natural
+  - caldera_restaurante_gasoleo_c
+  - caldera_restaurante_glp
+  - caldera_residencia_gas_natural
+  - caldera_residencia_gasoleo_c
+  - caldera_residencia_glp
+  - caldera_comercio_gas_natural
+  - caldera_comercio_gasoleo_c
+  - caldera_comercio_glp
+  - caldera_hotel_gas_natural
+  - caldera_hotel_gasoleo_c
+  - caldera_hotel_glp
+  - caldera_salud_gas_natural
+  - caldera_salud_gasoleo_c
+  - caldera_salud_glp
+  - caldera_industrial_gas_natural
   - suministro_gasoleo_a
   - suministro_gasolina
   bus:
-  - grupo_electricity_2
-  - bus_domestico_gas_natural_heat_lt
-  - bus_domestico_gasoleo_c_heat_lt
-  - bus_domestico_glp_heat_lt
-  - bus_domestico_lena_heat_lt
-  - bus_servicios_gas_natural_heat_lt
-  - bus_servicios_gasoleo_c_heat_lt
-  - bus_servicios_glp_heat_lt
-  - bus_industria_gas_natural_heat_lt
+  - bus_electricidad
+  - bus_unifamiliar_heat_lt_gas_natural
+  - bus_unifamiliar_heat_lt_gasoleo_c
+  - bus_unifamiliar_heat_lt_glp
+  - bus_unifamiliar_heat_lt_lena
+  - bus_multifamiliar_heat_lt_gas_natural
+  - bus_multifamiliar_heat_lt_gasoleo_c
+  - bus_multifamiliar_heat_lt_glp
+  - bus_multifamiliar_heat_lt_lena
+  - bus_oficina_heat_lt_gas_natural
+  - bus_oficina_heat_lt_gasoleo_c
+  - bus_oficina_heat_lt_glp
+  - bus_docencia_heat_lt_gas_natural
+  - bus_docencia_heat_lt_gasoleo_c
+  - bus_docencia_heat_lt_glp
+  - bus_restaurante_heat_lt_gas_natural
+  - bus_restaurante_heat_lt_gasoleo_c
+  - bus_restaurante_heat_lt_glp
+  - bus_residencia_heat_lt_gas_natural
+  - bus_residencia_heat_lt_gasoleo_c
+  - bus_residencia_heat_lt_glp
+  - bus_comercio_heat_lt_gas_natural
+  - bus_comercio_heat_lt_gasoleo_c
+  - bus_comercio_heat_lt_glp
+  - bus_hotel_heat_lt_gas_natural
+  - bus_hotel_heat_lt_gasoleo_c
+  - bus_hotel_heat_lt_glp
+  - bus_salud_heat_lt_gas_natural
+  - bus_salud_heat_lt_gasoleo_c
+  - bus_salud_heat_lt_glp
+  - bus_industrial_heat_lt_gas_natural
   - grupo_natural_gas_1
-  - bus_turismos_y_motos_gasolina_natural_gas
+  - bus_ligero_natural_gas_gasolina
   - bus_gas_natural
   - bus_gasoleo_c
   - bus_glp
   - bus_lena
   load:
-  - dem_domestico_electricidad
-  - dem_servicios_electricidad
-  - dem_industria_electricidad
-  - dem_domestico_gas_natural_calefaccion
-  - dem_domestico_gas_natural_acs
-  - dem_domestico_gasoleo_c_calefaccion
-  - dem_domestico_gasoleo_c_acs
-  - dem_domestico_glp_calefaccion
-  - dem_domestico_glp_acs
-  - dem_domestico_lena_calefaccion
-  - dem_servicios_gas_natural_calefaccion
-  - dem_servicios_gas_natural_acs
-  - dem_servicios_gasoleo_c_calefaccion
-  - dem_servicios_gasoleo_c_acs
-  - dem_servicios_glp_calefaccion
-  - dem_servicios_glp_acs
-  - dem_industria_gas_natural_calor_de_proceso
-  - dem_turismos_diesel_combustible
-  - dem_turismos_y_motos_gasolina_combustible
-  - dem_furgonetas_y_camiones_diesel_combustible
+  - dem_unifamiliar_electricidad
+  - dem_unifamiliar_calefaccion_gas_natural
+  - dem_unifamiliar_acs_gas_natural
+  - dem_unifamiliar_calefaccion_gasoleo_c
+  - dem_unifamiliar_acs_gasoleo_c
+  - dem_unifamiliar_calefaccion_glp
+  - dem_unifamiliar_acs_glp
+  - dem_unifamiliar_calefaccion_lena
+  - dem_multifamiliar_electricidad
+  - dem_multifamiliar_calefaccion_gas_natural
+  - dem_multifamiliar_acs_gas_natural
+  - dem_multifamiliar_calefaccion_gasoleo_c
+  - dem_multifamiliar_acs_gasoleo_c
+  - dem_multifamiliar_calefaccion_glp
+  - dem_multifamiliar_acs_glp
+  - dem_multifamiliar_calefaccion_lena
+  - dem_oficina_electricidad
+  - dem_oficina_calefaccion_gas_natural
+  - dem_oficina_acs_gas_natural
+  - dem_oficina_calefaccion_gasoleo_c
+  - dem_oficina_acs_gasoleo_c
+  - dem_oficina_calefaccion_glp
+  - dem_oficina_acs_glp
+  - dem_docencia_electricidad
+  - dem_docencia_calefaccion_gas_natural
+  - dem_docencia_acs_gas_natural
+  - dem_docencia_calefaccion_gasoleo_c
+  - dem_docencia_acs_gasoleo_c
+  - dem_docencia_calefaccion_glp
+  - dem_docencia_acs_glp
+  - dem_restaurante_electricidad
+  - dem_restaurante_calefaccion_gas_natural
+  - dem_restaurante_acs_gas_natural
+  - dem_restaurante_calefaccion_gasoleo_c
+  - dem_restaurante_acs_gasoleo_c
+  - dem_restaurante_calefaccion_glp
+  - dem_restaurante_acs_glp
+  - dem_residencia_electricidad
+  - dem_residencia_calefaccion_gas_natural
+  - dem_residencia_acs_gas_natural
+  - dem_residencia_calefaccion_gasoleo_c
+  - dem_residencia_acs_gasoleo_c
+  - dem_residencia_calefaccion_glp
+  - dem_residencia_acs_glp
+  - dem_comercio_electricidad
+  - dem_comercio_calefaccion_gas_natural
+  - dem_comercio_acs_gas_natural
+  - dem_comercio_calefaccion_gasoleo_c
+  - dem_comercio_acs_gasoleo_c
+  - dem_comercio_calefaccion_glp
+  - dem_comercio_acs_glp
+  - dem_hotel_electricidad
+  - dem_hotel_calefaccion_gas_natural
+  - dem_hotel_acs_gas_natural
+  - dem_hotel_calefaccion_gasoleo_c
+  - dem_hotel_acs_gasoleo_c
+  - dem_hotel_calefaccion_glp
+  - dem_hotel_acs_glp
+  - dem_salud_electricidad
+  - dem_salud_calefaccion_gas_natural
+  - dem_salud_acs_gas_natural
+  - dem_salud_calefaccion_gasoleo_c
+  - dem_salud_acs_gasoleo_c
+  - dem_salud_calefaccion_glp
+  - dem_salud_acs_glp
+  - dem_industrial_electricidad
+  - dem_industrial_calor_de_proceso_gas_natural
+  - dem_ligero_gasoleo_a
+  - dem_ligero_gasolina
+  - dem_pesado_gasoleo_a
 groups:
-  grupo_electricity_2:
-    members:
-    - id: bus_domestico_electricity
-      carrier: electricity
-    - id: bus_servicios_electricity
-      carrier: electricity
-    - id: bus_industria_electricity
-      carrier: electricity
-    links:
-      dem_domestico_electricidad:
-        bus: bus_domestico_electricity
-      dem_servicios_electricidad:
-        bus: bus_servicios_electricity
-      dem_industria_electricidad:
-        bus: bus_industria_electricity
   grupo_natural_gas_1:
     members:
-    - id: bus_turismos_diesel_natural_gas
+    - id: bus_ligero_natural_gas_gasoleo_a
       carrier: natural_gas
-    - id: bus_furgonetas_y_camiones_diesel_natural_gas
+    - id: bus_pesado_natural_gas_gasoleo_a
       carrier: natural_gas
     links:
-      dem_turismos_diesel_combustible:
-        bus: bus_turismos_diesel_natural_gas
-      dem_furgonetas_y_camiones_diesel_combustible:
-        bus: bus_furgonetas_y_camiones_diesel_natural_gas
+      dem_ligero_gasoleo_a:
+        bus: bus_ligero_natural_gas_gasoleo_a
+      dem_pesado_gasoleo_a:
+        bus: bus_pesado_natural_gas_gasoleo_a
 consumptions:
-- dem_domestico_electricidad
-- dem_servicios_electricidad
-- dem_industria_electricidad
-- dem_domestico_gas_natural_calefaccion
-- dem_domestico_gas_natural_acs
-- dem_domestico_gasoleo_c_calefaccion
-- dem_domestico_gasoleo_c_acs
-- dem_domestico_glp_calefaccion
-- dem_domestico_glp_acs
-- dem_domestico_lena_calefaccion
-- dem_servicios_gas_natural_calefaccion
-- dem_servicios_gas_natural_acs
-- dem_servicios_gasoleo_c_calefaccion
-- dem_servicios_gasoleo_c_acs
-- dem_servicios_glp_calefaccion
-- dem_servicios_glp_acs
-- dem_industria_gas_natural_calor_de_proceso
-- dem_turismos_diesel_combustible
-- dem_turismos_y_motos_gasolina_combustible
-- dem_furgonetas_y_camiones_diesel_combustible
+- dem_unifamiliar_electricidad
+- dem_unifamiliar_calefaccion_gas_natural
+- dem_unifamiliar_acs_gas_natural
+- dem_unifamiliar_calefaccion_gasoleo_c
+- dem_unifamiliar_acs_gasoleo_c
+- dem_unifamiliar_calefaccion_glp
+- dem_unifamiliar_acs_glp
+- dem_unifamiliar_calefaccion_lena
+- dem_multifamiliar_electricidad
+- dem_multifamiliar_calefaccion_gas_natural
+- dem_multifamiliar_acs_gas_natural
+- dem_multifamiliar_calefaccion_gasoleo_c
+- dem_multifamiliar_acs_gasoleo_c
+- dem_multifamiliar_calefaccion_glp
+- dem_multifamiliar_acs_glp
+- dem_multifamiliar_calefaccion_lena
+- dem_oficina_electricidad
+- dem_oficina_calefaccion_gas_natural
+- dem_oficina_acs_gas_natural
+- dem_oficina_calefaccion_gasoleo_c
+- dem_oficina_acs_gasoleo_c
+- dem_oficina_calefaccion_glp
+- dem_oficina_acs_glp
+- dem_docencia_electricidad
+- dem_docencia_calefaccion_gas_natural
+- dem_docencia_acs_gas_natural
+- dem_docencia_calefaccion_gasoleo_c
+- dem_docencia_acs_gasoleo_c
+- dem_docencia_calefaccion_glp
+- dem_docencia_acs_glp
+- dem_restaurante_electricidad
+- dem_restaurante_calefaccion_gas_natural
+- dem_restaurante_acs_gas_natural
+- dem_restaurante_calefaccion_gasoleo_c
+- dem_restaurante_acs_gasoleo_c
+- dem_restaurante_calefaccion_glp
+- dem_restaurante_acs_glp
+- dem_residencia_electricidad
+- dem_residencia_calefaccion_gas_natural
+- dem_residencia_acs_gas_natural
+- dem_residencia_calefaccion_gasoleo_c
+- dem_residencia_acs_gasoleo_c
+- dem_residencia_calefaccion_glp
+- dem_residencia_acs_glp
+- dem_comercio_electricidad
+- dem_comercio_calefaccion_gas_natural
+- dem_comercio_acs_gas_natural
+- dem_comercio_calefaccion_gasoleo_c
+- dem_comercio_acs_gasoleo_c
+- dem_comercio_calefaccion_glp
+- dem_comercio_acs_glp
+- dem_hotel_electricidad
+- dem_hotel_calefaccion_gas_natural
+- dem_hotel_acs_gas_natural
+- dem_hotel_calefaccion_gasoleo_c
+- dem_hotel_acs_gasoleo_c
+- dem_hotel_calefaccion_glp
+- dem_hotel_acs_glp
+- dem_salud_electricidad
+- dem_salud_calefaccion_gas_natural
+- dem_salud_acs_gas_natural
+- dem_salud_calefaccion_gasoleo_c
+- dem_salud_acs_gasoleo_c
+- dem_salud_calefaccion_glp
+- dem_salud_acs_glp
+- dem_industrial_electricidad
+- dem_industrial_calor_de_proceso_gas_natural
+- dem_ligero_gasoleo_a
+- dem_ligero_gasolina
+- dem_pesado_gasoleo_a
 labels:
-  bus_domestico_gas_natural_heat_lt: Doméstico Gas natural · calor
-  bus_domestico_gasoleo_c_heat_lt: Doméstico Gasóleo C · calor
-  bus_domestico_glp_heat_lt: Doméstico GLP · calor
-  bus_domestico_lena_heat_lt: Doméstico Leña · calor
-  bus_servicios_gas_natural_heat_lt: Servicios Gas natural · calor
-  bus_servicios_gasoleo_c_heat_lt: Servicios Gasóleo C · calor
-  bus_servicios_glp_heat_lt: Servicios GLP · calor
-  bus_industria_gas_natural_heat_lt: Industria Gas natural · calor
-  bus_turismos_y_motos_gasolina_natural_gas: Gasolina
-  grupo_electricity_2: Electricidad
+  bus_electricidad: Electricidad (red común)
+  bus_unifamiliar_heat_lt_gas_natural: Unifamiliar · calor · Gas natural
+  bus_unifamiliar_heat_lt_gasoleo_c: Unifamiliar · calor · Gasóleo C
+  bus_unifamiliar_heat_lt_glp: Unifamiliar · calor · GLP
+  bus_unifamiliar_heat_lt_lena: Unifamiliar · calor · Leña
+  bus_multifamiliar_heat_lt_gas_natural: Multifamiliar · calor · Gas natural
+  bus_multifamiliar_heat_lt_gasoleo_c: Multifamiliar · calor · Gasóleo C
+  bus_multifamiliar_heat_lt_glp: Multifamiliar · calor · GLP
+  bus_multifamiliar_heat_lt_lena: Multifamiliar · calor · Leña
+  bus_oficina_heat_lt_gas_natural: Oficina · calor · Gas natural
+  bus_oficina_heat_lt_gasoleo_c: Oficina · calor · Gasóleo C
+  bus_oficina_heat_lt_glp: Oficina · calor · GLP
+  bus_docencia_heat_lt_gas_natural: Docencia · calor · Gas natural
+  bus_docencia_heat_lt_gasoleo_c: Docencia · calor · Gasóleo C
+  bus_docencia_heat_lt_glp: Docencia · calor · GLP
+  bus_restaurante_heat_lt_gas_natural: Restaurante · calor · Gas natural
+  bus_restaurante_heat_lt_gasoleo_c: Restaurante · calor · Gasóleo C
+  bus_restaurante_heat_lt_glp: Restaurante · calor · GLP
+  bus_residencia_heat_lt_gas_natural: Residencia · calor · Gas natural
+  bus_residencia_heat_lt_gasoleo_c: Residencia · calor · Gasóleo C
+  bus_residencia_heat_lt_glp: Residencia · calor · GLP
+  bus_comercio_heat_lt_gas_natural: Comercio · calor · Gas natural
+  bus_comercio_heat_lt_gasoleo_c: Comercio · calor · Gasóleo C
+  bus_comercio_heat_lt_glp: Comercio · calor · GLP
+  bus_hotel_heat_lt_gas_natural: Hotel · calor · Gas natural
+  bus_hotel_heat_lt_gasoleo_c: Hotel · calor · Gasóleo C
+  bus_hotel_heat_lt_glp: Hotel · calor · GLP
+  bus_salud_heat_lt_gas_natural: Salud · calor · Gas natural
+  bus_salud_heat_lt_gasoleo_c: Salud · calor · Gasóleo C
+  bus_salud_heat_lt_glp: Salud · calor · GLP
+  bus_industrial_heat_lt_gas_natural: Industrial · calor · Gas natural
+  bus_ligero_natural_gas_gasolina: Gasolina
   bus_gas_natural: Gas natural
   bus_gasoleo_c: Gasóleo C
   bus_glp: GLP

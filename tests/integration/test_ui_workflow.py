@@ -73,6 +73,8 @@ def test_create_a_new_project(projects_dir: Path) -> None:
 def test_reference_project_is_copied(projects_dir: Path) -> None:
     root = api.create_from_reference(projects_dir, "community", name="Comunidad Sur")
     assert root.name == "comunidad_sur"
+    entities = api.load_consumptions(api.scenario_file(root, "actual")).entities
+    assert entities[0].sector == "domestico"
     copy = api.create_from_reference(projects_dir, str(root), name="Copia")
     raw = api.load_scenario_raw(api.scenario_file(copy, "actual"))
     raw["description"] = "cambiada"

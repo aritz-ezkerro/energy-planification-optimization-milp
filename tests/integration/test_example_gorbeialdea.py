@@ -60,7 +60,44 @@ def test_build_gorbeialdea(tmp_path: Path) -> None:
     r4 = api.load_scenario_raw(api.scenario_file(root, "r4"))
     components = {c["id"]: c for c in r4["components"]}
     assert components["bateria_respaldo"]["capacity"]["min_energy"] == "84 MWh"
-    assert "existing" in components["caldera_industria_gas_natural"]["capacity"]
+    assert "existing" in components["caldera_industrial_gas_natural"]["capacity"]
     assert r4["constraints"]["min_self_sufficiency"] == 0.4
+
+    table = api.consumption_table(api.load_consumptions(api.scenario_file(root, "actual")))
+    heat = (
+        table[table["carrier"] == "heat_lt"]
+        .groupby(["sector", "circuit"])["annual_total_MWh"]
+        .sum()
+    )
+    assert heat["domestico", "Gas natural"] == pytest.approx(4573, rel=1e-5)
+    assert heat["servicios", "Gasóleo C"] == pytest.approx(5817, rel=1e-5)
+    assert heat["industria", "Gas natural"] == pytest.approx(54283, rel=1e-5)
+    units = table.drop_duplicates("entity_id").set_index("entity_id")["units"]
+    assert units["unifamiliar"] == 3880 and units["industrial"] == 1050
+    for sid in ("r1", "r4"):
+        comps = api.load_scenario_raw(api.scenario_file(root, sid))["components"]
+        roof = [c for c in comps if c.get("technology") == "pv_rooftop"]
+        assert all(c.get("entity") for c in roof)
+        total = sum(float(c["capacity"]["max"].split()[0]) for c in roof)
+        assert total == pytest.approx(80.0, rel=1e-3)
+    r1 = {c["id"]: c for c in api.load_scenario_raw(api.scenario_file(root, "r1"))["components"]}
+    domestic = ("bdc_unifamiliar", "bdc_multifamiliar")
+    assert sum(float(r1[i]["capacity"]["max"].split()[0]) for i in domestic) == pytest.approx(60.0)
+    for cid, comp in r1.items():
+        if comp["type"] in ("storage", "grid_import", "grid_export", "commodity", "chp"):
+            assert "entity" not in comp, cid
+    assert _script().analytic_current_co2(_script().load_assumptions()) == pytest.approx(
+        87255, abs=1
+    )
     with pytest.raises(FileExistsError):
         _script().build(tmp_path)
+
+
+@pytest.mark.solver
+@pytest.mark.slow
+def test_gorbeialdea_current_emissions(tmp_path: Path) -> None:
+    """Today's scenario emits the same as before the split by building type."""
+    root = _script().build(tmp_path)
+    summary = api.run_scenario(api.scenario_file(root, "actual"))
+    assert str(summary.status) == "succeeded", summary.message
+    assert summary.kpis["K-CO2"]["annualised_t_per_a"] == pytest.approx(87255, rel=1e-3)

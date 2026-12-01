@@ -234,6 +234,12 @@ REFERENCE_PROJECTS: list[tuple[str, str, str]] = [
         "Distrito con FV, bomba de calor, enfriadora, baterías y depósito térmico.",
     ),
 ]
+#: Sector and building type given to the entities of each reference project (v0.3).
+REFERENCE_SECTORS: dict[str, tuple[str, str]] = {
+    "community": ("domestico", "multifamiliar"),
+    "building": ("servicios", "oficina"),
+    "district": ("servicios", "otro"),
+}
 
 
 def create_from_reference(

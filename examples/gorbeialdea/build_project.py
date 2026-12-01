@@ -14,6 +14,7 @@ import argparse
 import logging
 import math
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ import pandas as pd
 import yaml
 
 from milp_energy import api
+from milp_energy.scenarios import consumptions as cs
 from milp_energy.scenarios import diagram as dg
 
 log = logging.getLogger("gorbeialdea")
@@ -30,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 SCENARIOS = ("actual", "r1", "r2", "r3", "r4")
 SECTOR_NAMES = {"domestico": "Doméstico", "servicios": "Servicios", "industria": "Industria"}
 BUILDINGS = ("domestico", "servicios")
-TRANSPORT_NAMES = {"ligero": "Transporte ligero", "pesado": "Transporte pesado"}
+TRANSPORT_NAMES = {"ligero": "Ligero", "pesado": "Pesado"}
 
 
 def load_assumptions() -> dict[str, Any]:
@@ -66,85 +68,168 @@ def series_csv(a: dict[str, Any]) -> bytes:
 
 # --- consumptions ------------------------------------------------------------------------------
 
+#: Name and profile suffix of each heat use (``reparto_calor``).
+USES = {"calefaccion": "Calefacción", "acs": "ACS", "proceso": "Calor de proceso"}
 
-def _consumption(name: str, carrier: str, mwh: float, profile: str) -> dict[str, Any]:
-    return {
+
+def _round(mwh: float) -> str:
+    return f"{round(mwh, 6)} MWh"
+
+
+def _consumption(
+    name: str, carrier: str, mwh: float, profile: str, circuit: str | None = None
+) -> dict[str, Any]:
+    """One consumption; ``mwh`` is the annual energy of ONE unit of its entity."""
+    data = {
         "id": api.slug(name),
         "name": name,
         "carrier": carrier,
-        "annual": f"{round(mwh, 3)} MWh",
+        "annual": _round(mwh),
         "profile": profile,
+    }
+    if circuit is not None:
+        data["circuit"] = circuit
+    return data
+
+
+def profile(curves: str, use: str) -> str:
+    """Profile of a use (``electricidad``, ``calefaccion``, ``acs``) for the curves of a type."""
+    return "industria" if curves == "industria" else f"{curves}_{use}"
+
+
+def building_types(a: dict[str, Any], sector: str) -> dict[str, dict[str, Any]]:
+    return {k: t for k, t in a["tipos_edificio"].items() if t["sector"] == sector}
+
+
+def type_shares(a: dict[str, Any], sector: str) -> dict[str, float]:
+    """Share of each building type of a sector in its demand: by m² of roof (SUPUESTO)."""
+    types = building_types(a, sector)
+    total = sum(float(t["cubierta_m2"]) for t in types.values())
+    return {k: float(t["cubierta_m2"]) / total for k, t in types.items()}
+
+
+def _type_entity(key: str, t: dict[str, Any], consumptions: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "id": key,
+        "name": t["nombre"],
+        "sector": t["sector"],
+        "building_type": key,
+        "units": int(t["edificios"]),
+        "roof_area_m2": f"{t['cubierta_m2']} m**2",
+        "consumptions": consumptions,
     }
 
 
-def _entity(name: str, consumptions: list[dict[str, Any]]) -> dict[str, Any]:
-    return {"id": api.slug(name), "name": name, "consumptions": consumptions}
+def _transport_entity(cell: str, consumptions: list[dict[str, Any]]) -> dict[str, Any]:
+    name = TRANSPORT_NAMES[cell]
+    return {
+        "id": api.slug(name),
+        "name": name,
+        "sector": "transporte",
+        "units": 1,
+        "consumptions": consumptions,
+    }
 
 
-def heat_entity_name(a: dict[str, Any], sector: str, fuel: str) -> str:
-    return f"{SECTOR_NAMES[sector]} {a['suministros'][fuel]['nombre']}"
+def _heat_uses(a: dict[str, Any], sector: str, fuel: str) -> dict[str, float]:
+    """Share of each heat use of a fuel; wood heat is space heating only."""
+    shares: dict[str, float] = a["demanda_actual"]["reparto_calor"][sector]
+    return {"calefaccion": 1.0} if fuel == "lena" else shares
 
 
 def current_consumptions(a: dict[str, Any]) -> dict[str, Any]:
-    """Today: one heat entity (and heat bus) per sector and fuel."""
+    """Today: one entity per building type, with one heat circuit per fuel, and transport."""
     d = a["demanda_actual"]
     entities = []
-    for sector, e in d["electricidad"].items():
-        c = _consumption("Electricidad", "electricity", e["MWh"], e["perfil"])
-        entities.append(_entity(SECTOR_NAMES[sector], [c]))
-    for sector, fuels in d["calor"].items():
-        for fuel, mwh in fuels.items():
-            shares = d["perfiles_calor"]["lena" if fuel == "lena" else sector]
-            heat = [
-                _consumption(name, "heat_lt", mwh * share, profile)
-                for name, (share, profile) in shares.items()
+    for sector in SECTOR_NAMES:
+        for key, share in type_shares(a, sector).items():
+            t = a["tipos_edificio"][key]
+            n = int(t["edificios"])
+            el = d["electricidad"][sector] * share / n
+            items = [
+                _consumption(
+                    "Electricidad", "electricity", el, profile(t["curvas"], "electricidad")
+                )
             ]
-            entities.append(_entity(heat_entity_name(a, sector, fuel), heat))
-    for t in d["transporte"].values():
-        c = _consumption("Combustible", "natural_gas", t["MWh"], t["perfil"])
-        entities.append(_entity(t["nombre"], [c]))
+            for fuel, mwh in d["calor"][sector].items():
+                fuel_name = a["suministros"][fuel]["nombre"]
+                for use, part in _heat_uses(a, sector, fuel).items():
+                    name = f"{USES[use]} {fuel_name}"
+                    per_building = mwh * part * share / n
+                    curve = profile(t["curvas"], use)
+                    items.append(_consumption(name, "heat_lt", per_building, curve, fuel_name))
+            entities.append(_type_entity(key, t, items))
+    for cell in TRANSPORT_NAMES:
+        items = []
+        for t in d["transporte"].values():
+            if t["celda"] != cell:
+                continue
+            fuel_name = a["suministros"][t["combustible"]]["nombre"]
+            items.append(_consumption(fuel_name, "natural_gas", t["MWh"], t["perfil"], fuel_name))
+        entities.append(_transport_entity(cell, items))
     return {"entities": entities}
 
 
 def future_consumptions(a: dict[str, Any], sid: str) -> dict[str, Any]:
-    """2050: one entity per sector and the transport split into electricity and fuel."""
+    """2050: one entity per building type (one heat bus each) and transport split into
+    electricity and fuel."""
     d = a["demanda_actual"]
     sc = a["escenarios_2050"][sid]
     entities = []
-    for sector, e in d["electricidad"].items():
+    for sector in SECTOR_NAMES:
         building = sector in BUILDINGS
         f_el = 1.0 - (sc.get("reduccion_electricidad_edificios", 0.0) if building else 0.0)
         f_heat = 1.0 - (sc.get("reduccion_calor_edificios", 0.0) if building else 0.0)
-        consumptions = [_consumption("Electricidad", "electricity", e["MWh"] * f_el, e["perfil"])]
         fuels = d["calor"][sector]
         regular = sum(v for k, v in fuels.items() if k != "lena")
         wood = fuels.get("lena", 0.0)  # wood heat is space heating only
-        for name, (share, profile) in d["perfiles_calor"][sector].items():
-            extra = wood if name == "Calefacción" else 0.0
-            mwh = (regular * share + extra) * f_heat
-            consumptions.append(_consumption(name, "heat_lt", mwh, profile))
-        entities.append(_entity(SECTOR_NAMES[sector], consumptions))
-    for group, group_name in TRANSPORT_NAMES.items():
-        items = [t for t in d["transporte"].values() if t["grupo"] == group]
-        activity = sum(t["MWh"] for t in items)
-        share = sc["cuota_electrica"][group]
-        ratio = a["transporte_2050"]["consumo_electrico_relativo"][group]
-        profile = items[0]["perfil"]
-        consumptions = [
-            _consumption("Electricidad", "electricity", activity * share * ratio, profile)
-        ]
+        for key, share in type_shares(a, sector).items():
+            t = a["tipos_edificio"][key]
+            n = int(t["edificios"])
+            el = d["electricidad"][sector] * f_el * share / n
+            items = [
+                _consumption(
+                    "Electricidad", "electricity", el, profile(t["curvas"], "electricidad")
+                )
+            ]
+            for use, part in d["reparto_calor"][sector].items():
+                extra = wood if use == "calefaccion" else 0.0
+                mwh = (regular * part + extra) * f_heat * share / n
+                items.append(_consumption(USES[use], "heat_lt", mwh, profile(t["curvas"], use)))
+            entities.append(_type_entity(key, t, items))
+    for cell in TRANSPORT_NAMES:
+        group = [t for t in d["transporte"].values() if t["celda"] == cell]
+        activity = sum(t["MWh"] for t in group)
+        share = sc["cuota_electrica"][cell]
+        ratio = a["transporte_2050"]["consumo_electrico_relativo"][cell]
+        curve = group[0]["perfil"]
+        items = [_consumption("Electricidad", "electricity", activity * share * ratio, curve)]
         if share < 1.0:
             fuel = activity * (1.0 - share)
-            consumptions.append(_consumption("Combustible", "natural_gas", fuel, profile))
-        entities.append(_entity(group_name, consumptions))
+            items.append(_consumption("Combustible", "natural_gas", fuel, curve))
+        entities.append(_transport_entity(cell, items))
     return {"entities": entities}
 
 
 # --- design ------------------------------------------------------------------------------------
 
 
-def entity_bus(entity_name: str, carrier: str) -> str:
-    return f"bus_{api.slug(entity_name)}_{carrier}"
+def split_limit(total_mw: float, peaks: Mapping[str, float]) -> dict[str, float]:
+    """Share a sector limit among its cells in proportion to their heat peak (same sum)."""
+    keys = list(peaks)
+    weight = sum(peaks.values())
+    out: dict[str, float] = {}
+    for key in keys[:-1]:
+        out[key] = round(total_mw * peaks[key] / weight, 6)
+    out[keys[-1]] = round(total_mw - sum(out.values()), 6)
+    return out
+
+
+def _mw(text: str) -> float:
+    value, unit = str(text).split()
+    if unit != "MW":
+        raise ValueError(f"expected a limit in MW, got '{text}'")
+    return float(value)
 
 
 class Design:
@@ -155,10 +240,52 @@ class Design:
         own = a.get("maximos_por_escenario", {}).get(scenario.stem, {})
         self.a = {**a, "maximos": {**a["maximos"], **own}}
         self.d = api.load_diagram(scenario)
+        self.spec = api.load_consumptions(scenario)
+        raw = api.load_scenario_raw(scenario)
+        self.series = api.load_timeseries_file(scenario.parent.parent / raw["timeseries"]).data
 
-    def _add(self, preset: str, block_id: str, data: dict[str, Any]) -> None:
+    # -- cells --
+
+    def cells(self, sector: str) -> list[str]:
+        return [e.id for e in self.spec.entities if str(e.sector) == sector]
+
+    def demand_bus(self, entity_id: str, consumption_id: str) -> str:
+        entity = self.spec.entity(entity_id)
+        assert entity is not None
+        consumption = next(c for c in entity.consumptions if c.id == consumption_id)
+        return str(self.d.block(cs.demand_id(entity, consumption)).data["bus"])
+
+    def heat_bus(self, entity_id: str) -> str:
+        """The one heat bus of a cell (2050 scenarios)."""
+        entity = self.spec.entity(entity_id)
+        assert entity is not None
+        heat = [c for c in entity.consumptions if str(c.carrier) == "heat_lt"]
+        return self.demand_bus(entity_id, heat[0].id)
+
+    def heat_peak(self, entity_id: str, circuit: str | None = None) -> float:
+        """Hourly peak (MW) of the heat demands of a cell, or of one of its circuits."""
+        entity = self.spec.entity(entity_id)
+        assert entity is not None
+        columns = [
+            cs.demand_id(entity, c)
+            for c in entity.consumptions
+            if str(c.carrier) == "heat_lt" and (circuit is None or c.circuit == circuit)
+        ]
+        return float(self.series[columns].sum(axis=1).max())
+
+    def sector_limits(self, sector: str, maximum: str) -> dict[str, float]:
+        """A limit of ``maximos`` per sector, shared among its cells (:func:`split_limit`)."""
+        peaks = {e: self.heat_peak(e) for e in self.cells(sector)}
+        return split_limit(_mw(self.a["maximos"][maximum]), peaks)
+
+    # -- blocks --
+
+    def _add(
+        self, preset: str, block_id: str, data: dict[str, Any], entity: str | None = None
+    ) -> None:
         self.d, new = dg.add_block(self.d, preset)
-        self.d = dg.update_block(self.d, new, {**data, "id": block_id})
+        tag = {} if entity is None else {"entity": entity}
+        self.d = dg.update_block(self.d, new, {**data, **tag, "id": block_id})
 
     def _link(self, source: str, target: str) -> None:
         self.d = dg.connect(self.d, source, target)
@@ -176,6 +303,11 @@ class Design:
             self.d.labels.pop(other, None)
             self.d, group = dg.merge_buses(self.d, other, group)
         self.d.labels[group] = label
+        return group
+
+    def heat_network(self, entity_ids: list[str], label: str) -> str:
+        """Join the heat buses of several cells into a common heat network."""
+        self.d, group = api.connect_heat_network(self.scenario, self.d, entity_ids, label)
         return group
 
     def grid(self, bus: str, *, export: bool) -> None:
@@ -215,42 +347,78 @@ class Design:
         self._add("pv", block_id, data)
         self._link(block_id, bus)
 
+    def roof_pv(self, entity_id: str, bus: str) -> None:
+        """Roof PV of a cell, limited by its roof area (P-ROOF)."""
+        self.d, new = api.add_cell_block(self.scenario, self.d, entity_id, "pv", {"bus": bus})
+        data = dict(self.d.block(new).data)
+        self.d = dg.update_block(self.d, new, {**data, "id": f"fv_cubierta_{entity_id}"})
+
     def converter(
-        self, preset: str, block_id: str, tech: str, source: str, target: str, **data: Any
+        self,
+        preset: str,
+        block_id: str,
+        tech: str,
+        source: str,
+        target: str,
+        *,
+        entity: str | None = None,
+        **data: Any,
     ) -> None:
-        self._add(preset, block_id, {"technology": tech, **data})
+        self._add(preset, block_id, {"technology": tech, **data}, entity)
         self._link(source, block_id)
         self._link(block_id, target)
 
-    def invest(self, maximum: str) -> dict[str, Any]:
-        return {"invest": True, "max": self.a["maximos"][maximum]}
+    def invest(self, maximum: str | float) -> dict[str, Any]:
+        """Investment up to a key of ``maximos`` or a number of MW."""
+        limit = f"{maximum} MW" if isinstance(maximum, float) else self.a["maximos"][maximum]
+        return {"invest": True, "max": limit}
 
-    def heat_pump(self, block_id: str, el: str, heat: str, *, industrial: bool = False) -> None:
+    def heat_pump(
+        self,
+        block_id: str,
+        el: str,
+        heat: str,
+        maximum: str | float,
+        *,
+        industrial: bool = False,
+        entity: str | None = None,
+    ) -> None:
         self.converter(
             "heat_pump",
             block_id,
             "hp_industrial" if industrial else "heat_pump_air_water",
             el,
             heat,
+            entity=entity,
             cop=self.a["cop"]["industria" if industrial else "edificios"],
-            capacity=self.invest("bomba_calor"),
+            capacity=self.invest(maximum),
         )
 
-    def new_boiler(self, block_id: str, tech: str, fuel_bus: str, heat: str) -> None:
-        self.converter("boiler", block_id, tech, fuel_bus, heat, capacity=self.invest("caldera"))
+    def new_boiler(
+        self,
+        block_id: str,
+        tech: str,
+        fuel_bus: str,
+        heat: str,
+        maximum: str | float,
+        *,
+        entity: str | None = None,
+    ) -> None:
+        capacity = self.invest(maximum)
+        self.converter("boiler", block_id, tech, fuel_bus, heat, entity=entity, capacity=capacity)
 
     def existing_boiler(
-        self, block_id: str, fuel: str, fuel_bus: str, heat: str, mw: float
+        self, block_id: str, fuel: str, fuel_bus: str, heat: str, mw: float, *, entity: str
     ) -> None:
         tech = self.a["calderas_existentes"][fuel]["tecnologia"]
         capacity = {"existing": f"{mw:.3f} MW"}
-        self.converter("boiler", block_id, tech, fuel_bus, heat, capacity=capacity)
+        self.converter("boiler", block_id, tech, fuel_bus, heat, entity=entity, capacity=capacity)
 
     def biogas(self, el: str, heat: str) -> None:
-        """Local biogas: a fuel limited in power, burnt in a boiler or a CHP unit."""
+        """Local biogas: a fuel limited in power, burnt in a boiler or a CHP unit (common)."""
         bus = self.bus("bus_biogas", "Biogás")
         self.fuel("suministro_biogas", "biogas", bus)
-        self.new_boiler("caldera_biogas", "biogas_boiler", bus, heat)
+        self.new_boiler("caldera_biogas", "biogas_boiler", bus, heat, "caldera")
         block = "cogeneracion_biogas"
         data = {"technology": "chp_gas_engine", "capacity": self.invest("cogeneracion")}
         self._add("chp", block, data)
@@ -272,134 +440,175 @@ class Design:
             raise RuntimeError(f"{self.scenario.stem}: {validation.errors}")
 
 
+def _fuel_keys(a: dict[str, Any]) -> dict[str, str]:
+    """Fuel name (the circuit of a consumption) -> key of ``suministros``."""
+    return {s["nombre"]: k for k, s in a["suministros"].items()}
+
+
 def design_current(design: Design) -> dict[tuple[str, str], float]:
-    """Today's system; returns the existing boiler capacities {(sector, fuel): MW}."""
+    """Today's system; returns the existing boiler capacities {(entity, fuel): MW}.
+
+    Each cell has one existing boiler per fuel, sized to the peak of its circuit times
+    ``margen_calderas_existentes`` (rounded up to kW). Fuel supplies are common.
+    """
     a = design.a
-    d = a["demanda_actual"]
-    el = design.merge(
-        [entity_bus(SECTOR_NAMES[s], "electricity") for s in d["electricidad"]], "Electricidad"
-    )
-    design.grid(el, export=False)
-
-    raw = api.load_scenario_raw(design.scenario)
-    root = design.scenario.parent.parent
-    series = api.load_timeseries_file(root / raw["timeseries"]).data
+    design.grid(cs.COMMON_ELECTRICITY_BUS, export=False)
+    keys = _fuel_keys(a)
     fuel_buses: dict[str, str] = {}
-    capacities: dict[tuple[str, str], float] = {}
-    for sector, fuels in d["calor"].items():
-        for fuel in fuels:
-            if fuel not in fuel_buses:
-                fuel_buses[fuel] = design.bus(f"bus_{fuel}", a["suministros"][fuel]["nombre"])
-                design.fuel(f"suministro_{fuel}", fuel, fuel_buses[fuel])
-            entity = heat_entity_name(a, sector, fuel)
-            columns = series.filter(regex=f"^dem_{api.slug(entity)}_")
-            peak = float(columns.sum(axis=1).max())
-            mw = math.ceil(peak * a["margen_calderas_existentes"] * 1000) / 1000
-            capacities[sector, fuel] = mw
-            heat = entity_bus(entity, "heat_lt")
-            design.existing_boiler(f"caldera_{sector}_{fuel}", fuel, fuel_buses[fuel], heat, mw)
 
-    transport = d["transporte"].values()
-    for fuel in dict.fromkeys(t["combustible"] for t in transport):
-        buses = [
-            entity_bus(t["nombre"], "natural_gas") for t in transport if t["combustible"] == fuel
-        ]
+    def fuel_bus(fuel: str) -> str:
+        if fuel not in fuel_buses:
+            fuel_buses[fuel] = design.bus(f"bus_{fuel}", a["suministros"][fuel]["nombre"])
+            design.fuel(f"suministro_{fuel}", fuel, fuel_buses[fuel])
+        return fuel_buses[fuel]
+
+    capacities: dict[tuple[str, str], float] = {}
+    for sector in SECTOR_NAMES:
+        for entity_id in design.cells(sector):
+            entity = design.spec.entity(entity_id)
+            assert entity is not None
+            circuits = [c for c in entity.consumptions if str(c.carrier) == "heat_lt"]
+            for circuit in dict.fromkeys(c.circuit for c in circuits if c.circuit):
+                fuel = keys[circuit]
+                peak = design.heat_peak(entity_id, circuit)
+                mw = math.ceil(peak * a["margen_calderas_existentes"] * 1000) / 1000
+                capacities[entity_id, fuel] = mw
+                heat = design.demand_bus(
+                    entity_id, next(c.id for c in circuits if c.circuit == circuit)
+                )
+                block = f"caldera_{entity_id}_{fuel}"
+                design.existing_boiler(block, fuel, fuel_bus(fuel), heat, mw, entity=entity_id)
+
+    transport = design.cells("transporte")
+    by_fuel: dict[str, list[str]] = {}
+    for entity_id in transport:
+        entity = design.spec.entity(entity_id)
+        assert entity is not None
+        for c in entity.consumptions:
+            bus = design.demand_bus(entity_id, c.id)
+            by_fuel.setdefault(keys[str(c.circuit)], []).append(bus)
+    for fuel, buses in by_fuel.items():
         bus = design.merge(buses, a["suministros"][fuel]["nombre"])
         design.fuel(f"suministro_{fuel}", fuel, bus)
     return capacities
 
 
 def design_future(design: Design, sid: str, existing: dict[tuple[str, str], float]) -> None:
-    a = design.a
-    sc = a["escenarios_2050"][sid]
-    names = [*SECTOR_NAMES.values(), *TRANSPORT_NAMES.values()]
-    el = design.merge([entity_bus(n, "electricity") for n in names], "Electricidad")
+    el = cs.COMMON_ELECTRICITY_BUS
     design.grid(el, export=True)
 
     # transport fuel: fossil diesel or HVO, whichever the optimiser prefers
     transport = [
-        entity_bus(name, "natural_gas")
-        for group, name in TRANSPORT_NAMES.items()
-        if sc["cuota_electrica"][group] < 1.0
+        design.demand_bus(e.id, c.id)
+        for e in design.spec.entities
+        for c in e.consumptions
+        if str(e.sector) == "transporte" and str(c.carrier) == "natural_gas"
     ]
     if transport:
         fuel_bus = design.merge(transport, "Gasóleo A / HVO")
         design.fuel("suministro_gasoleo_a", "gasoleo_a", fuel_bus)
         design.fuel("suministro_hvo", "hvo", fuel_bus)
 
-    heat = {s: entity_bus(name, "heat_lt") for s, name in SECTOR_NAMES.items()}
     if sid == "r1":
-        _design_r1(design, el, heat)
+        _design_r1(design, el)
     elif sid == "r2":
-        _design_r2(design, el, heat)
+        _design_r2(design, el)
     elif sid == "r3":
-        _design_r3(design, el, heat)
+        _design_r3(design, el)
     else:
-        _design_r4(design, el, heat, existing)
+        _design_r4(design, el, existing)
 
 
-def _design_r1(design: Design, el: str, heat: dict[str, str]) -> None:
-    design.renewable("fv_cubierta", "pv_rooftop", "pv_cf", "fv_cubierta", el)
+def _building_cells(design: Design) -> list[tuple[str, str]]:
+    """(sector, entity id) of every building cell."""
+    return [(s, e) for s in SECTOR_NAMES for e in design.cells(s)]
+
+
+def _heat_pumps(design: Design, el: str, sectors: tuple[str, ...]) -> None:
+    """A heat pump per cell of ``sectors``; the limit of each sector is shared by peak."""
+    for sector in sectors:
+        industrial = sector == "industria"
+        for entity_id, limit in design.sector_limits(sector, "bomba_calor").items():
+            heat = design.heat_bus(entity_id)
+            design.heat_pump(
+                f"bdc_{entity_id}", el, heat, limit, industrial=industrial, entity=entity_id
+            )
+
+
+def _biomass_boilers(design: Design, biomass: str, sectors: tuple[str, ...]) -> None:
+    for sector in sectors:
+        for entity_id, limit in design.sector_limits(sector, "caldera").items():
+            heat = design.heat_bus(entity_id)
+            block = f"caldera_biomasa_{entity_id}"
+            design.new_boiler(block, "biomass_boiler", biomass, heat, limit, entity=entity_id)
+
+
+def _roof_pv(design: Design, el: str) -> None:
+    for _, entity_id in _building_cells(design):
+        design.roof_pv(entity_id, el)
+
+
+def _design_r1(design: Design, el: str) -> None:
+    _roof_pv(design, el)
     design.renewable("minieolica", "wind_small", "wind_small_cf", "minieolica", el)
     biomass = design.bus("bus_biomasa", "Biomasa")
     design.fuel("suministro_biomasa", "biomasa", biomass)
-    for sector, bus in heat.items():
-        design.heat_pump(f"bdc_{sector}", el, bus, industrial=sector == "industria")
-        design.new_boiler(f"caldera_biomasa_{sector}", "biomass_boiler", biomass, bus)
-    design.biogas(el, heat["domestico"])
+    sectors = tuple(SECTOR_NAMES)
+    _heat_pumps(design, el, sectors)
+    _biomass_boilers(design, biomass, sectors)
+    network = design.heat_network(design.cells("domestico"), "Red de calor biogás")
+    design.biogas(el, network)
     design.storage("bateria", "li_ion", el, "bateria")
 
 
-def _design_r2(design: Design, el: str, heat: dict[str, str]) -> None:
-    design.renewable("fv_cubierta", "pv_rooftop", "pv_cf", "fv_cubierta", el)
+def _design_r2(design: Design, el: str) -> None:
+    _roof_pv(design, el)
     design.renewable("fv_suelo", "pv_ground", "pv_cf", "fv_suelo", el)
     design.renewable("minieolica", "wind_small", "wind_small_cf", "minieolica", el)
-    network = design.merge([heat["domestico"], heat["servicios"]], "Red de calor")
+    cells = design.cells("domestico") + design.cells("servicios")
+    network = design.heat_network(cells, "Red de calor")
     biomass = design.bus("bus_biomasa", "Biomasa")
     design.fuel("suministro_biomasa", "biomasa", biomass)
-    design.new_boiler("caldera_biomasa_central", "biomass_boiler", biomass, network)
-    design.heat_pump("bdc_red_calor", el, network)
+    design.new_boiler("caldera_biomasa_central", "biomass_boiler", biomass, network, "caldera")
+    design.heat_pump("bdc_red_calor", el, network, "bomba_calor")
     design.storage("deposito_red_calor", "water_tank_heat", network, "deposito")
-    industry = heat["industria"]
-    design.new_boiler("caldera_biomasa_industria", "biomass_boiler", biomass, industry)
-    design.heat_pump("bdc_industria", el, industry, industrial=True)
+    _biomass_boilers(design, biomass, ("industria",))
+    _heat_pumps(design, el, ("industria",))
     design.storage("bateria_comunitaria", "li_ion", el, "bateria")
 
 
-def _design_r3(design: Design, el: str, heat: dict[str, str]) -> None:
+def _design_r3(design: Design, el: str) -> None:
     design.renewable("fv_suelo", "pv_ground", "pv_cf", "fv_suelo", el)
     design.renewable("eolica", "wind_large", "wind_cf", "eolica", el)
-    for sector in BUILDINGS:
-        design.heat_pump(f"bdc_{sector}", el, heat[sector])
-    design.heat_pump("bdc_industria", el, heat["industria"], industrial=True)
+    _heat_pumps(design, el, tuple(SECTOR_NAMES))
+    (industrial,) = design.cells("industria")
     design.converter(
         "electric_heater",
-        "resistencia_industria",
+        f"resistencia_{industrial}",
         "electric_heater",
         el,
-        heat["industria"],
+        design.heat_bus(industrial),
+        entity=industrial,
         capacity=design.invest("resistencia"),
     )
-    design.biogas(el, heat["domestico"])
+    network = design.heat_network(design.cells("domestico"), "Red de calor biogás")
+    design.biogas(el, network)
     design.storage("bateria_grande", "li_ion_grande", el, "bateria")
 
 
-def _design_r4(
-    design: Design, el: str, heat: dict[str, str], existing: dict[tuple[str, str], float]
-) -> None:
+def _design_r4(design: Design, el: str, existing: dict[tuple[str, str], float]) -> None:
     a = design.a
-    sc = a["escenarios_2050"]["r4"]
-    design.renewable("fv_cubierta", "pv_rooftop", "pv_cf", "fv_cubierta", el)
-    for sector, bus in heat.items():
-        design.heat_pump(f"bdc_{sector}", el, bus, industrial=sector == "industria")
+    _roof_pv(design, el)
+    _heat_pumps(design, el, tuple(SECTOR_NAMES))
     fuel_buses: dict[str, str] = {}
-    for (sector, fuel), mw in existing.items():
+    for (entity_id, fuel), mw in existing.items():
         if fuel not in fuel_buses:
             fuel_buses[fuel] = design.bus(f"bus_{fuel}", a["suministros"][fuel]["nombre"])
             design.fuel(f"suministro_{fuel}", fuel, fuel_buses[fuel])
-        block = f"caldera_{sector}_{fuel}"
-        design.existing_boiler(block, fuel, fuel_buses[fuel], heat[sector], mw)
-    minimum = sc["bateria_respaldo_min"]
+        block = f"caldera_{entity_id}_{fuel}"
+        heat = design.heat_bus(entity_id)
+        design.existing_boiler(block, fuel, fuel_buses[fuel], heat, mw, entity=entity_id)
+    minimum = a["escenarios_2050"]["r4"]["bateria_respaldo_min"]
     design.storage("bateria_respaldo", "li_ion", el, "bateria", min_energy=minimum)
 
 
@@ -474,7 +683,7 @@ def analytic_current_co2(a: dict[str, Any]) -> float:
     """t/a of today's scenario: every demand has a single supply, so no optimisation is needed."""
     d = a["demanda_actual"]
     ef = {k: v["emisiones"] for k, v in a["suministros"].items()}
-    total = sum(e["MWh"] for e in d["electricidad"].values()) * a["series"]["factor_emision_red"]
+    total = sum(d["electricidad"].values()) * a["series"]["factor_emision_red"]
     for fuels in d["calor"].values():
         for fuel, mwh in fuels.items():
             total += mwh / a["calderas_existentes"][fuel]["rendimiento"] * ef[fuel]
