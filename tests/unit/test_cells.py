@@ -209,3 +209,8 @@ def test_run_cells_and_compare_cells() -> None:
     assert list(table.columns) == ["section", "cell", "equipment", "unit", "a", "b"]
     row = table[table["cell"] == "Unifamiliar"].iloc[0]
     assert row["section"] == "Doméstico" and row["a"] == pytest.approx(77.6) and pd.isna(row["b"])
+
+
+def test_grid_without_connection_limit_has_no_size() -> None:
+    sizes = cl.design_sizes([{"id": "g", "type": "grid_import", "bus": "e", "price": "1 EUR/MWh"}])
+    assert sizes == {}

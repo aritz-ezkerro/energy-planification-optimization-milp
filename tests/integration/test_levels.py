@@ -9,6 +9,7 @@ import yaml
 
 from milp_energy import api
 from milp_energy.scenarios import diagram as dg
+from milp_energy.scenarios import variability as vb
 from tests.conftest import designed_project
 
 
@@ -213,6 +214,11 @@ def test_renaming_an_entity_retags_its_equipment(tmp_path: Path) -> None:
     assert api.load_diagram(scenario).block(hp).data["entity"] == "vivienda_unifamiliar"
 
 
+def _add_cases(scenario: Path, *parameters: str) -> None:
+    cases = [vb.VariabilityCase(parameter=p, percent=10) for p in parameters]
+    api.ws.save_variability(scenario, vb.VariabilitySpec(cases=cases))
+
+
 def _twins(tmp_path: Path) -> tuple[Path, str, str]:
     """Two entities named «Unifamiliar», each with its own heat pump."""
     _, scenario = _project(tmp_path)
@@ -278,7 +284,9 @@ def test_run_keeps_a_snapshot_of_the_entities(tmp_path: Path) -> None:
     assert entities[0]["annual_MWh"]["heat_lt"] == pytest.approx(9 * 25)
 
 
-def test_a_variability_case_has_the_entities_of_its_origin(tmp_path: Path) -> None:
+def test_derived_runs_have_the_entities_of_their_origin(
+    tmp_path: Path,
+) -> None:
     _, scenario = designed_project(tmp_path, periods=48)
     case = api.ws.case_file(scenario, "caso")
     assert api.ws.origin_scenario(case) == scenario
@@ -350,3 +358,55 @@ def test_old_project_opens_runs_and_shows_cells(tmp_path: Path) -> None:
     cells = api.run_cells(api.load_run(root, summary.run_id))
     assert {c.section for c in cells} <= {"sin_clasificar", "comunes"}
     assert next(c for c in cells if c.key == "comunes").equipment
+
+
+def _twins() -> dict[str, Any]:
+    return {
+        "entities": [
+            {
+                "id": eid,
+                "name": name,
+                "consumptions": [
+                    _consumption(
+                        "electricidad",
+                        "Electricidad",
+                        "electricity",
+                        "3 MWh",
+                        "unifamiliar_electricidad",
+                    )
+                ],
+            }
+            for eid, name in (("residencial", "Residencial"), ("residencial_2", "Residencial 2"))
+        ]
+    }
+
+
+def test_deleting_an_entity_drops_its_variability_cases(tmp_path: Path) -> None:
+    _, scenario = _project(tmp_path)
+    assert api.apply_consumptions(scenario, _twins()) == []
+    _add_cases(
+        scenario,
+        "entity:residencial",
+        "consumption:residencial/electricidad",
+        "entity:residencial_2",
+        "consumption:residencial_2/electricidad",
+    )
+    # delete «Residencial»; «Residencial 2» is renamed and takes its id
+    saved = api.dump_consumptions(api.load_consumptions(scenario))
+    saved["entities"] = saved["entities"][1:]
+    saved["entities"][0]["name"] = "Residencial"
+    assert api.apply_consumptions(scenario, saved) == []
+    parameters = [c.parameter for c in api.load_variability(scenario).cases]
+    assert parameters == ["entity:residencial", "consumption:residencial/electricidad"]
+
+
+def test_deleting_a_consumption_or_equipment_drops_its_variability_cases(
+    tmp_path: Path,
+) -> None:
+    _, scenario = designed_project(tmp_path, periods=48)
+    _add_cases(scenario, "consumption:servicios/calor", "entity:residencial_a")
+    saved = api.dump_consumptions(api.load_consumptions(scenario))
+    saved["entities"] = [e for e in saved["entities"] if e["id"] != "servicios"]
+    assert api.apply_consumptions(scenario, saved) == []
+    parameters = [c.parameter for c in api.load_variability(scenario).cases]
+    assert parameters == ["entity:residencial_a"]

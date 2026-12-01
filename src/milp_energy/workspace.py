@@ -20,6 +20,7 @@ from __future__ import annotations
 import copy
 import logging
 import shutil
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,7 @@ from milp_energy.scenarios import cells
 from milp_energy.scenarios import consumptions as cs
 from milp_energy.scenarios import diagram as dg
 from milp_energy.scenarios import variability as vb
+from milp_energy.scenarios.overrides import SWEEPS_DIR, VARIANTS_DIR
 from milp_energy.scenarios.templates import (
     default_profile_sources,
     default_profiles,
@@ -744,6 +746,23 @@ def save_consumptions(
     gone = [e for e in previous.entities if e.id not in kept] if previous else []
     removed = {e.id for e in gone}
     removed_demands = {cs.demand_id(e, c) for e in gone for c in e.consumptions}
+    still = {(e.id, c.id) for e, c in parsed.items()}
+    lost = (
+        [(e, c) for e, c in previous.items() if e.id in kept and (e.id, c.id) not in still]
+        if previous
+        else []
+    )
+    _drop_variability(
+        scenario_path,
+        entities=removed,
+        consumptions=[(e.id, c.id) for e, c in lost]
+        + [(e.id, c.id) for e in gone for c in e.consumptions],
+        components=sorted(
+            removed_demands
+            | {cs.demand_id(e, c) for e, c in lost}
+            | {i for e in removed for i in cells.entity_blocks(diagram, e)}
+        ),
+    )
     changed: dg.Diagram | None = None
     if renames.entities or removed:
         changed = cells.retag_blocks(diagram, renames.entities, removed)
@@ -766,18 +785,30 @@ def save_consumptions(
 
 
 def origin_scenario(scenario_path: Path) -> Path:
-    """The scenario whose consumptions describe ``scenario_path``: itself, or the origin of a
-    variability case (``scenarios/variability/<id>/<case>.yaml``)."""
-    folder = scenario_path.parent
-    if folder.parent.name == vb.VARIABILITY_DIR and folder.parent.parent.name == SCENARIOS_DIR:
-        return folder.parent.parent / f"{folder.name}.yaml"
-    return scenario_path
+    """The scenario whose consumptions describe ``scenario_path``: itself, the origin of a
+    variability case (``scenarios/variability/<id>/<case>.yaml``) or the base of a variant
+    or sweep (its ``base:``, followed through chained variants)."""
+    current = scenario_path
+    for _ in range(8):
+        folder = current.parent
+        if folder.parent.name == vb.VARIABILITY_DIR and folder.parent.parent.name == SCENARIOS_DIR:
+            return folder.parent.parent / f"{folder.name}.yaml"
+        if folder.name not in (VARIANTS_DIR, SWEEPS_DIR) or folder.parent.name != SCENARIOS_DIR:
+            return current
+        try:
+            base = _read_yaml(current).get("base")
+        except MilpEnergyError:
+            return current
+        if not base:
+            return current
+        current = (folder / str(base)).resolve()
+    return current
 
 
 def entity_snapshot(scenario_path: Path) -> list[dict[str, Any]]:
     """The entities of a scenario as a run keeps them (``entities.json``), with the annual
     energy of all their units per vector (MWh/a). Empty without readable consumptions
-    (variants and sweeps have none)."""
+    (a variant or sweep keeps those of its base)."""
     try:
         spec = load_consumptions(origin_scenario(scenario_path))
     except MilpEnergyError as exc:
@@ -865,6 +896,34 @@ def _rename_series_columns(scenario_path: Path, mapping: dict[str, str]) -> None
         layout[key] = [mapping.get(str(c), str(c)) for c in layout[key]]
     if keys:
         _write_yaml(layout_path, layout)
+
+
+def _drop_variability(
+    scenario_path: Path,
+    *,
+    entities: Collection[str],
+    consumptions: Collection[tuple[str, str]],
+    components: Collection[str],
+) -> None:
+    """Drop the variability cases that target a removed entity, consumption or component.
+
+    Called with the old ids, before :func:`_rename_variability`, so an entity that takes the
+    id of a removed one does not inherit its cases.
+    """
+    if not variability_path(scenario_path).is_file():
+        return
+    spec = load_variability(scenario_path)
+    dead = {f"{vb.ENTITY_PREFIX}{e}" for e in entities}
+    dead |= {f"{vb.CONSUMPTION_PREFIX}{e}/{c}" for e, c in consumptions}
+    prefixes = tuple(f"components[{c}]" for c in components)
+    cases = [
+        case
+        for case in spec.cases
+        if case.parameter not in dead
+        and not any(case.parameter == p or case.parameter.startswith(p + ".") for p in prefixes)
+    ]
+    if len(cases) != len(spec.cases):
+        save_variability(scenario_path, spec.model_copy(update={"cases": cases}))
 
 
 def _rename_variability(scenario_path: Path, renames: cs.Renames) -> None:

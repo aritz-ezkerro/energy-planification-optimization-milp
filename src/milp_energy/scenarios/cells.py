@@ -310,7 +310,9 @@ def design_sizes(components: Sequence[Mapping[str, Any]]) -> dict[str, Sizing]:
         except PydanticValidationError:
             continue
         if isinstance(c, GridImport | GridExport | Commodity):
-            limit = c.max_power or 0.0
+            if c.max_power is None:
+                continue  # no connection limit: nothing to show as a size
+            limit = c.max_power
             out[c.id] = Sizing(limit, limit, None, "MW")
         elif isinstance(c, Storage):
             energy = c.capacity
