@@ -1422,7 +1422,12 @@ def design_cells(scenario_path: Path, diagram: dg.Diagram | None = None) -> list
     """The cells of a scenario as designed: its entities, the equipment tagged with each and
     the common one. Equipment is named by its catalogue technology, else its description."""
     diagram = diagram or load_diagram(scenario_path)
-    spec = ws.load_consumptions(scenario_path)
+    try:
+        spec = ws.load_consumptions(scenario_path)
+    except MilpEnergyError as exc:
+        raise MilpEnergyError(
+            f"no se pueden leer los consumos del escenario ({exc}); corrígelos en «Consumos»"
+        ) from exc
     try:
         technologies = catalog_for_scenario(scenario_path)
     except (MilpEnergyError, OSError, ValueError, yaml.YAMLError, PydanticValidationError):

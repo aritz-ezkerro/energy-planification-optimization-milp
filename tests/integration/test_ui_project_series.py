@@ -121,3 +121,18 @@ def test_series_tab_shows_columns(tmp_path: Path) -> None:
     column.set_value("price_import").run()
     assert not at.exception, at.exception
     assert any("Energía en el horizonte" in c.value or "Media" in c.value for c in at.caption)
+
+
+COMMON_KEY = "comunes"
+
+
+def test_building_cells_do_not_offer_grid_or_fuel_supplies(tmp_path: Path) -> None:
+    root = api.create_from_reference(tmp_path, "building", name="p")
+    at = ui_page("diseno.py", root)
+    assert not at.exception, at.exception
+    offers = {s.key: list(s.options) for s in at.selectbox if s.label == "Equipo"}
+    assert offers
+    common = [o for k, o in offers.items() if k.endswith(f"{COMMON_KEY}:preset")]
+    entity = [o for k, o in offers.items() if not k.endswith(f"{COMMON_KEY}:preset")]
+    assert common and entity
+    assert all(len(c) > len(e) for c in common for e in entity)

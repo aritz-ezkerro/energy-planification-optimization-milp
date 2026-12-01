@@ -399,10 +399,10 @@ def add_to_cell(
     kind = _preset_kind(preset)
     new, block_id = dg.add_block(diagram, preset)
     block = new.block(block_id)
-    if entity_id is not None:
+    entity = None if entity_id is None else spec.entity(entity_id)
+    if entity is not None:  # a tag pointing to no entity would leave the block orphaned
         block.data["entity"] = entity_id
-        entity = spec.entity(entity_id)
-        if preset == ROOF_PV_PRESET and entity is not None and entity.roof_area_m2:
+        if preset == ROOF_PV_PRESET and entity.roof_area_m2:
             limit = round(roof_pv_limit_mw(entity.roof_area_m2), 6)
             block.data["capacity"] = {"invest": True, "max": f"{limit} MW"}
     for port, bus in ports.items():
@@ -431,7 +431,7 @@ def connect_heat_network(
     new, group = diagram, found[0]
     for bus in found[1:]:
         new, group = dg.merge_buses(new, bus, group)
-    new.labels[group] = label
+    new.labels[group] = label.strip() or "Red de calor"
     return new, group
 
 

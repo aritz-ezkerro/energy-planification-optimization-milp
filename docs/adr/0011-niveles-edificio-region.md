@@ -37,4 +37,6 @@ Decisiones concretas:
 - **La media por edificio no es un tamaño comercial:** es total ÷ N de un edificio medio del tipo; no se optimizan edificios uno a uno.
 - Los límites por sector (bombas de calor, biomasa) se reparten entre las celdas en proporción a su punta de calor; el total no cambia.
 - Un proyecto anterior se abre y se ejecuta igual (sus entidades quedan en «Sin clasificar»).
-- Pendientes: coste y tiempo de R2 del ejemplo; los bloques añadidos desde el lienzo no tienen celda; los casos de variabilidad de una entidad borrada; sin agrupación por celdas en las ejecuciones de variabilidad y de barridos.
+- Una red de calor común une todos los circuitos de calor de las celdas elegidas en un solo bus. En Comparar «Por celda» las filas se identifican por el nombre de la celda: una entidad renombrada entre ejecuciones aparece en dos filas.
+- Las ejecuciones de variantes y barridos conservan las entidades de su escenario base (`base:`), igual que las de variabilidad las de su origen; los casos de variabilidad de una entidad, consumo o equipo borrado se eliminan al guardar los consumos.
+- Pendientes: coste y tiempo de R2 del ejemplo; `pending_moves` obsoletos tras A→B→A mientras el guardado está incompleto; faltan tests de un hermano agrupado con `split_group`; equipo común conectado al bus de una entidad borrada; los presets sin vector esperado ofrecen todos los buses; los bloques añadidos desde el lienzo no tienen celda (el campo «Celda» del formulario del bloque la fija); Comparar «Por celda» solo está probado con una ejecución.

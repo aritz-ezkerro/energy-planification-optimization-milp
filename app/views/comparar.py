@@ -293,7 +293,9 @@ with tabs[2]:
     else:
         st.caption(
             "Capacidad total instalada (existente + nueva) de cada equipo en cada celda; «—» si "
-            "la ejecución no lo tiene. Los equipos comunes y externos van en su propia sección."
+            "la ejecución no lo tiene. Los equipos comunes y externos van en su propia sección. "
+            "Las filas se identifican por el nombre de la celda: una entidad renombrada entre "
+            "ejecuciones aparece en dos filas."
         )
         st.dataframe(cell_table(by_cell, labels), hide_index=True, width="stretch")
 with tabs[3]:

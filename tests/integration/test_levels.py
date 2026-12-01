@@ -360,7 +360,7 @@ def test_old_project_opens_runs_and_shows_cells(tmp_path: Path) -> None:
     assert next(c for c in cells if c.key == "comunes").equipment
 
 
-def _twins() -> dict[str, Any]:
+def _twin_spec() -> dict[str, Any]:
     return {
         "entities": [
             {
@@ -383,7 +383,7 @@ def _twins() -> dict[str, Any]:
 
 def test_deleting_an_entity_drops_its_variability_cases(tmp_path: Path) -> None:
     _, scenario = _project(tmp_path)
-    assert api.apply_consumptions(scenario, _twins()) == []
+    assert api.apply_consumptions(scenario, _twin_spec()) == []
     _add_cases(
         scenario,
         "entity:residencial",
@@ -410,3 +410,29 @@ def test_deleting_a_consumption_or_equipment_drops_its_variability_cases(
     assert api.apply_consumptions(scenario, saved) == []
     parameters = [c.parameter for c in api.load_variability(scenario).cases]
     assert parameters == ["entity:residencial_a"]
+
+
+def test_block_added_to_a_cell_without_entity_is_not_tagged(tmp_path: Path) -> None:
+    _, scenario = _project(tmp_path)
+    assert api.apply_consumptions(scenario, _cells()) == []
+    d, block = api.add_cell_block(
+        scenario, api.load_diagram(scenario), "no_existe", "pv", {"bus": "bus_electricidad"}
+    )
+    assert "entity" not in d.block(block).data
+
+
+def test_heat_network_without_a_name_gets_the_default_one(tmp_path: Path) -> None:
+    _, scenario = _project(tmp_path)
+    assert api.apply_consumptions(scenario, _cells()) == []
+    d, group = api.connect_heat_network(
+        scenario, api.load_diagram(scenario), ["unifamiliar", "multifamiliar"], "  "
+    )
+    assert d.labels[group] == "Red de calor"
+
+
+def test_design_cells_reports_broken_consumptions_clearly(tmp_path: Path) -> None:
+    _, scenario = _project(tmp_path)
+    assert api.apply_consumptions(scenario, _cells()) == []
+    api.ws.consumptions_path(scenario).write_text("entities: [oops\n", encoding="utf-8")
+    with pytest.raises(api.MilpEnergyError, match="Consumos"):
+        api.design_cells(scenario)

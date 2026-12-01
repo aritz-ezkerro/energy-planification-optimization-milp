@@ -121,9 +121,12 @@ Pendiente de este bloque (próximos pasos sugeridos):
 
 Pendiente de este bloque:
 - Coste y tiempo de R2 (red de calor) del ejemplo.
-- Los bloques añadidos desde el lienzo no tienen celda.
-- Casos de variabilidad de una entidad borrada.
-- Sin agrupación por celdas en las ejecuciones de variabilidad y de barridos.
+- Los bloques añadidos desde el lienzo no tienen celda (el campo «Celda» del formulario del bloque la fija).
+- `pending_moves` obsoletos tras A→B→A mientras el guardado está incompleto.
+- Faltan tests de un hermano agrupado con `split_group`.
+- Equipo común conectado al bus de una entidad borrada.
+- Los presets sin vector esperado ofrecen todos los buses.
+- Comparar «Por celda» solo está probado con una ejecución.
 - Enfoque B (autoconsumo y compra por tipo de edificio), si se necesita.
 
 ## Fase 6+ — Post-MVP (orden por decidir)

@@ -339,9 +339,18 @@ def group_widget(field: str, kind: str, comp: dict[str, Any], key: str) -> Any:
     return overrides_widget(kind, dict(comp.get("overrides") or {}), key + "ovr.")
 
 
+def entity_names(diagram: api.Diagram | None = None) -> dict[str, str]:
+    """Entity id -> name of the cells of the design (none if the consumptions are broken)."""
+    try:
+        cells = api.design_cells(path, diagram)
+    except api.MilpEnergyError:
+        return {}
+    return {c.key: c.name for c in cells if c.section != COMMON_SECTION}
+
+
 def entity_widget(current: Any, key: str) -> Any:
     """Cell of a component: «Común» (``None``) or one of the entities, by name."""
-    names = {c.key: c.name for c in api.design_cells(path) if c.section != COMMON_SECTION}
+    names = entity_names()
     options: list[str | None] = [None, *names]
     if current and current not in names:
         options.append(str(current))
@@ -779,6 +788,11 @@ CELL_PRESETS = [
     for p, spec in defaults.BLOCK_PRESETS.items()
     if "component" in spec and spec["component"]["type"] != "demand"
 ]
+# Grid connections and fuel supplies are common or external: not offered inside a building cell.
+_COMMON_ONLY = {"grid_import", "grid_export", "commodity"}
+ENTITY_PRESETS = [
+    p for p in CELL_PRESETS if defaults.BLOCK_PRESETS[p]["component"]["type"] not in _COMMON_ONLY
+]
 
 
 def add_form(diagram: api.Diagram, cell: api.Cell) -> None:
@@ -788,7 +802,7 @@ def add_form(diagram: api.Diagram, cell: api.Cell) -> None:
     with st.expander("Añadir equipo", icon=":material/add:"):
         preset = st.selectbox(
             "Equipo",
-            CELL_PRESETS,
+            CELL_PRESETS if entity is None else ENTITY_PRESETS,
             format_func=lambda p: (
                 f"{defaults.BLOCK_PRESETS[p]['group']} · {defaults.BLOCK_PRESETS[p]['label']}"
             ),
@@ -817,11 +831,14 @@ def add_form(diagram: api.Diagram, cell: api.Cell) -> None:
 def heat_network_form(diagram: api.Diagram) -> None:
     """Join the heat buses of several cells into one network."""
     with st.expander("Red de calor común", icon=":material/device_hub:"):
+        st.caption(
+            "Conecta todos los circuitos de calor de las celdas elegidas: se unen en una sola red."
+        )
         heat_network_fields(diagram)
 
 
 def heat_network_fields(diagram: api.Diagram) -> None:
-    names = {c.key: c.name for c in api.design_cells(path, diagram) if c.section != COMMON_SECTION}
+    names = entity_names(diagram)
     chosen = st.multiselect(
         "Celdas conectadas",
         list(names),
@@ -831,7 +848,9 @@ def heat_network_fields(diagram: api.Diagram) -> None:
     label = st.text_input("Nombre de la red", "Red de calor", key="cell-network:name")
     if st.button("Conectar a la red de calor", icon=":material/link:", key="cell-network:go"):
         try:
-            new, group = api.connect_heat_network(path, diagram, chosen, label.strip())
+            new, group = api.connect_heat_network(
+                path, diagram, chosen, label.strip() or "Red de calor"
+            )
         except api.DiagramError as exc:
             st.error(f"No se puede conectar: {exc}")
             return
@@ -844,7 +863,11 @@ def cells_tab() -> None:
         "Equipos de cada celda: lo que se instala en cada tipo de edificio y lo común. "
         "El equipo se conecta a los buses de su celda; ajústalo después en «Conexiones»."
     )
-    sections = api.cell_sections(api.design_cells(path, diagram))
+    try:
+        sections = api.cell_sections(api.design_cells(path, diagram))
+    except api.MilpEnergyError as exc:
+        st.error(f"No se pueden mostrar las celdas: {exc}")
+        return
 
     def add(cell: api.Cell) -> None:
         add_form(diagram, cell)
