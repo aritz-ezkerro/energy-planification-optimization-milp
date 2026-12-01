@@ -41,6 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from milp_energy.domain import Carrier
 from milp_energy.domain.components import Identifier
 from milp_energy.domain.quantities import Area, Energy
+from milp_energy.scenarios import cells
 from milp_energy.scenarios import diagram as dg
 
 FloatArray = npt.NDArray[np.float64]
@@ -527,6 +528,16 @@ def sync_diagram(
         _drop_unused_bus(new, bus)
     new.managed = list(wanted)
     new.labels = {k: v for k, v in new.labels.items() if _bus_exists(new, k)}
+    return new
+
+
+def remove_demands(diagram: dg.Diagram, demand_ids: Collection[str]) -> dg.Diagram:
+    """Delete the demand blocks of removed entities and the buses generated for them that are
+    left with nothing connected (before a rename can give their ids to other blocks)."""
+    buses = {str(diagram.block(i).data.get("bus")) for i in demand_ids if diagram.has(i)}
+    new = cells.remove_blocks(diagram, demand_ids)
+    for bus in sorted(buses):
+        _drop_unused_bus(new, bus)
     return new
 
 

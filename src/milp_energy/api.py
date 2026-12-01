@@ -57,6 +57,7 @@ from milp_energy.jobs.manager import PROCESS_LOG
 from milp_energy.jobs.registry import now
 from milp_energy.results import compute_kpis, cost_table, failed_fatal, run_checks
 from milp_energy.results.export import (
+    ENTITIES,
     KPIS,
     MANIFEST,
     RESOLVED_SCENARIO,
@@ -72,6 +73,7 @@ from milp_energy.results.overview import (  # noqa: F401  (types used by the UI)
     SupplySource,
     build_overview,
 )
+from milp_energy.scenarios import cells
 from milp_energy.scenarios import consumptions as cs
 from milp_energy.scenarios import diagram as dg
 from milp_energy.scenarios import variability as vb
@@ -302,6 +304,9 @@ def run_scenario(
     }
     raw: RawResults | None = None
     try:
+        # copy of the cells before solving: later edits of the consumptions do not touch it
+        run_dir.mkdir(parents=True, exist_ok=True)
+        write_json(run_dir / ENTITIES, {"entities": ws.entity_snapshot(scenario_path)})
         raw = solve_scenario(scenario, bundle.catalog, bundle.timeseries, output_dir=run_dir)
         _postprocess(raw, bundle, summary, manifest)
     except InfeasibleModelError as exc:
@@ -488,6 +493,8 @@ class RunData:
     component_types: dict[str, str] = field(default_factory=dict)
     #: bus id -> carrier, from scenario.resolved.yaml.
     buses: dict[str, str] = field(default_factory=dict)
+    #: Cells of Consumos when the run started (entities.json; empty in older runs).
+    entities: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def has_results(self) -> bool:
@@ -502,9 +509,11 @@ def load_run(project_root: Path, run_id: str) -> RunData:
     """Manifest, KPIs and result tables of a run (tables empty if the run has no solution)."""
     run_dir = run_directory(project_root, run_id)
     manifest = read_json(run_dir / MANIFEST)
+    snapshot = run_dir / ENTITIES
+    entities = read_json(snapshot)["entities"] if snapshot.is_file() else []
     kpi_path = run_dir / KPIS
     if not kpi_path.is_file():
-        return RunData(run_id, run_dir, manifest, None, {})
+        return RunData(run_id, run_dir, manifest, None, {}, entities=entities)
     types: dict[str, str] = {}
     buses: dict[str, str] = {}
     resolved = run_dir / RESOLVED_SCENARIO
@@ -514,9 +523,8 @@ def load_run(project_root: Path, run_id: str) -> RunData:
             types[str(comp["id"])] = str(comp["type"])
         for bus in data.get("scenario", {}).get("buses", []):
             buses[str(bus["id"])] = str(bus["carrier"])
-    return RunData(
-        run_id, run_dir, manifest, read_json(kpi_path), read_run_tables(run_dir), types, buses
-    )
+    tables = read_run_tables(run_dir)
+    return RunData(run_id, run_dir, manifest, read_json(kpi_path), tables, types, buses, entities)
 
 
 def run_overview(run: RunData) -> RunOverview:
@@ -1341,6 +1349,15 @@ def save_diagram(scenario_path: Path, diagram: dg.Diagram) -> tuple[bool, Valida
             newline="\n",
         )
     return saved, report
+
+
+def entity_blocks(scenario_path: Path, entity_id: str) -> list[str]:
+    """Names of the equipment tagged with an entity (what deleting the entity also deletes)."""
+    diagram = load_diagram(scenario_path)
+    return [
+        str(diagram.block(i).data.get("description") or diagram.labels.get(i) or i)
+        for i in cells.entity_blocks(diagram, entity_id)
+    ]
 
 
 def scenario_series_columns(scenario_path: Path) -> set[str] | None:

@@ -4,8 +4,11 @@ sector."""
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from milp_energy import api
 from milp_energy.scenarios import diagram as dg
+from tests.conftest import designed_project
 
 
 def _consumption(cid: str, name: str, carrier: str, annual: str, profile: str) -> dict[str, Any]:
@@ -195,3 +198,89 @@ def test_existing_separate_electricity_buses_are_kept(tmp_path: Path) -> None:
     stamp = api.ws.consumptions_path(scenario).stat().st_mtime_ns
     api.migrate_project(root)
     assert api.ws.consumptions_path(scenario).stat().st_mtime_ns == stamp
+
+
+def test_renaming_an_entity_retags_its_equipment(tmp_path: Path) -> None:
+    _, scenario = _project(tmp_path)
+    assert api.apply_consumptions(scenario, _cells()) == []
+    d, hp = dg.add_block(api.load_diagram(scenario), "heat_pump")
+    d.block(hp).data["entity"] = "unifamiliar"
+    assert api.save_diagram(scenario, d)[0]
+    saved = api.dump_consumptions(api.load_consumptions(scenario))
+    saved["entities"][0]["name"] = "Vivienda unifamiliar"
+    assert api.apply_consumptions(scenario, saved) == []
+    assert api.load_diagram(scenario).block(hp).data["entity"] == "vivienda_unifamiliar"
+
+
+def _twins(tmp_path: Path) -> tuple[Path, str, str]:
+    """Two entities named «Unifamiliar», each with its own heat pump."""
+    _, scenario = _project(tmp_path)
+    spec = _cells()
+    spec["entities"][1]["name"] = spec["entities"][0]["name"]  # «Unifamiliar» twice
+    assert api.apply_consumptions(scenario, spec) == []
+    d = api.load_diagram(scenario)
+    d, first = dg.add_block(d, "heat_pump")
+    d.block(first).data["entity"] = "unifamiliar"
+    d, second = dg.add_block(d, "heat_pump")
+    d.block(second).data["entity"] = "unifamiliar_2"
+    assert api.save_diagram(scenario, d)[0]
+    return scenario, first, second
+
+
+def test_deleting_an_entity_deletes_only_its_equipment(tmp_path: Path) -> None:
+    scenario, first, second = _twins(tmp_path)
+    assert api.entity_blocks(scenario, "unifamiliar") != []
+    saved = api.dump_consumptions(api.load_consumptions(scenario))
+    del saved["entities"][0]
+    assert api.apply_consumptions(scenario, saved) == []
+    d = api.load_diagram(scenario)
+    assert not d.has(first)
+    assert d.block(second).data["entity"] == "unifamiliar"
+    assert len([b for b in d.blocks if b.kind == "demand"]) == 3
+
+
+def test_deleting_an_entity_in_an_incomplete_save(tmp_path: Path) -> None:
+    scenario, first, second = _twins(tmp_path)
+    saved = api.dump_consumptions(api.load_consumptions(scenario))
+    del saved["entities"][0]
+    saved["entities"][1]["consumptions"][0]["profile"] = "no_existe"
+    assert api.apply_consumptions(scenario, saved) != []  # written, not applied
+    d = api.load_diagram(scenario)
+    assert not d.has(first)
+    assert d.block(second).data["entity"] == "unifamiliar"
+    assert len([b for b in d.blocks if b.kind == "demand"]) == 3
+    assert not d.has("bus_unifamiliar_2_heat_lt")
+    saved = api.dump_consumptions(api.load_consumptions(scenario))
+    saved["entities"][1]["consumptions"][0]["profile"] = "multifamiliar_calefaccion"
+    assert api.apply_consumptions(scenario, saved) == []
+    table = api.ws.scenario_series(scenario)
+    assert table is not None
+    assert {c for c in table.data.columns if c.startswith("dem_")} == {
+        "dem_unifamiliar_electricidad",
+        "dem_unifamiliar_calefaccion",
+        "dem_multifamiliar_calefaccion",
+    }
+    # the surviving twin keeps its own energy (office: 30 MWh x 2), not the deleted one's
+    assert table.data["dem_unifamiliar_calefaccion"].sum() == pytest.approx(60)
+
+
+@pytest.mark.solver
+@pytest.mark.slow
+def test_run_keeps_a_snapshot_of_the_entities(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, periods=48)
+    summary = api.run_scenario(scenario)
+    saved = api.dump_consumptions(api.load_consumptions(scenario))
+    saved["entities"][0]["units"] = 99
+    api.apply_consumptions(scenario, saved)
+    entities = api.load_run(root, summary.run_id).entities
+    assert entities[0]["id"] == "residencial_a" and entities[0]["units"] == 25
+    assert entities[0]["annual_MWh"]["heat_lt"] == pytest.approx(9 * 25)
+
+
+def test_a_variability_case_has_the_entities_of_its_origin(tmp_path: Path) -> None:
+    _, scenario = designed_project(tmp_path, periods=48)
+    case = api.ws.case_file(scenario, "caso")
+    assert api.ws.origin_scenario(case) == scenario
+    assert api.ws.origin_scenario(scenario) == scenario
+    assert api.ws.entity_snapshot(case) == api.ws.entity_snapshot(scenario) != []
+    assert api.ws.entity_snapshot(scenario.parent / "variants" / "otra.yaml") == []

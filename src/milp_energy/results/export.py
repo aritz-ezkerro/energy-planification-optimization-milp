@@ -28,6 +28,7 @@ CAPACITIES = "capacities.parquet"
 COSTS = "costs.parquet"
 KPIS = "kpis.json"
 BALANCE_CHECK = "balance_check.json"
+ENTITIES = "entities.json"
 EXCEL = "results.xlsx"
 
 

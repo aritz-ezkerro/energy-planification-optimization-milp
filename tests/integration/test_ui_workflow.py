@@ -10,80 +10,17 @@ from streamlit.testing.v1 import AppTest
 
 from milp_energy import api
 from milp_energy.scenarios import diagram as dg
+from tests.conftest import designed_project
 
 APP = Path(__file__).resolve().parents[2] / "app"
 if str(APP) not in sys.path:
     sys.path.insert(0, str(APP))
-
-SPEC: dict[str, Any] = {
-    "entities": [
-        {
-            "id": "residencial_a",
-            "name": "Residencial A",
-            "units": 25,
-            "consumptions": [
-                {
-                    "id": "electricidad",
-                    "name": "Electricidad",
-                    "carrier": "electricity",
-                    "annual": "3.5 MWh",
-                    "profile": "unifamiliar_electricidad",
-                },
-                {
-                    "id": "calefaccion",
-                    "name": "Calefacción",
-                    "carrier": "heat_lt",
-                    "annual": "9 MWh",
-                    "profile": "unifamiliar_calefaccion",
-                },
-            ],
-        },
-        {
-            "id": "servicios",
-            "name": "Servicios",
-            "consumptions": [
-                {
-                    "id": "calor",
-                    "name": "Calor",
-                    "carrier": "heat_lt",
-                    "annual": "40 MWh",
-                    "profile": "unifamiliar_calefaccion",
-                }
-            ],
-        },
-    ]
-}
 
 
 @pytest.fixture
 def projects_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(importlib.import_module("ui_state"), "PROJECTS_DIR", tmp_path)
     return tmp_path
-
-
-def designed_project(base: Path, *, periods: int = 8760) -> tuple[Path, Path]:
-    """Project whose current scenario has consumptions and a complete design."""
-    root = api.create_blank_project(base, name="Proyecto UI", lifetime_years=25)
-    scenario = api.scenario_file(root, "actual")
-    assert api.apply_consumptions(scenario, SPEC) == []
-    diagram = dg.merge_by_carrier(api.load_diagram(scenario), "heat_lt")
-    el_bus = next(b for b, c in diagram.buses().items() if c == "electricity")
-    heat_bus = next(b for b, c in diagram.buses().items() if c == "heat_lt")
-    diagram, grid = dg.add_block(diagram, "grid_el")
-    diagram.block(grid).data.pop("max_power", None)
-    diagram = dg.connect(diagram, grid, el_bus)
-    diagram, heater = dg.add_block(diagram, "electric_heater")
-    diagram.block(heater).data["capacity"] = {"invest": True, "max": "10 MW"}
-    diagram = dg.connect(diagram, el_bus, heater)
-    diagram = dg.connect(diagram, heater, heat_bus)
-    assert api.save_diagram(scenario, diagram)[0]
-    if periods != 8760:
-        raw = api.load_scenario_raw(scenario)
-        raw["time"] = {**raw.get("time", {}), "periods": periods}
-        assert api.save_scenario_raw(scenario, raw)[0]
-        assert api.apply_consumptions(scenario, SPEC) == []  # series cut to the horizon
-    api.set_unconstrained(root, "actual", on=True)  # Restricciones needs an explicit choice
-    return root, scenario
 
 
 def _app(project: Path | None = None, page: str = "inicio", **state: Any) -> AppTest:

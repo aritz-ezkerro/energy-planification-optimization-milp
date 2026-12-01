@@ -65,6 +65,7 @@ buses:
 
 components:                      # todos admiten `entity: <id de entidad>` (celda; sin él, común).
                                  # El compilador lo ignora.
+                                 # Renombrar una entidad cambia la etiqueta; borrarla borra sus equipos y demandas.
   - id: grid_import
     type: grid_import
     bus: el
@@ -377,6 +378,7 @@ Campos comunes: `category`, `name`, `capex` (o `capex_energy`/`capex_power` en a
 | Fichero | Contenido |
 |---|---|
 | `manifest.json` | `run_id`, escenario, variante, `input_sha256` (escenario resuelto + series + catálogo), versiones (`milp_energy`, `oemof.solph`, `pyomo`, `highspy`, `pandas`), opciones del solver, `status` de la ejecución y `message`, `termination_condition`, objetivo, cota dual, gap, tiempos (`compile_seconds`, `solve_seconds`, `postprocess_seconds`), nº de variables (continuas y binarias) y restricciones, holgura total, `retried_with_slack`, avisos del solver y resultado de cada comprobación V-* (`checks_ok`). Se escribe siempre, también si la ejecución es infactible o falla |
+| `entities.json` | `{"entities": [...]}`: copia de las entidades de Consumos al empezar la ejecución (`id, name, sector, building_type, units, roof_area_m2, annual_MWh` = MWh/a de todas las unidades por vector). Un caso de variabilidad copia las de su escenario de origen (sin el factor del caso); vacía en variantes y barridos; no existe en ejecuciones antiguas |
 | `scenario.resolved.yaml` | `scenario` (el escenario tal como se ejecutó) y `resolved_technologies` (parámetros de cada componente tras fusionar catálogo y overrides) |
 | `flows.parquet` | formato largo: `t, flow_id, source, target, carrier, value_MW` |
 | `storage.parquet` | `t, storage_id, energy_MWh, charge_MW, discharge_MW` (`energy_MWh` = contenido al **final** del paso `t`) |

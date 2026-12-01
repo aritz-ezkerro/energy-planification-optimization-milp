@@ -36,6 +36,7 @@ from milp_energy.errors import MilpEnergyError
 from milp_energy.io import load_timeseries, save_timeseries
 from milp_energy.io.scenario_files import PROJECT_FILE, PROJECT_LIFETIME_KEY, read_project_file
 from milp_energy.jobs import RunRecord, RunRegistry
+from milp_energy.scenarios import cells
 from milp_energy.scenarios import consumptions as cs
 from milp_energy.scenarios import diagram as dg
 from milp_energy.scenarios import variability as vb
@@ -715,8 +716,9 @@ def save_consumptions(
     """Save the consumptions and, if they are complete, apply them to the scenario.
 
     Returns (problems, diagram to save). Ids follow the names (``cs.assign_ids``); a rename
-    is carried at once to the diagram, the series columns and the variability cases, even if
-    the spec is incomplete, so nothing points to an old id. The spec is written whenever it
+    is carried at once to the diagram (equipment tags included), the series columns and the
+    variability cases, even if the spec is incomplete, so nothing points to an old id. The
+    equipment and the demands of a deleted entity are removed first. The spec is written whenever it
     passes its schema so that no data is lost; the hourly demand columns are generated and the
     diagram synced only when :func:`milp_energy.scenarios.consumptions.spec_problems` finds
     nothing. The caller saves the returned diagram with ``api.save_diagram`` (``None`` =
@@ -731,9 +733,19 @@ def save_consumptions(
         previous = None
     spec, renames = cs.assign_ids(parsed, previous)
     _write_yaml(consumptions_path(scenario_path), cs.dump_spec(spec))
+    # ids before assign_ids: the UI keeps the old id of each entity it still has
+    kept = {e.id for e in parsed.entities}
+    gone = [e for e in previous.entities if e.id not in kept] if previous else []
+    removed = {e.id for e in gone}
+    removed_demands = {cs.demand_id(e, c) for e in gone for c in e.consumptions}
     changed: dg.Diagram | None = None
+    if renames.entities or removed:
+        changed = cells.retag_blocks(diagram, renames.entities, removed)
+        changed = cs.remove_demands(changed, sorted(removed_demands))
     if renames:
-        changed = dg.rename_ids(diagram, renames.demands, renames.buses)
+        changed = dg.rename_ids(changed or diagram, renames.demands, renames.buses)
+        # a column of a deleted entity must not win over the one renamed to its id
+        _drop_series_columns(scenario_path, removed_demands & set(renames.demands.values()))
         _rename_series_columns(scenario_path, renames.demands)
         _rename_variability(scenario_path, renames)
     root = _project_root(scenario_path)
@@ -745,6 +757,38 @@ def save_consumptions(
         return problems, changed
     write_demand_series(scenario_path, spec)
     return [], cs.sync_diagram(changed or diagram, spec, moved=renames.moved)
+
+
+def origin_scenario(scenario_path: Path) -> Path:
+    """The scenario whose consumptions describe ``scenario_path``: itself, or the origin of a
+    variability case (``scenarios/variability/<id>/<case>.yaml``)."""
+    folder = scenario_path.parent
+    if folder.parent.name == vb.VARIABILITY_DIR and folder.parent.parent.name == SCENARIOS_DIR:
+        return folder.parent.parent / f"{folder.name}.yaml"
+    return scenario_path
+
+
+def entity_snapshot(scenario_path: Path) -> list[dict[str, Any]]:
+    """The entities of a scenario as a run keeps them (``entities.json``), with the annual
+    energy of all their units per vector (MWh/a). Empty without readable consumptions
+    (variants and sweeps have none)."""
+    try:
+        spec = load_consumptions(origin_scenario(scenario_path))
+    except MilpEnergyError as exc:
+        log.warning("no entity snapshot: %s", exc)
+        return []
+    out: list[dict[str, Any]] = []
+    for e in spec.entities:
+        annual: dict[str, float] = {}
+        for c in e.consumptions:
+            carrier = str(c.carrier)
+            annual[carrier] = annual.get(carrier, 0.0) + c.annual * e.units
+        data = e.model_dump(
+            mode="json",
+            include={"id", "name", "sector", "building_type", "units", "roof_area_m2"},
+        )
+        out.append({**data, "annual_MWh": annual})
+    return out
 
 
 @dataclass
@@ -787,6 +831,19 @@ def set_profile_hidden(scenario_path: Path, name: str, *, hidden: bool) -> None:
     names = [n for n in spec.hidden_profiles if n != name] + ([name] if hidden else [])
     new = spec.model_copy(update={"hidden_profiles": names})
     _write_yaml(consumptions_path(scenario_path), cs.dump_spec(new))
+
+
+def _drop_series_columns(scenario_path: Path, columns: set[str]) -> None:
+    table = scenario_series(scenario_path)
+    if table is None or not columns & set(table.data.columns):
+        return
+    data = table.data.drop(columns=[c for c in table.data.columns if c in columns])
+    meta = {k: m for k, m in table.meta.columns.items() if k in data.columns}
+    relative = str(_read_yaml(scenario_path).get("timeseries"))
+    save_timeseries(
+        TimeSeriesTable(data=data, meta=table.meta.model_copy(update={"columns": meta})),
+        _project_root(scenario_path) / relative,
+    )
 
 
 def _rename_series_columns(scenario_path: Path, mapping: dict[str, str]) -> None:
