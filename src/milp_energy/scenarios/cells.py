@@ -471,7 +471,7 @@ def connect_heat_network(
     if len(found) < 2:
         raise dg.DiagramError(
             "una red de calor necesita al menos dos buses de calor distintos: elige "
-            "dos o más celdas con consumo de calor"
+            "dos o más celdas con consumo de calor, o un tipo con varios subtipos"
         )
     new, group = diagram, found[0]
     for bus in found[1:]:

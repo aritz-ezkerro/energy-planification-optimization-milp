@@ -630,7 +630,39 @@ def spec_problems(spec: ConsumptionSpec, profiles: pd.DataFrame | None) -> list[
                 problems.append(f"«{label(e, c)}»: el perfil «{c.profile}» no existe")
             elif profiles is not None:
                 problems += profile_problems(profiles[c.profile], name=f"perfil «{c.profile}»")
+    problems += _split_demand_problems(spec)
     return sorted(set(problems), key=problems.index)
+
+
+def _split_demand_problems(spec: ConsumptionSpec) -> list[str]:
+    """Demand ids of the flattened spec (:func:`flatten`) repeated because of a split.
+
+    :func:`demand_id` cuts at 64 characters, so long names can give two subtypes (or a
+    subtype and another consumption) one demand id; the raw ids are checked by
+    :func:`spec_problems` itself."""
+    problems: list[str] = []
+    # demand id -> (text naming it, whether it comes from a split)
+    seen: dict[str, tuple[str, bool]] = {}
+    for e in spec.entities:
+        for c in e.consumptions:
+            if e.subtypes and _is_heat(c):
+                parts = [
+                    (split_consumption(e, c, s), f"«{label(e, c)}» del subtipo «{s.name}»", True)
+                    for s in e.subtypes
+                ]
+            else:
+                parts = [(c, f"«{label(e, c)}»", False)]
+            for part, text, split in parts:
+                block = demand_id(e, part)
+                other = seen.get(block)
+                if other is not None and (split or other[1]):
+                    problems.append(
+                        f"{text} y {other[0]} tendrían el mismo id de demanda «{block}» "
+                        "(los ids se cortan a 64 caracteres); acorta el nombre del tipo, "
+                        "del consumo o de los subtipos"
+                    )
+                seen.setdefault(block, (text, split))
+    return problems
 
 
 def demand_series(

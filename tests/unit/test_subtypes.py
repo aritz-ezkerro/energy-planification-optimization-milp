@@ -409,10 +409,15 @@ def test_variability_of_a_split_consumption_scales_every_subtype(tmp_path: Path)
 def test_removing_a_subtype_drops_its_demand_bus_and_series(tmp_path: Path) -> None:
     scenario = _scenario(tmp_path)
     assert api.apply_consumptions(scenario, _raw_spec(subtypes=True)) == []
+    dead = "components[dem_unifamiliar_calefaccion_gasoleo].profile"
+    alive = "components[dem_unifamiliar_calefaccion_gas_natural].profile"
+    cases = [vb.VariabilityCase(parameter=p, percent=10) for p in (dead, alive)]
+    ws.save_variability(scenario, vb.VariabilitySpec(cases=cases))
     saved = api.dump_consumptions(api.load_consumptions(scenario))
     saved["entities"][0]["subtypes"] = [saved["entities"][0]["subtypes"][0]]
     saved["entities"][0]["subtypes"][0]["units"] = 10
     assert api.apply_consumptions(scenario, saved) == []
+    assert [c.parameter for c in ws.load_variability(scenario).cases] == [alive]
     buses = _demand_buses(scenario)
     assert "dem_unifamiliar_calefaccion_gasoleo" not in buses
     assert "bus_unifamiliar_heat_lt_gasoleo" not in api.load_diagram(scenario).buses()
@@ -450,3 +455,41 @@ def test_entity_snapshot_and_info_know_the_subtypes(tmp_path: Path) -> None:
         "bus_unifamiliar_heat_lt_gas_natural",
         "bus_unifamiliar_heat_lt_gasoleo",
     }
+
+
+def _long_spec(second: str) -> cs.ConsumptionSpec:
+    entity = cs.Entity(
+        id="residencial_plurifamiliar",
+        name="Residencial plurifamiliar",
+        units=10,
+        consumptions=[
+            cs.Consumption(
+                id="agua_caliente_sanitaria",
+                name="Agua caliente sanitaria",
+                carrier=Carrier.HEAT_LT,
+                annual=5.0,
+                profile="p_calor",
+            )
+        ],
+        subtypes=[
+            cs.Subtype(id="gas_natural_a", name="Gas natural A", units=5),
+            cs.Subtype(id=cs.slug(second), name=second, units=5),
+        ],
+    )
+    return cs.ConsumptionSpec(entities=[entity])
+
+
+def test_split_demands_cut_to_the_same_id_are_reported() -> None:
+    spec = _long_spec("Gas natural B")
+    flat = cs.flatten(spec)
+    ids = [cs.demand_id(e, c) for e, c in flat.items()]
+    assert ids[0] == ids[1]  # demand_id cuts at 64 characters
+    problems = cs.spec_problems(spec, None)
+    clash = [p for p in problems if "mismo id de demanda" in p]
+    assert len(clash) == 1
+    assert "Gas natural A" in clash[0] and "Gas natural B" in clash[0]
+    assert "Agua caliente sanitaria" in clash[0] and "acorta" in clash[0]
+    short = cs.ConsumptionSpec(entities=[_entity(_subtypes())])
+    assert not any("mismo id de demanda" in p for p in cs.spec_problems(short, None))
+    other = _long_spec("Biomasa")  # distinct after the cut
+    assert not any("mismo id de demanda" in p for p in cs.spec_problems(other, None))
