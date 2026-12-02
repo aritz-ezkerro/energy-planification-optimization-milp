@@ -200,6 +200,8 @@ class CellLine:
     #: Name of the building subtype its components serve (their ``subtype`` tag); ``None`` =
     #: the whole cell (no tag, or a tag naming no subtype of the entity).
     subtype: str | None = None
+    #: Id of that subtype (``None`` with ``subtype``).
+    subtype_id: str | None = None
 
     @property
     def title(self) -> str:
@@ -225,6 +227,18 @@ class Cell:
         """Average per building of a total of the cell."""
         return None if self.units is None else value / self.units
 
+    def units_of(self, line: CellLine) -> int | None:
+        """Buildings a line serves: those of its subtype, else all of the cell."""
+        if self.units is None:
+            return None
+        found = next((s for s in self.subtypes if s.id == line.subtype_id), None)
+        return self.units if found is None else found.units
+
+    def line_per_building(self, line: CellLine, value: float) -> float | None:
+        """Average per building of a total of ``line`` (over its subtype's buildings)."""
+        units = self.units_of(line)
+        return None if units is None else value / units
+
 
 def _output_bus(component: Mapping[str, Any]) -> str:
     for port in ("output", "output_el", "bus"):
@@ -238,7 +252,7 @@ def _line(
     carrier: str,
     unit: str,
     parts: Sequence[tuple[str, Sizing]],
-    subtype: str | None = None,
+    subtype: tuple[str, str] | None = None,
 ) -> CellLine:
     maximum = None
     if any(s.maximum is not None for _, s in parts):
@@ -252,7 +266,8 @@ def _line(
         total=sum(s.total for _, s in parts),
         maximum=maximum,
         components=tuple(i for i, _ in parts),
-        subtype=subtype,
+        subtype=None if subtype is None else subtype[1],
+        subtype_id=None if subtype is None else subtype[0],
     )
 
 
@@ -282,10 +297,11 @@ def build_cells(
     """
     networks = networks or {}
     known = {e.id: e for e in entities}
-    subtype_names = {(e.id, s.id): s.name for e in entities for s in e.subtypes}
-    # cell key -> (label, unit, subtype name) -> carrier and (component id, size)
+    subtype_of = {(e.id, s.id): (s.id, s.name) for e in entities for s in e.subtypes}
+    # cell key -> (label, unit, (subtype id, name)) -> carrier and (component id, size)
     parts: dict[
-        str | None, dict[tuple[str, str, str | None], tuple[str, list[tuple[str, Sizing]]]]
+        str | None,
+        dict[tuple[str, str, tuple[str, str] | None], tuple[str, list[tuple[str, Sizing]]]],
     ] = {}
     unknown: list[str] = []
     for component in components:
@@ -303,7 +319,7 @@ def build_cells(
         label = names.get(component_id, component_id)
         carrier = carriers.get(_output_bus(component), "")
         tagged = component.get("subtype")
-        subtype = subtype_names.get((key, str(tagged))) if key and tagged else None
+        subtype = subtype_of.get((key, str(tagged))) if key and tagged else None
         lines = parts.setdefault(key, {})
         lines.setdefault((label, size.unit, subtype), (carrier, []))[1].append((component_id, size))
 
@@ -514,9 +530,12 @@ def add_to_cell(
     With ``subtype_id`` (a subtype of the entity; ``spec`` as stored, with its subtypes) the
     block is also tagged with ``subtype``, a heat port without bus goes to the subtype's heat
     bus (or the group it was merged into) and a heat producer (:data:`HEAT_PRODUCERS`) may
-    invest up to the subtype's heat peak (``subtypes.peak_heat_mw`` over ``profiles``; a
-    smaller maximum of the preset is kept, and nothing changes with a zero peak or without
-    ``profiles``). An unknown subtype raises ``DiagramError``.
+    invest up to the subtype's heat peak: its maximum is born equal to
+    ``subtypes.peak_heat_mw`` over ``profiles`` (spec decision 7; editable afterwards; the
+    preset's maximum is replaced; nothing set with a zero peak or without ``profiles``). The
+    preset's ``existing`` capacity is dropped: equipment added to a subtype is new
+    (investable); the subtype's existing heating is its managed boiler. An unknown subtype
+    raises ``DiagramError``.
     """
     kind = _preset_kind(preset)
     chosen = None if subtype_id is None else _subtype(spec, entity_id, subtype_id)
@@ -565,16 +584,17 @@ def _born_in_subtype(
     for port, carrier in carriers.items():
         if carrier == _HEAT and port not in given and not block.data.get(port):
             sub.connect_port(diagram, block.data, port, sub.heat_bus_id(entity, subtype))
+    capacity = dict(block.data.get("capacity") or {})
+    if "existing" in capacity:
+        # no phantom existing capacity: new equipment of a subtype is investable only
+        capacity.pop("existing")
+        capacity["invest"] = True
+        block.data["capacity"] = capacity
     if kind not in HEAT_PRODUCERS or profiles is None:
         return
     peak = sub.peak_heat_mw(spec, profiles, entity.id, subtype.id)
-    if peak <= 0:
-        return
-    capacity = dict(block.data.get("capacity") or {})
-    preset_max = capacity.get("max") if capacity.get("invest") else None
-    if preset_max is not None and parse_value(preset_max, "MW") <= peak:
-        return  # a preset maximum smaller than the peak is kept
-    block.data["capacity"] = {**capacity, "invest": True, "max": sub.mw_text(peak)}
+    if peak > 0:  # spec decision 7: the maximum is born equal to the peak
+        block.data["capacity"] = {**capacity, "invest": True, "max": sub.mw_text(peak)}
 
 
 def connect_heat_network(

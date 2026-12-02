@@ -418,7 +418,9 @@ def cell_widget(field: str, comp: dict[str, Any], key: str) -> Any:
     """Cell (``entity``) or building subtype (``subtype``) of a component."""
     if field == "entity":
         return entity_widget(comp.get("entity"), key)
-    return subtype_choice(cell_subtypes(comp.get("entity")), key + "subtype", comp.get(field))
+    entity = comp.get("entity")
+    # keyed by cell: changing the cell in the same form starts the subtype again
+    return subtype_choice(cell_subtypes(entity), f"{key}subtype:{entity or ''}", comp.get(field))
 
 
 def field_widget(field: str, kind: str, comp: dict[str, Any], key: str) -> Any:
@@ -492,6 +494,20 @@ def name_of(diagram: api.Diagram, block_id: str) -> str:
     return viz.block_label(diagram, block_id)
 
 
+def component_values(kind: str, data: dict[str, Any], key: str) -> dict[str, Any]:
+    """The field widgets of a component (but its id and connections) and their values."""
+    values: dict[str, Any] = {}
+    for f in api.COMPONENT_FIELDS.get(kind, []):
+        if f in BUS_FIELDS or f == "id":
+            continue
+        comp = data
+        if f == "subtype" and values.get("entity") != data.get("entity"):
+            # the «Celda» chosen above changed: the subtypes are those of the new cell
+            comp = {**data, "entity": values.get("entity"), "subtype": None}
+        values[f] = field_widget(f, kind, comp, key)
+    return values
+
+
 @st.fragment
 def block_form(diagram: api.Diagram, block_id: str) -> None:
     """Fields of the selected block. Not an ``st.form``: «Se puede invertir» and «On/off»
@@ -532,11 +548,7 @@ def block_form(diagram: api.Diagram, block_id: str) -> None:
                 for p in ports
             )
         )
-        values = {
-            f: field_widget(f, kind, block.data, key)
-            for f in api.COMPONENT_FIELDS.get(kind, [])
-            if f not in BUS_FIELDS and f != "id"
-        }
+        values = component_values(kind, block.data, key)
         if st.button("Guardar bloque", type="primary", icon=":material/save:", key=key + "save"):
             new = build_component(kind, values)
             new["id"] = block_id  # ids are never typed: the block keeps its own
@@ -575,7 +587,7 @@ def delete_dialog(diagram: api.Diagram, block_id: str) -> None:
     from Consumos (``diagram.is_managed``) is refused."""
     name = name_of(diagram, block_id)
     if diagram.is_managed(block_id):
-        st.info(MANAGED_EQUIPMENT if block_id in diagram.managed_equipment else MANAGED_DEMAND)
+        st.info(managed_message(diagram, block_id))
         return
     links = [e for e in diagram.edges() if block_id in (e.source, e.target)]
     st.markdown(
@@ -700,7 +712,14 @@ def add_dialog(
             choice = st.selectbox(
                 LABELS.get(port, port),
                 options,
-                index=0 if len(options) == 1 else None,
+                # what the block is born connected to (a subtype's heat bus), else the only bus
+                index=(
+                    options.index(base[port])
+                    if base.get(port) in options
+                    else 0
+                    if len(options) == 1
+                    else None
+                ),
                 placeholder="Conectar después",
                 format_func=lambda b: diagram.labels.get(b, b),
                 key=key + port,
@@ -800,7 +819,7 @@ def handle_action(diagram: api.Diagram, action: dict[str, Any]) -> None:
         }
         st.rerun()
     elif op == "connect":
-        apply(diagram, api.dg.connect, "conectar", action["source"], action["target"])
+        link(diagram, api.dg.connect, "conectar", action["source"], action["target"])
     elif op == "merge":
         try:
             new, group = api.dg.merge_buses(diagram, action["source"], action["target"])
@@ -815,7 +834,25 @@ def handle_action(diagram: api.Diagram, action: dict[str, Any]) -> None:
         name = name_of(diagram, action["id"])
         apply(diagram, api.dg.split_group, f"disolver «{name}»", action["id"])
     elif op == "delete_edge":
-        apply(diagram, api.dg.disconnect, "desconectar", action["source"], action["target"])
+        link(diagram, api.dg.disconnect, "desconectar", action["source"], action["target"])
+
+
+def managed_message(diagram: api.Diagram, block_id: str) -> str:
+    """Why a block generated from Consumos is not edited here."""
+    return MANAGED_EQUIPMENT if block_id in diagram.managed_equipment else MANAGED_DEMAND
+
+
+def link(diagram: api.Diagram, edit: Any, what: str, source: str, target: str) -> None:
+    """Connect or disconnect two blocks; refused when one of them is generated from Consumos
+    (its connections follow the consumptions and the subtypes)."""
+    managed = next((b for b in (source, target) if diagram.is_managed(str(b))), None)
+    if managed is not None:
+        st.info(
+            f"No se puede {what}: «{name_of(diagram, str(managed))}» se genera desde los "
+            "consumos y sus conexiones se editan en el paso «Consumos»."
+        )
+        return
+    apply(diagram, edit, what, source, target)
 
 
 def manual_nonce(tag: str) -> str:
@@ -850,7 +887,7 @@ def manual_controls(
             "hasta", ids, format_func=labelled(diagram), key=f"diagram:dst:{path.name}"
         )
         if c3.button("Conectar", icon=":material/link:", key=f"diagram:connect:{path.name}"):
-            apply(diagram, api.dg.connect, "conectar", source, target)
+            link(diagram, api.dg.connect, "conectar", source, target)
         group_controls(diagram, ids, flat=scope is None)
 
 
@@ -1015,7 +1052,7 @@ def edit_level(
         add_dialog(diagram, str(pending["preset"]), pending.get("index"), scope, subtypes)
     elif isinstance(doomed, str) and doomed in ids and diagram.is_managed(doomed):
         st.session_state.pop(DELETE_KEY, None)  # generated from Consumos: never deleted here
-        st.info(MANAGED_EQUIPMENT if doomed in diagram.managed_equipment else MANAGED_DEMAND)
+        st.info(managed_message(diagram, doomed))
     elif isinstance(doomed, str) and doomed in ids:
         delete_dialog(diagram, doomed)
     if scope is None:

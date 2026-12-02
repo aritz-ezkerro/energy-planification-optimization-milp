@@ -10,6 +10,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from milp_energy import api
+from milp_energy.scenarios import cells as cl
 from milp_energy.scenarios import diagram as dg
 from milp_energy.scenarios import subtypes
 from tests.conftest import GUIDED_SPEC, designed_project
@@ -551,6 +552,16 @@ def _subtype_bus(scenario: Path, subtype_id: str) -> str:
     return bus
 
 
+def _peak(scenario: Path, subtype_id: str) -> float:
+    profiles = api.load_profiles(scenario.parent.parent)
+    spec = api.load_consumptions(scenario)
+    return subtypes.peak_heat_mw(spec, profiles, "residencial_a", subtype_id)
+
+
+def _mw(value: Any) -> float:
+    return float(str(value).removesuffix(" MW"))
+
+
 def test_diseno_add_equipment_to_subtype(tmp_path: Path) -> None:
     root, scenario = designed_project(tmp_path, spec=SUBTYPE_SECTOR_SPEC)
     at = _app(root, "diseno", design_scope="residencial_a")
@@ -566,7 +577,8 @@ def test_diseno_add_equipment_to_subtype(tmp_path: Path) -> None:
     (pump,) = [b for b in diagram.blocks if b.kind == "heat_pump"]
     assert (pump.data["entity"], pump.data["subtype"]) == ("residencial_a", "gasoleo")
     assert pump.data["output"] == _subtype_bus(scenario, "gasoleo")
-    assert pump.data["capacity"]["invest"] is True and pump.data["capacity"]["max"] != "1 MW"
+    assert pump.data["capacity"]["invest"] is True
+    assert _mw(pump.data["capacity"]["max"]) == pytest.approx(_peak(scenario, "gasoleo"), rel=1e-6)
     # the cell shows the new line with the name of its subtype
     tables = " ".join(str(d.value.to_dict()) for d in at.dataframe)
     assert "Gasóleo" in tables
@@ -613,9 +625,74 @@ def test_diseno_canvas_drop_into_a_subtype(tmp_path: Path) -> None:
     assert not at.exception, at.exception
     at.selectbox(key="add:actual.yaml:residencial_a:heat_pump:subtype").set_value("gasoleo").run()
     assert not at.exception, at.exception
+    # the screen shows what the block will be connected to: the subtype's heat bus
+    port = at.selectbox(key="add:actual.yaml:residencial_a:heat_pump:gasoleo:output")
+    assert port.value == _subtype_bus(scenario, "gasoleo")
     _button(at, "Añadir al diagrama").click().run()
     assert not at.exception, at.exception
     (pump,) = [b for b in api.load_diagram(scenario).blocks if b.kind == "heat_pump"]
     assert (pump.data["entity"], pump.data["subtype"]) == ("residencial_a", "gasoleo")
     assert pump.data["output"] == _subtype_bus(scenario, "gasoleo")
-    assert pump.data["capacity"]["max"] != "1 MW"  # the peak of the subtype
+    assert _mw(pump.data["capacity"]["max"]) == pytest.approx(_peak(scenario, "gasoleo"), rel=1e-6)
+
+
+def test_cell_tables_average_subtype_lines_over_their_buildings() -> None:
+    cells_view = importlib.import_module("cells_view")
+    info = cl.EntityInfo(
+        "A",
+        "A",
+        "domestico",
+        "unifamiliar",
+        100,
+        None,
+        {},
+        (cl.SubtypeInfo("gas", "Gas natural", 60), cl.SubtypeInfo("oil", "Propano", 40)),
+    )
+    components = [{"id": "b", "type": "boiler", "entity": "A", "output": "h", "subtype": "oil"}]
+    sizes = {"b": cl.Sizing(0.0, 4.0, 8.0, "MW")}
+    (cell, _common) = cl.build_cells(
+        [info], components, sizes, {"b": "Caldera"}, carriers={"h": "heat_lt"}
+    )
+    design = cells_view.cell_table(cell)
+    row = design.iloc[-1]
+    assert row["Equipo"] == "Caldera · Propano (máx. 200 kW por edificio)"  # 8 MW / 40
+    assert row["Media por edificio"] == cells_view.power_text(0.1)  # 4 MW / 40
+    result = cells_view.result_table(cell).iloc[0]
+    assert result["Media por edificio"] == cells_view.power_text(0.1)
+
+
+def test_diseno_managed_boiler_connections_are_refused(tmp_path: Path) -> None:
+    root, scenario, boiler = _managed_boiler_project(tmp_path)
+    before = api.load_diagram(scenario).block(boiler).data
+    at = _app(root, "diseno", design_scope="residencial_a")
+    assert not at.exception, at.exception
+    target = next(iter(api.load_diagram(scenario).buses()))
+    at.session_state["diagram:src:actual.yaml"] = boiler
+    at.session_state["diagram:dst:actual.yaml"] = target
+    at.run()
+    _button(at, "Conectar").click().run()
+    assert not at.exception, at.exception
+    assert "sus conexiones se editan en el paso «Consumos»" in " ".join(i.value for i in at.info)
+    assert api.load_diagram(scenario).block(boiler).data == before
+
+
+def _panel_subtype(at: AppTest) -> list[Any]:
+    return [s for s in at.selectbox if str(s.key).startswith("block:") and s.label == "Subtipo"]
+
+
+def test_diseno_side_panel_subtype_follows_the_cell(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, spec=SUBTYPE_SECTOR_SPEC)
+    diagram, pump = dg.add_block(api.load_diagram(scenario), "heat_pump")
+    diagram.block(pump).data.update(entity="residencial_a", subtype="gasoleo")
+    assert api.save_diagram(scenario, diagram)[0]
+    at = _app(root, "diseno", design_scope="residencial_a", diagram_selected=pump)
+    assert not at.exception, at.exception
+    (subtype,) = _panel_subtype(at)
+    assert subtype.value == "gasoleo"
+    next(s for s in at.selectbox if s.label == "Celda").set_value("servicios").run()
+    assert not at.exception, at.exception
+    assert not _panel_subtype(at)  # Servicios has none
+    _button(at, "Guardar bloque").click().run()
+    assert not at.exception, at.exception
+    data = api.load_diagram(scenario).block(pump).data
+    assert data["entity"] == "servicios" and "subtype" not in data

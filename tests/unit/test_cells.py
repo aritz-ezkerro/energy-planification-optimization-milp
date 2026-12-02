@@ -562,20 +562,26 @@ def test_add_to_cell_with_subtype_tags_and_defaults_max_to_peak() -> None:
     assert data["capacity"]["invest"] is True
     assert _max_mw(data) == pytest.approx(peak, rel=1e-6)
 
-    # a boiler (no maximum in its preset) is born investable up to the peak
+    # a boiler (no maximum in its preset) is born investable up to the peak, without the
+    # preset's existing 1 MW (the real existing equipment is the managed boiler)
     new, boiler = cl.add_to_cell(
         diagram, spec, "A", "boiler", {}, subtype_id="oil", profiles=profiles
     )
     data = new.block(boiler).data
     assert data["capacity"]["invest"] is True and _max_mw(data) == pytest.approx(peak, rel=1e-6)
+    assert "existing" not in data["capacity"]
+    # without profiles: still no phantom existing capacity, investable (max to be filled)
+    new, boiler = cl.add_to_cell(diagram, spec, "A", "boiler", {}, subtype_id="oil")
+    assert new.block(boiler).data["capacity"] == {"invest": True}
 
-    # a preset maximum smaller than the peak is kept
+    # the maximum is born equal to the peak, also above the 1 MW of the preset (spec 7)
     big_diagram, big_spec = _subtype_cell("1000 MWh")
-    assert subtypes_mod.peak_heat_mw(big_spec, profiles, "A", "oil") > 1.0
+    big_peak = subtypes_mod.peak_heat_mw(big_spec, profiles, "A", "oil")
+    assert big_peak > 1.0
     new, block = cl.add_to_cell(
         big_diagram, big_spec, "A", "heat_pump", {}, subtype_id="oil", profiles=profiles
     )
-    assert _max_mw(new.block(block).data) == pytest.approx(1.0)
+    assert _max_mw(new.block(block).data) == pytest.approx(big_peak, rel=1e-6)
 
     # an explicit port wins over the default; a merged bus is followed to its group
     gas_bus = subtypes_mod.heat_bus_id(entity, entity.subtypes[0])
@@ -700,3 +706,19 @@ def test_results_cells_group_by_subtype_and_old_runs_fall_back_to_type() -> None
     (line,) = old[0].equipment
     assert line.subtype is None and line.total == pytest.approx(5.0)
     assert list(rc.compare_cells({"r": old})["equipment"]) == [line.label]
+
+
+def test_subtype_lines_average_over_the_subtype_buildings() -> None:
+    sizes = {"b2": cl.Sizing(0.0, 4.0, 8.0, "MW"), "b4": cl.Sizing(0.0, 10.0, None, "MW")}
+    components = [c for c in _boilers(True) if c["id"] in sizes]
+    (cell, _common) = cl.build_cells(
+        [_subtype_info()], components, sizes, {}, carriers={"h": "heat_lt"}
+    )
+    lines = {line.subtype: line for line in cell.equipment}
+    oil = lines["Propano"]
+    assert oil.subtype_id == "oil" and lines[None].subtype_id is None
+    assert cell.units_of(oil) == 40 and cell.units_of(lines[None]) == 100
+    assert cell.line_per_building(oil, oil.total) == pytest.approx(0.1)  # 4 MW / 40
+    assert cell.line_per_building(lines[None], 10.0) == pytest.approx(0.1)  # 10 MW / 100
+    common = cl.Cell("c", "C", cl.COMMON, None, None, (oil,), ())
+    assert common.line_per_building(oil, 4.0) is None

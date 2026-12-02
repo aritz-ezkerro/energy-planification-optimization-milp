@@ -365,7 +365,8 @@ export default function (component) {
   const nameOf = (id) => (blockById.get(id) || { label: id }).label;
   const columnCount = (column) => view.blocks.filter((b) => b.column === column).length;
   // A link that touches a cell or a port is not deleted from the canvas.
-  const isFixed = (e) => blockById.get(e.source).nav || blockById.get(e.target).nav;
+  // Edges of cells, ports and blocks generated from Consumos (locked) are not edited here.
+  const isFixed = (e) => blockById.get(e.source).locked || blockById.get(e.target).locked;
   if (ui.selectedEdge && !view.edges.some((e) => edgeKey(e.source, e.target) === ui.selectedEdge)) {
     ui.selectedEdge = null;
   }
@@ -513,8 +514,8 @@ export default function (component) {
       del.title = b.group ? "Disolver «" + b.label + "»" : "Eliminar «" + b.label + "»";
       blk.appendChild(del);
     }
-    // Cells and ports keep their ports only to anchor the edges: no handle to draw a link.
-    if (!b.nav) portsOf(b).forEach((port, i) => {
+    // Cells, ports and locked blocks keep their ports only to anchor the edges: no handle.
+    if (!b.locked) portsOf(b).forEach((port, i) => {
       const handle = h("span", "fe-handle fe-handle-" + (port.edge === "left" ? "l" : "r"));
       handle.dataset.index = String(i);
       handle.dataset.side = port.side;
@@ -887,7 +888,7 @@ export default function (component) {
   function connection(from, to) {
     const a = blockById.get(from.id);
     const b = blockById.get(to.id);
-    if (a.nav || b.nav) return null; // cells and ports are not connected by hand
+    if (a.locked || b.locked) return null; // cells, ports and managed blocks: not by hand
     if (a.isBus === b.isBus) {
       if (a.isBus || a.column === b.column) return null;
       return { source: a.id, target: b.id, ok: false }; // Python explains why not
