@@ -237,7 +237,8 @@ def diagram_view(
     ``allowed_presets`` limits the library to those presets. Without ``scope`` nothing changes.
 
     Vector groups are flagged (``group``, ``members``); demands generated from the consumptions
-    (``diagram.managed``) show their name and are ``locked`` (edited in Consumos). Palette
+    (``diagram.managed``) show their name and are ``locked`` (edited in Consumos), like the
+    existing equipment of the building subtypes (``diagram.managed_equipment``). Palette
     presets of ``exclude_kinds`` are left out. Every block carries its logo (``icon``, see
     :func:`icon_key`) and its connection points (``ports``); ``carriers`` gives the colour and
     name of each vector.
@@ -283,7 +284,7 @@ def diagram_view(
                     "ports": _ports(b, buses),
                     "group": bool(members),
                     "members": members,
-                    "locked": b.id in diagram.managed,
+                    "locked": diagram.is_managed(b.id),
                 }
             )
     edges: list[dict[str, Any]] = []

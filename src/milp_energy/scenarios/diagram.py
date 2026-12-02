@@ -147,6 +147,14 @@ class Diagram:
     #: Demand ids whose vector or circuit changed while the consumptions were incomplete:
     #: ``scenarios.consumptions.sync_diagram`` places them again on the next complete save.
     pending_moves: list[str] = field(default_factory=list)
+    #: Equipment blocks generated from the consumptions (the existing heating of each building
+    #: subtype, ``scenarios.subtypes.sync_existing_equipment``); edited in Consumos only.
+    managed_equipment: list[str] = field(default_factory=list)
+
+    def is_managed(self, block_id: str) -> bool:
+        """Whether a block is generated from the consumptions (a demand or the existing
+        equipment of a subtype): Diseño shows it locked."""
+        return block_id in self.managed or block_id in self.managed_equipment
 
     def block(self, block_id: str) -> Block:
         for b in self.blocks:
@@ -218,6 +226,7 @@ def from_scenario(raw: dict[str, Any], layout: dict[str, Any] | None = None) -> 
     managed = [str(i) for i in layout.get("consumptions") or []]
     labels = {str(k): str(v) for k, v in (layout.get("labels") or {}).items()}
     pending = [str(i) for i in layout.get("pending_moves") or []]
+    equipment = [str(i) for i in layout.get("equipment") or []]
     return Diagram(
         blocks=blocks,
         order=order,
@@ -225,6 +234,7 @@ def from_scenario(raw: dict[str, Any], layout: dict[str, Any] | None = None) -> 
         managed=managed,
         labels=labels,
         pending_moves=pending,
+        managed_equipment=equipment,
     )
 
 
@@ -258,6 +268,8 @@ def to_scenario(raw: dict[str, Any], diagram: Diagram) -> tuple[dict[str, Any], 
         layout["labels"] = dict(diagram.labels)
     if diagram.pending_moves:
         layout["pending_moves"] = list(diagram.pending_moves)
+    if diagram.managed_equipment:
+        layout["equipment"] = list(diagram.managed_equipment)
     return new, layout
 
 
@@ -434,8 +446,8 @@ def _rename_references(diagram: Diagram, old: str, new: str, *, bus: bool) -> No
 
 
 def rename_ids(diagram: Diagram, components: dict[str, str], buses: dict[str, str]) -> Diagram:
-    """Rename components and buses everywhere (ports, order, groups, managed, pending moves,
-    labels).
+    """Rename components and buses everywhere (ports, order, groups, managed demands and
+    equipment, pending moves, labels).
 
     Both mappings apply at once (old ids of the diagram as it is). A component that reads its
     own series column (``profile: ts:<old id>``) reads the renamed one. When several buses end
@@ -490,6 +502,7 @@ def rename_ids(diagram: Diagram, components: dict[str, str], buses: dict[str, st
     new.groups = groups
     new.managed = list(dict.fromkeys(comp(i) for i in new.managed))
     new.pending_moves = list(dict.fromkeys(comp(i) for i in new.pending_moves))
+    new.managed_equipment = list(dict.fromkeys(comp(i) for i in new.managed_equipment))
     new.labels = {bus(k): v for k, v in new.labels.items()}
     return new
 

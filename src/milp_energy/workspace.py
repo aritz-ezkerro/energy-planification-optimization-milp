@@ -40,6 +40,7 @@ from milp_energy.jobs import RunRecord, RunRegistry
 from milp_energy.scenarios import cells
 from milp_energy.scenarios import consumptions as cs
 from milp_energy.scenarios import diagram as dg
+from milp_energy.scenarios import subtypes as st
 from milp_energy.scenarios import variability as vb
 from milp_energy.scenarios.overrides import SWEEPS_DIR, VARIANTS_DIR
 from milp_energy.scenarios.templates import (
@@ -743,6 +744,8 @@ def save_consumptions(
 
     The stored spec keeps its building subtypes; the demands, series, buses and dropped
     variability cases of components follow the flattened view (one heat demand per subtype).
+    A subtype with ``heating`` gets its managed existing boiler
+    (:func:`milp_energy.scenarios.subtypes.sync_existing_equipment`).
     """
     parsed, problems = cs.parse_spec(raw_spec)
     if parsed is None:
@@ -800,7 +803,8 @@ def save_consumptions(
         _rename_series_columns(scenario_path, renames.demands)
         _rename_variability(scenario_path, renames)
     root = _project_root(scenario_path)
-    problems = cs.spec_problems(spec, load_profiles(root))
+    profiles = load_profiles(root)
+    problems = cs.spec_problems(spec, profiles)
     if problems:
         if renames.moved:  # the spec is written: keep the moves for the next complete save
             changed = (changed or diagram).copy()
@@ -808,7 +812,9 @@ def save_consumptions(
         return problems, changed
     flat = cs.flatten(spec)
     write_demand_series(scenario_path, flat)
-    return [], cs.sync_diagram(changed or diagram, flat, moved=renames.moved)
+    synced = cs.sync_diagram(changed or diagram, flat, moved=renames.moved)
+    # the existing heating of the building subtypes, once their heat buses exist
+    return [], st.sync_existing_equipment(synced, spec, profiles)
 
 
 def origin_scenario(scenario_path: Path) -> Path:

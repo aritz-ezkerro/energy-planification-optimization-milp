@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import pytest
 import yaml
@@ -16,7 +17,10 @@ from milp_energy.domain import Carrier
 from milp_energy.domain.components import Boiler
 from milp_energy.scenarios import cells as cl
 from milp_energy.scenarios import consumptions as cs
+from milp_energy.scenarios import diagram as dg
+from milp_energy.scenarios import subtypes as st
 from milp_energy.scenarios import variability as vb
+from milp_energy.viz import diagram as viz_diagram
 
 
 def _consumptions() -> list[cs.Consumption]:
@@ -493,3 +497,283 @@ def test_split_demands_cut_to_the_same_id_are_reported() -> None:
     assert not any("mismo id de demanda" in p for p in cs.spec_problems(short, None))
     other = _long_spec("Biomasa")  # distinct after the cut
     assert not any("mismo id de demanda" in p for p in cs.spec_problems(other, None))
+
+
+# --- existing heating of each subtype (Task 3) --------------------------------------------------
+
+
+def _profiles() -> pd.DataFrame:
+    """Two normalised profiles with their peaks in different hours, and an electric one."""
+    heat = np.full(cs.PROFILE_LENGTH, 1.0)
+    heat[100] = 50.0
+    acs = np.full(cs.PROFILE_LENGTH, 1.0)
+    acs[200] = 80.0
+    return pd.DataFrame(
+        {
+            "p_calor": heat / heat.sum(),
+            "p_acs": acs / acs.sum(),
+            "p_elec": np.full(cs.PROFILE_LENGTH, 1.0 / cs.PROFILE_LENGTH),
+        }
+    )
+
+
+def _heated_spec(
+    gas_units: int = 60, *, fuel_bus: str | None = "bus_gas", acs: bool = True
+) -> cs.ConsumptionSpec:
+    entity = _entity(
+        [
+            cs.Subtype(
+                id="gas", name="Gas", units=gas_units, heating="gas_boiler", fuel_bus=fuel_bus
+            ),
+            cs.Subtype(id="gasoleo", name="Gasóleo", units=100 - gas_units),
+        ]
+    )
+    if acs:
+        entity.consumptions.append(
+            cs.Consumption(
+                id="acs", name="ACS", carrier=Carrier.HEAT_LT, annual=2.0, profile="p_acs"
+            )
+        )
+    return cs.ConsumptionSpec(entities=[entity])
+
+
+def _gas_supply(diagram: dg.Diagram) -> dg.Diagram:
+    new, bus = dg.add_block(diagram, "bus_gas")
+    new, supply = dg.add_block(new, "grid_gas")
+    return dg.connect(new, supply, bus)
+
+
+def _synced(spec: cs.ConsumptionSpec, *, gas: bool = True) -> dg.Diagram:
+    diagram = cs.sync_diagram(dg.Diagram(), cs.flatten(spec))
+    if gas:
+        diagram = _gas_supply(diagram)
+    return st.sync_existing_equipment(diagram, spec, _profiles())
+
+
+def _mw(value: Any) -> float:
+    text = str(value)
+    assert text.endswith(" MW"), text
+    return float(text.removesuffix(" MW"))
+
+
+def test_peak_heat_mw_matches_profile_peak() -> None:
+    spec = _heated_spec()
+    profiles = _profiles()
+    hourly = 10.0 * 60 * profiles["p_calor"].to_numpy() + 2.0 * 60 * profiles["p_acs"].to_numpy()
+    peak = st.peak_heat_mw(spec, profiles, "unifamiliar", "gas")
+    assert peak == pytest.approx(float(hourly.max()))
+    # the peak of the sum, not the sum of the peaks (they fall in different hours)
+    assert peak < 10.0 * 60 * profiles["p_calor"].max() + 2.0 * 60 * profiles["p_acs"].max()
+    assert st.peak_heat_mw(spec, profiles, "unifamiliar", "gas", dt_h=0.5) == pytest.approx(
+        2 * peak
+    )
+    # electricity is not part of the heating peak
+    no_acs = _heated_spec(acs=False)
+    assert st.peak_heat_mw(no_acs, profiles, "unifamiliar", "gas") == pytest.approx(
+        10.0 * 60 * profiles["p_calor"].max()
+    )
+
+
+def test_peak_heat_zero_when_no_energy() -> None:
+    spec = _heated_spec(acs=False)
+    spec.entities[0].consumptions[0].annual = 0.0
+    assert st.peak_heat_mw(spec, _profiles(), "unifamiliar", "gas") == 0.0
+    flat = _heated_spec(acs=False)
+    zeros = _profiles().assign(p_calor=0.0)
+    assert st.peak_heat_mw(flat, zeros, "unifamiliar", "gas") == 0.0
+    no_heat = _heated_spec(acs=False)
+    no_heat.entities[0].consumptions = [no_heat.entities[0].consumptions[1]]  # electricity only
+    assert st.peak_heat_mw(no_heat, _profiles(), "unifamiliar", "gas") == 0.0
+    diagram = _synced(spec)
+    block = diagram.block("caldera_unifamiliar_gas")
+    assert _mw(block.data["capacity"]["existing"]) == 0.0
+
+
+def test_sync_creates_boiler_connected_to_subtype_bus_and_fuel() -> None:
+    spec = _heated_spec()
+    diagram = _synced(spec)
+    assert diagram.managed_equipment == ["caldera_unifamiliar_gas"]
+    assert not diagram.has("caldera_unifamiliar_gasoleo")  # no heating: no boiler
+    block = diagram.block("caldera_unifamiliar_gas")
+    assert block.kind == "boiler"
+    data = block.data
+    assert data["type"] == "boiler"
+    assert data["technology"] == "gas_boiler"
+    assert (data["entity"], data["subtype"]) == ("unifamiliar", "gas")
+    heat_bus = cs.own_bus_id(spec.entities[0], "heat_lt", "Gas")
+    assert data["output"] == heat_bus == "bus_unifamiliar_heat_lt_gas"
+    # the bus of the subtype is the one its split demands are on
+    flat = cs.flatten(spec)
+    demands = [cs.demand_id(e, c) for e, c in flat.items() if c.circuit == "Gas"]
+    assert {diagram.block(d).data["bus"] for d in demands} == {heat_bus}
+    assert data["input"] == "bus_gas"
+    peak = st.peak_heat_mw(spec, _profiles(), "unifamiliar", "gas")
+    assert _mw(data["capacity"]["existing"]) == pytest.approx(peak, rel=1e-9)
+    assert not dg.is_draft(block, diagram.buses())
+    assert "caldera_unifamiliar_gas" not in dg.validate(diagram).blocks
+    # the list of managed equipment is kept in the layout file
+    raw, layout = dg.to_scenario({}, diagram)
+    assert layout["equipment"] == ["caldera_unifamiliar_gas"]
+    assert "caldera_unifamiliar_gas" in {c["id"] for c in raw["components"]}
+    assert dg.from_scenario(raw, layout).managed_equipment == ["caldera_unifamiliar_gas"]
+    # syncing again changes nothing
+    again = st.sync_existing_equipment(diagram, spec, _profiles())
+    assert dg.to_scenario({}, again) == dg.to_scenario({}, diagram)
+
+
+def test_sync_without_fuel_bus_leaves_draft() -> None:
+    for spec, gas in ((_heated_spec(), False), (_heated_spec(fuel_bus=None), True)):
+        diagram = _synced(spec, gas=gas)
+        block = diagram.block("caldera_unifamiliar_gas")
+        assert "input" not in block.data
+        assert block.data["output"] == "bus_unifamiliar_heat_lt_gas"
+        assert dg.is_draft(block, diagram.buses())
+        report = dg.validate(diagram)
+        assert "missing connection: input" in report.blocks["caldera_unifamiliar_gas"]
+        _, layout = dg.to_scenario({}, diagram)
+        assert "caldera_unifamiliar_gas" in {d["id"] for d in layout["drafts"]}
+        assert layout["equipment"] == ["caldera_unifamiliar_gas"]
+    # the fuel bus is gone after the boiler was connected: it loses its input (no exception)
+    connected = _synced(_heated_spec())
+    without_gas = dg.delete_block(connected, "bus_gas")
+    resynced = st.sync_existing_equipment(without_gas, _heated_spec(), _profiles())
+    assert "input" not in resynced.block("caldera_unifamiliar_gas").data
+
+
+def test_sync_override_existing_power_wins() -> None:
+    spec = _heated_spec()
+    spec.entities[0].subtypes[0].existing_power = 0.75
+    diagram = _synced(spec)
+    assert diagram.block("caldera_unifamiliar_gas").data["capacity"] == {"existing": "0.75 MW"}
+
+
+def test_sync_recomputes_auto_power_when_units_change() -> None:
+    diagram = _synced(_heated_spec(60))
+    before = _mw(diagram.block("caldera_unifamiliar_gas").data["capacity"]["existing"])
+    spec = _heated_spec(30)
+    diagram = cs.sync_diagram(diagram, cs.flatten(spec))
+    diagram = st.sync_existing_equipment(diagram, spec, _profiles())
+    after = _mw(diagram.block("caldera_unifamiliar_gas").data["capacity"]["existing"])
+    assert after == pytest.approx(before / 2, rel=1e-9)
+    assert after == pytest.approx(st.peak_heat_mw(spec, _profiles(), "unifamiliar", "gas"))
+    assert [b.id for b in diagram.blocks].count("caldera_unifamiliar_gas") == 1
+    assert diagram.block("caldera_unifamiliar_gas").data["input"] == "bus_gas"
+
+
+def test_sync_follows_a_merged_heat_bus() -> None:
+    """The heat bus of the subtype merged into a vector group: the boiler feeds the group."""
+    diagram = _synced(_heated_spec())
+    merged, group = dg.merge_buses(
+        diagram, "bus_unifamiliar_heat_lt_gas", "bus_unifamiliar_heat_lt_gasoleo"
+    )
+    resynced = st.sync_existing_equipment(merged, _heated_spec(), _profiles())
+    assert resynced.block("caldera_unifamiliar_gas").data["output"] == group
+    split = dg.split_group(resynced, group)
+    assert split.block("caldera_unifamiliar_gas").data["output"] == "bus_unifamiliar_heat_lt_gas"
+
+
+def _manual_boiler(diagram: dg.Diagram, bus: str) -> dg.Diagram:
+    new, block = dg.add_block(diagram, "boiler")
+    new = dg.update_block(
+        new,
+        block,
+        {**new.block(block).data, "id": "caldera_manual", "entity": "unifamiliar"},
+    )
+    new.block("caldera_manual").data["subtype"] = "gas"
+    new = dg.connect(new, "bus_gas", "caldera_manual")
+    return dg.connect(new, "caldera_manual", bus)
+
+
+def test_delete_subtype_removes_managed_boiler_and_keeps_manual_blocks(tmp_path: Path) -> None:
+    scenario = _scenario(tmp_path)
+    diagram = _gas_supply(api.load_diagram(scenario))
+    assert api.save_diagram(scenario, diagram)[0]
+    raw = _raw_spec(subtypes=True)
+    raw["entities"][0]["subtypes"][0].update(heating="gas_boiler", fuel_bus="bus_gas")
+    raw["entities"][0]["subtypes"][1].update(heating="gas_boiler", fuel_bus="bus_gas")
+    assert api.apply_consumptions(scenario, raw) == []
+    diagram = api.load_diagram(scenario)
+    assert sorted(diagram.managed_equipment) == [
+        "caldera_unifamiliar_gas_natural",
+        "caldera_unifamiliar_gasoleo",
+    ]
+    diagram = _manual_boiler(diagram, "bus_unifamiliar_heat_lt_gasoleo")
+    assert api.save_diagram(scenario, diagram)[0]
+    # remove the heating of one subtype: only its managed boiler goes
+    raw["entities"][0]["subtypes"][0].pop("heating")
+    assert api.apply_consumptions(scenario, raw) == []
+    diagram = api.load_diagram(scenario)
+    assert diagram.managed_equipment == ["caldera_unifamiliar_gasoleo"]
+    assert not diagram.has("caldera_unifamiliar_gas_natural")
+    # delete the other subtype: its managed boiler goes, the manual block stays
+    raw["entities"][0]["subtypes"] = [raw["entities"][0]["subtypes"][0]]
+    raw["entities"][0]["subtypes"][0]["units"] = 10
+    assert api.apply_consumptions(scenario, raw) == []
+    diagram = api.load_diagram(scenario)
+    assert diagram.managed_equipment == []
+    assert not diagram.has("caldera_unifamiliar_gasoleo")
+    assert diagram.has("caldera_manual")
+    assert diagram.has("red_gas") and diagram.has("bus_gas")
+    layout = yaml.safe_load(ws.diagram_layout_path(scenario).read_text(encoding="utf-8"))
+    assert "equipment" not in layout
+
+
+def test_managed_boiler_is_locked_in_view() -> None:
+    diagram = _manual_boiler(_synced(_heated_spec()), "bus_unifamiliar_heat_lt_gas")
+    view = viz_diagram.diagram_view(diagram)
+    locked = {b["id"]: b["locked"] for b in view["blocks"]}
+    assert locked["caldera_unifamiliar_gas"] is True
+    assert locked["caldera_manual"] is False
+    assert locked["red_gas"] is False
+    assert locked["dem_unifamiliar_calefaccion_gas"] is True
+
+
+def test_managed_boiler_id_is_shortened_like_bus_ids() -> None:
+    long_name = "Residencial plurifamiliar con muchas viviendas"
+    entity = cs.Entity(
+        id=cs.slug(long_name),
+        name=long_name,
+        units=2,
+        consumptions=[_consumptions()[0]],
+        subtypes=[
+            cs.Subtype(
+                id="caldera_de_gas_natural_de_condensacion_a",
+                name="Caldera de gas natural de condensación A",
+                units=1,
+                heating="gas_boiler",
+            ),
+            cs.Subtype(
+                id="caldera_de_gas_natural_de_condensacion_b",
+                name="Caldera de gas natural de condensación B",
+                units=1,
+                heating="gas_boiler",
+            ),
+        ],
+    )
+    ids = [st.boiler_id(entity, s) for s in entity.subtypes]
+    assert all(len(i) <= 64 for i in ids)
+    assert ids[0] != ids[1]
+    diagram = _synced(cs.ConsumptionSpec(entities=[entity]), gas=False)
+    assert sorted(diagram.managed_equipment) == sorted(ids)
+
+
+def test_managed_boiler_passes_scenario_validation(tmp_path: Path) -> None:
+    """Diagram -> scenario: the managed boiler is a component of the YAML and validates."""
+    scenario = _scenario(tmp_path)
+    assert api.save_diagram(scenario, _gas_supply(api.load_diagram(scenario)))[0]
+    raw = _raw_spec(subtypes=True)
+    raw["entities"] = [raw["entities"][0]]
+    raw["entities"][0]["consumptions"] = [raw["entities"][0]["consumptions"][1]]  # heat only
+    for subtype in raw["entities"][0]["subtypes"]:
+        subtype.update(heating="gas_boiler", fuel_bus="bus_gas")
+    raw["entities"][0]["subtypes"][1]["existing_power"] = "40 kW"
+    assert api.apply_consumptions(scenario, raw) == []
+    components = {c["id"]: c for c in api.load_scenario_raw(scenario)["components"]}
+    gasoleo = components["caldera_unifamiliar_gasoleo"]
+    assert gasoleo["capacity"] == {"existing": "0.04 MW"}
+    assert gasoleo["input"] == "bus_gas"
+    assert gasoleo["output"] == "bus_unifamiliar_heat_lt_gasoleo"
+    assert "caldera_unifamiliar_gas_natural" in components
+    report = api.validate_scenario_file(scenario)
+    assert report.errors == []
+    assert dg.validate(api.load_diagram(scenario)).ok

@@ -257,7 +257,7 @@ def circuit_key(circuit: str | None) -> str | None:
     return None if circuit is None else slug(circuit, fallback="circuito", limit=None)
 
 
-def _short_id(text: str) -> str:
+def short_id(text: str) -> str:
     """``text`` if it fits in an id; else its start plus a stable hash of all of it, so two
     long ids that share their first characters stay different."""
     if len(text) <= _MAX_ID:
@@ -290,13 +290,13 @@ def own_bus_id(entity: Entity, carrier: str, circuit: str | None = None) -> str:
     """Bus of the demands of one entity, vector and circuit (before any merge in Diseño).
 
     Circuits are told apart by :func:`circuit_key`; an id longer than 64 characters keeps a
-    hash of the whole id (:func:`_short_id`), so two circuits never share a bus by truncation.
+    hash of the whole id (:func:`short_id`), so two circuits never share a bus by truncation.
     """
     base = f"{BUS_PREFIX}_{entity.id}_{carrier}"
     key = circuit_key(circuit)
     if key is not None:
         base = f"{base}_{key}"
-    return _short_id(base)
+    return short_id(base)
 
 
 def default_bus_id(entity: Entity, consumption: Consumption) -> str:
@@ -345,7 +345,7 @@ def split_consumption(entity: Entity, consumption: Consumption, subtype: Subtype
     so that sum over subtypes of annual·N equals the type's annual·N."""
     return consumption.model_copy(
         update={
-            "id": _short_id(f"{consumption.id}_{subtype.id}"),
+            "id": short_id(f"{consumption.id}_{subtype.id}"),
             "name": f"{consumption.name} · {subtype.name}",
             "circuit": subtype.name,
             "annual": consumption.annual * subtype.units / entity.units,
