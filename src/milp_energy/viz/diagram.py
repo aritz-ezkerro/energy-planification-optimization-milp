@@ -409,19 +409,23 @@ def cells_view(
     owners: Mapping[str, str],
     report: DiagramReport | None = None,
     *,
+    labels: Mapping[str, str] | None = None,
     dark: bool = False,
 ) -> dict[str, Any]:
     """Top-level ``view``: one block per cell, one column per section, links between cells.
 
     Each cell block carries ``status_text`` («completa» or «N problemas», also at the end of
-    its subtitle); each link is ``undirected`` (a shared bus, drawn without arrowheads).
+    its subtitle); each link is ``undirected`` (a shared bus, drawn without arrowheads). Each
+    problem is prefixed with the display name of its block (``labels``, e.g. from
+    :func:`block_label`), or shown alone when there is none: ids stay out of sight.
     """
+    names = labels or {}
     carrier_color = _carrier_colors(dark)
     by_cell: dict[str, list[str]] = {}
     if report is not None:
         for block_id, found in report.blocks.items():
             by_cell.setdefault(owners.get(block_id, COMMON), []).extend(
-                f"{block_id}: {p}" for p in found
+                f"{names[block_id]}: {p}" if names.get(block_id) else p for p in found
             )
     groups = sections(cells)
     blocks: list[dict[str, Any]] = []

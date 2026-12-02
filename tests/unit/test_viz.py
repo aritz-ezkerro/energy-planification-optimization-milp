@@ -223,6 +223,13 @@ def test_cells_view_status_groups_problems_by_cell() -> None:
     assert one["blocks"][0]["status_text"] == "1 problema"
 
 
+def test_cells_view_problems_use_block_names_not_ids() -> None:
+    cells = [_cell("A", "domestico", 1)]
+    report = dg.DiagramReport(blocks={"x": ["falta"], "z": ["otro"]})
+    view = cells_view(cells, [], {"x": "A", "z": "A"}, report, labels={"x": "Caldera"})
+    assert view["blocks"][0]["problems"] == ["Caldera: falta", "otro"]
+
+
 def test_cells_view_transport_has_no_building_count() -> None:
     view = cells_view([_cell("T", "transporte", None, 3)], [], {})
     assert view["blocks"][0]["subtitle"] == "3 equipos · completa"

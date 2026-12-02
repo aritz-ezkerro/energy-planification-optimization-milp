@@ -951,7 +951,10 @@ def top_level(
         "comparten. **Haz clic en una celda** para ver y editar sus equipos. El número de "
         "edificios y la cubierta se cambian en «Consumos»."
     )
-    view = viz.cells_view(cells, api.cell_links(diagram, owners), owners, report, dark=dark)
+    labels = {block_id: viz.block_label(diagram, block_id) for block_id in report.blocks}
+    view = viz.cells_view(
+        cells, api.cell_links(diagram, owners), owners, report, labels=labels, dark=dark
+    )
     mount(diagram, view)
     open_cell_list(cells, view)
     report_summary(report)

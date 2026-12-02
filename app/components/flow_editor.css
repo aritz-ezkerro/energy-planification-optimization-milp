@@ -14,6 +14,8 @@
   --fe-ok: #1f9d55;
   --fe-bad: #d9480f;
   --fe-ok-soft: rgba(42, 120, 214, 0.08);
+  --fe-ok-ink: #17773f; /* state text on a card: >= 4.5:1 on --fe-block-bg */
+  --fe-bad-ink: #b23c0b;
 
   position: relative;
   box-sizing: border-box;
@@ -44,6 +46,8 @@
   --fe-select: #5aa0f0;
   --fe-bad: #f08c4a;
   --fe-ok-soft: rgba(90, 160, 240, 0.1);
+  --fe-ok-ink: #5cc98a;
+  --fe-bad-ink: #f5a06a;
 }
 
 .fe-root *,
@@ -288,17 +292,19 @@
   box-shadow: 0 0 0 1.5px var(--fe-select), var(--fe-shadow);
 }
 
-.fe-cell-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
+/* A cell with problems: dashed border, so the state does not rely on colour alone. */
+.fe-cell.fe-cell-problems {
+  border: 1.5px dashed var(--fe-bad);
+  border-left: 4px dashed var(--fe-bad);
 }
 
 .fe-cell .fe-label {
   font-size: 14px;
   font-weight: 600;
   text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .fe-cell-sub {
@@ -309,20 +315,57 @@
   text-overflow: ellipsis;
 }
 
-.fe-cell-dot {
-  flex: 0 0 auto;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
+.fe-cell-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
   cursor: help;
 }
 
+.fe-cell-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--fe-block-bg);
+}
+
 .fe-cell-ok {
-  background: var(--fe-ok);
+  color: var(--fe-ok-ink);
+}
+
+.fe-cell-ok .fe-cell-icon {
+  background: var(--fe-ok-ink);
 }
 
 .fe-cell-bad {
-  background: var(--fe-bad);
+  color: var(--fe-bad-ink);
+}
+
+/* A square for problems (a circle when complete): the shape differs too. */
+.fe-cell-bad .fe-cell-icon {
+  background: var(--fe-bad-ink);
+  border-radius: 3px;
+}
+
+/* Section name above the first cell of each column (top level). */
+.fe-column-label {
+  position: absolute;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--fe-muted);
+  pointer-events: none;
 }
 
 /* A port: pill on the border of a cell level, coloured by its vector. */

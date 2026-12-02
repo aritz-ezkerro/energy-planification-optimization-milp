@@ -90,6 +90,7 @@ function normaliseView(data) {
       column: text(b.column, "tech"),
       label: text(b.label, b.id),
       subtitle: text(b.subtitle, ""),
+      statusText: text(b.status_text, ""),
       color: typeof b.color === "string" && b.color ? b.color : null,
       ok: b.ok !== false,
       problems: asArray(b.problems).map(String),
@@ -110,6 +111,8 @@ function normaliseView(data) {
       source: e.source,
       target: e.target,
       bidirectional: e.bidirectional === true,
+      // A shared bus between cells, not an energy flow: no arrowheads, facing sides.
+      undirected: e.undirected === true,
       color: typeof e.color === "string" && e.color ? e.color : MUTED,
       carrier: text(e.carrier, ""),
     }));
@@ -446,13 +449,21 @@ export default function (component) {
     if (b.id === view.selected) blk.classList.add("fe-selected");
     let tip = b.subtitle ? b.label + "\n" + b.subtitle : b.label;
     if (b.kind === "cell") {
-      const head = h("div", "fe-cell-head");
-      const dot = h("span", "fe-cell-dot " + (b.ok ? "fe-cell-ok" : "fe-cell-bad"));
-      dot.title = b.ok ? "Completa" : b.problems.length ? b.problems.join("\n") : "Con problemas";
-      head.appendChild(dot);
-      head.appendChild(h("div", "fe-label", b.label));
-      blk.appendChild(head);
-      if (b.subtitle) blk.appendChild(h("div", "fe-cell-sub", b.subtitle));
+      blk.appendChild(h("div", "fe-label", b.label));
+      // The state goes on its own line (icon + text), so it is never cut off with the subtitle.
+      const status = b.statusText || (b.ok ? "completa" : "con problemas");
+      const tail = " · " + status;
+      const sub = b.statusText && b.subtitle.endsWith(tail) ? b.subtitle.slice(0, -tail.length) : b.subtitle;
+      if (sub && sub !== status) blk.appendChild(h("div", "fe-cell-sub", sub));
+      const line = h("div", "fe-cell-status " + (b.ok ? "fe-cell-ok" : "fe-cell-bad"));
+      // Shape, not only colour: a tick when complete, an exclamation mark with problems.
+      const icon = h("span", "fe-cell-icon", b.ok ? "✓" : "!");
+      icon.setAttribute("aria-hidden", "true");
+      line.appendChild(icon);
+      line.appendChild(h("span", "", status.charAt(0).toUpperCase() + status.slice(1)));
+      line.title = b.ok ? "Completa" : b.problems.length ? b.problems.join("\n") : "Con problemas";
+      blk.appendChild(line);
+      if (!b.ok) blk.classList.add("fe-cell-problems");
       if (!b.ok) tip += "\n\nProblemas:\n" + (b.problems.length ? b.problems.join("\n") : "Con problemas");
       tip += "\nClic: entrar en la celda";
     } else if (b.kind === "port") {
@@ -506,6 +517,18 @@ export default function (component) {
     world.appendChild(blk);
     blockEls.set(b.id, blk);
   }
+  // The top level names its sections: one label above the first cell of each column, in the
+  // world layer so it follows the cards and the camera.
+  const columnLabels = [];
+  if (view.level === "top") {
+    for (const c of view.columns) {
+      const members = view.blocks.filter((b) => b.column === c.id);
+      if (members.length === 0) continue;
+      const el = h("div", "fe-column-label", c.label);
+      world.appendChild(el);
+      columnLabels.push({ el, members });
+    }
+  }
   viewport.appendChild(world);
 
   if (view.blocks.length === 0) {
@@ -541,7 +564,10 @@ export default function (component) {
   }
   viewport.appendChild(legend);
   const inside = view.level !== null && view.level !== "top";
-  const hint = "Arrastra el fondo para desplazarte · Ctrl + rueda: zoom" + (inside ? " · Esc: volver" : "");
+  const hint =
+    (view.level === "top" ? "Clic en una celda para entrar · " : "") +
+    "Arrastra el fondo para desplazarte · Ctrl + rueda: zoom" +
+    (inside ? " · Esc: volver" : "");
   viewport.appendChild(h("div", "fe-hint", hint));
   root.appendChild(viewport);
   host.appendChild(root);
@@ -561,6 +587,16 @@ export default function (component) {
   }
   for (const id of blockEls.keys()) placeElement(id);
 
+  const COLUMN_LABEL_RISE = 26; // the section label sits this far above its first cell
+  function placeColumnLabels() {
+    for (const { el, members } of columnLabels) {
+      const top = members.reduce((a, b) => (positions[b.id].y < positions[a.id].y ? b : a));
+      const left = Math.min(...members.map((b) => positions[b.id].x));
+      el.style.left = left + "px";
+      el.style.top = positions[top.id].y - COLUMN_LABEL_RISE + "px";
+    }
+  }
+
   function portPoint(id, port) {
     return { x: positions[id].x + port.dx, y: positions[id].y + port.dy };
   }
@@ -574,23 +610,80 @@ export default function (component) {
     return portPoint(id, { dx: edge === "left" ? 0 : widthOf(b), dy: heightOf(b) / 2 });
   }
 
+  /** Centre x of a block (to tell which of its sides faces another block). */
+  const centreX = (id) => positions[id].x + widthOf(blockById.get(id)) / 2;
+
+  /**
+   * Sides and anchor points of the undirected links (cell to cell). Each end sits on the side
+   * that faces the other block; on one side, the links are spread by where the other block
+   * is (top to bottom), and the vectors shared with the same block are ~UNDIRECTED_GAP apart,
+   * centred, so that every colour stays visible.
+   */
+  const UNDIRECTED_GAP = 6;
+  function undirectedAnchors() {
+    const out = new Map();
+    const ends = new Map(); // "<block>|<side>" -> [{ edge, other }]
+    view.edges.forEach((e, i) => {
+      if (!e.undirected) return;
+      const dx = centreX(e.target) - centreX(e.source);
+      const near = Math.abs(dx) < Math.min(widthOf(blockById.get(e.source)), widthOf(blockById.get(e.target))) / 2;
+      // Same column: both ends on the right, a short loop beside the column.
+      const sSide = near || dx > 0 ? "right" : "left";
+      const tSide = near || dx < 0 ? "right" : "left";
+      out.set(i, { sSide, tSide });
+      for (const [id, side, other, which] of [
+        [e.source, sSide, e.target, "from"],
+        [e.target, tSide, e.source, "to"],
+      ]) {
+        const key = id + "|" + side;
+        if (!ends.has(key)) ends.set(key, []);
+        ends.get(key).push({ i, other, which, carrier: e.carrier });
+      }
+    });
+    for (const [key, list] of ends) {
+      const [id, side] = [key.slice(0, key.lastIndexOf("|")), key.slice(key.lastIndexOf("|") + 1)];
+      const b = blockById.get(id);
+      const others = [...new Set(list.map((x) => x.other))].sort(
+        (a, c) => positions[a].y - positions[c].y || centreX(a) - centreX(c)
+      );
+      others.forEach((other, gi) => {
+        const pair = list.filter((x) => x.other === other).sort((a, c) => a.carrier.localeCompare(c.carrier));
+        const base = (heightOf(b) * (gi + 1)) / (others.length + 1);
+        pair.forEach((x, j) => {
+          const dy = base + (j - (pair.length - 1) / 2) * UNDIRECTED_GAP;
+          out.get(x.i)[x.which] = { x: positions[id].x + (side === "right" ? widthOf(b) : 0), y: positions[id].y + dy };
+        });
+      });
+    }
+    return out;
+  }
+
   function drawEdges() {
     while (edgeLayer.firstChild) edgeLayer.removeChild(edgeLayer.firstChild);
-    for (const e of view.edges) {
+    const loose = undirectedAnchors();
+    view.edges.forEach((e, i) => {
       let sSide = "right";
       let tSide = "left";
-      if (e.bidirectional && positions[e.target].x < positions[e.source].x) {
-        sSide = "left"; // a storage left of its bus connects on the facing sides
-        tSide = "right";
+      let from;
+      let to;
+      if (e.undirected) {
+        ({ sSide, tSide, from, to } = loose.get(i));
+      } else {
+        if (e.bidirectional && positions[e.target].x < positions[e.source].x) {
+          sSide = "left"; // a storage left of its bus connects on the facing sides
+          tSide = "right";
+        }
+        from = anchor(e.source, sSide, e.carrier);
+        to = anchor(e.target, tSide, e.carrier);
       }
-      const from = anchor(e.source, sSide, e.carrier);
-      const to = anchor(e.target, tSide, e.carrier);
       const d0 = sSide === "right" ? 1 : -1;
       const d1 = tSide === "right" ? 1 : -1;
-      const x0 = from.x + d0 * 7;
-      const x1 = to.x + d1 * 7;
-      const sx = e.bidirectional ? x0 + d0 * ARROW_LEN : x0;
-      const ex = x1 + d1 * ARROW_LEN;
+      // Room for the handles and the arrowheads; an undirected link touches the cards.
+      const gap = e.undirected ? 0 : 7;
+      const x0 = from.x + d0 * gap;
+      const x1 = to.x + d1 * gap;
+      const sx = e.bidirectional && !e.undirected ? x0 + d0 * ARROW_LEN : x0;
+      const ex = e.undirected ? x1 : x1 + d1 * ARROW_LEN;
       const c = clamp(Math.abs(ex - sx) * 0.5, 40, 180);
       const p1x = sx + d0 * c;
       const p2x = ex + d1 * c;
@@ -608,13 +701,15 @@ export default function (component) {
           points: `${tipX},${tipY} ${tipX + dir * ARROW_LEN},${tipY - ARROW_HALF_WIDTH} ${tipX + dir * ARROW_LEN},${tipY + ARROW_HALF_WIDTH}`,
           fill: e.color,
         });
-      group.appendChild(arrow(x1, to.y, d1));
-      if (e.bidirectional) group.appendChild(arrow(x0, from.y, d0));
+      if (!e.undirected) {
+        group.appendChild(arrow(x1, to.y, d1));
+        if (e.bidirectional) group.appendChild(arrow(x0, from.y, d0));
+      }
       group.appendChild(s("path", { class: "fe-edge-hit", d }));
 
       if (isFixed(e)) {
         edgeLayer.appendChild(group);
-        continue;
+        return;
       }
       // Midpoint of the cubic bezier (t = 0.5) for the delete button.
       const mx = (sx + 3 * p1x + 3 * p2x + ex) / 8;
@@ -627,7 +722,8 @@ export default function (component) {
       x.appendChild(s("path", { d: "M -3.5 -3.5 L 3.5 3.5 M 3.5 -3.5 L -3.5 3.5" }));
       group.appendChild(x);
       edgeLayer.appendChild(group);
-    }
+    });
+    placeColumnLabels(); // every redraw follows a move of the cards: the labels follow too
   }
   drawEdges();
 
@@ -658,6 +754,7 @@ export default function (component) {
       x1 = Math.max(x1, p.x + widthOf(b));
       y1 = Math.max(y1, p.y + heightOf(b));
     }
+    if (columnLabels.length > 0) y0 -= COLUMN_LABEL_RISE; // keep the section labels in sight
     const usable = height - top - bottom;
     camera.k = clamp(
       Math.min((width - 2 * FIT_MARGIN) / (x1 - x0), usable / (y1 - y0)),
