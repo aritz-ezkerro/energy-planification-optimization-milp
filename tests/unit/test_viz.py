@@ -238,7 +238,7 @@ def test_cells_view_transport_has_no_building_count() -> None:
 def test_diagram_view_scope_filters_and_adds_ports() -> None:
     diagram, owners = _community()
     view = diagram_view(diagram, scope="B", owners=owners)
-    assert view["level"] == "B"
+    assert view["level"] == "cell:B"
     ids = {b["id"] for b in view["blocks"]}
     ports = [b for b in view["blocks"] if b["kind"] == "port"]
     assert "heatpump" in ids and "demanda_calor" not in ids and ports
@@ -279,6 +279,42 @@ def test_diagram_view_scope_ports_hide_ids() -> None:
     port_ids = set(labels)
     texts = " ".join(b["label"] + b["subtitle"] for b in view["blocks"] if b["id"] in port_ids)
     assert "bus_" not in texts and "heatpump" not in texts and cl.COMMON not in texts
+
+
+def test_diagram_view_scope_drops_edges_outside() -> None:
+    """An edge with both ends outside the cell is not drawn (not even as a port)."""
+    diagram, owners = _community()
+    outside = [e for e in diagram.edges() if "heatpump" not in (e.source, e.target)]
+    assert outside  # the fixture has edges that do not touch the cell
+    view = diagram_view(diagram, scope="B", owners=owners)
+    touching = [e for e in diagram.edges() if "heatpump" in (e.source, e.target)]
+    assert len(view["edges"]) <= len(touching)
+    drawn = {(e["source"], e["target"]) for e in view["edges"]}
+    assert not drawn & {(e.source, e.target) for e in outside}
+
+
+def test_diagram_view_empty_cell() -> None:
+    """A cell without blocks (an entity with no consumptions yet) is an empty level."""
+    diagram, owners = _community()
+    view = diagram_view(diagram, scope="E", owners=owners)
+    assert view["blocks"] == [] and view["edges"] == []
+    assert view["level"] == "cell:E"
+
+
+def test_diagram_view_entity_named_top_is_not_the_top_level() -> None:
+    diagram, owners = _community()
+    owners["heatpump"] = "top"
+    assert diagram_view(diagram, scope="top", owners=owners)["level"] == "cell:top"
+
+
+def test_cells_view_report_ids_without_owner_count_as_common() -> None:
+    cells = [_cell("A", "domestico", 1), _cell(cl.COMMON, cl.COMMON, None, 0)]
+    report = dg.DiagramReport(blocks={"x": ["falta"], "ghost": ["sin dueño"]})
+    view = cells_view(cells, [], {"x": "A"}, report)
+    blocks = {b["id"]: b for b in view["blocks"]}
+    assert blocks["cell:A"]["problems"] == ["falta"]
+    assert blocks[f"cell:{cl.COMMON}"]["problems"] == ["sin dueño"]
+    assert blocks[f"cell:{cl.COMMON}"]["status_text"] == "1 problema"
 
 
 def test_diagram_view_scope_none_unchanged() -> None:

@@ -1,11 +1,13 @@
 """Levels of the Conexiones diagram in Diseño: the cells (top level) and one cell inside.
 
-Pure helpers without Streamlit, so the navigation rules can be tested on their own. The level
-lives in ``st.session_state`` as a cell key (an entity id or :data:`COMMON`), or ``None`` for
-the top level.
+Pure helpers without Streamlit, so the navigation rules can be tested on their own. They
+hold no state: ``app/views/diseno.py`` keeps the level in ``st.session_state[SCOPE_KEY]`` as a
+cell key (an entity id or :data:`COMMON`), or ``None`` for the top level.
 """
 
 from __future__ import annotations
+
+from collections.abc import Mapping
 
 from milp_energy import api
 
@@ -50,6 +52,17 @@ def allowed_presets(scope: str) -> list[str]:
 def entity_of(scope: str | None) -> str | None:
     """Entity a block added in ``scope`` is tagged with (``None`` for the common cell)."""
     return None if scope is None or scope == COMMON else scope
+
+
+def scope_report(
+    report: api.DiagramReport, owners: Mapping[str, str], scope: str
+) -> api.DiagramReport:
+    """The problems of the blocks of the cell ``scope``. Blocks without owner and the problems
+    of the diagram as a whole go to the common cell, as in the cell cards."""
+    return api.DiagramReport(
+        blocks={b: list(ps) for b, ps in report.blocks.items() if owners.get(b, COMMON) == scope},
+        general=list(report.general) if scope == COMMON else [],
+    )
 
 
 def breadcrumb(cell: api.Cell) -> list[str]:

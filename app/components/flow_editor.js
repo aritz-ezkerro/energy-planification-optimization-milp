@@ -40,6 +40,11 @@ const CARRIER_SHAPES = {
   cold: "diamond",
 };
 
+/** True for the level of one cell (`cell:<key>`), not the top level nor the flat diagram. */
+function isCellLevel(level) {
+  return typeof level === "string" && level.startsWith("cell:");
+}
+
 function makeNonce() {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -134,7 +139,8 @@ function normaliseView(data) {
     edges,
     library,
     columns,
-    // "top" (the cells), a cell key, or null for the flat diagram of the whole system.
+    // "top" (the cells), "cell:<key>" (one cell), or null for the flat diagram of the whole
+    // system. Cell levels are prefixed so an entity whose id is "top" stays a cell level.
     level: typeof raw.level === "string" && raw.level ? raw.level : null,
     carriers: asObject(raw.carriers),
     icons: asObject(raw.icons),
@@ -372,7 +378,7 @@ export default function (component) {
     // A scenario without its own layout starts from the last one of its project; a cell
     // level, from where its blocks were in the flat diagram.
     const shared = readStore(projectKey);
-    const fallbacks = view.level !== null && view.level !== "top" ? [readStore(baseKey), readStore(baseProjectKey)] : [];
+    const fallbacks = isCellLevel(view.level) ? [readStore(baseKey), readStore(baseProjectKey)] : [];
     const found = [shared, ...fallbacks].find((saved) => saved && saved.positions);
     if (found) store.positions = Object.assign({}, found.positions);
   }
@@ -563,7 +569,7 @@ export default function (component) {
     legend.appendChild(item);
   }
   viewport.appendChild(legend);
-  const inside = view.level !== null && view.level !== "top";
+  const inside = isCellLevel(view.level);
   const hint =
     (view.level === "top" ? "Clic en una celda para entrar · " : "") +
     "Arrastra el fondo para desplazarte · Ctrl + rueda: zoom" +

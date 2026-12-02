@@ -233,7 +233,7 @@ def diagram_view(
     vector (``port:<outside cell>:<carrier>``, labelled «→ <cell name> · <vector>» with the
     names of ``cell_names``, falling back to the key); edges that become equal are drawn once
     and two opposite ones become one ``bidirectional`` edge. The view then carries ``level`` =
-    ``scope``.
+    ``"cell:<scope>"`` (the top level of :func:`cells_view` is ``"top"``).
     ``allowed_presets`` limits the library to those presets. Without ``scope`` nothing changes.
 
     Vector groups are flagged (``group``, ``members``); demands generated from the consumptions
@@ -333,7 +333,8 @@ def diagram_view(
         "dark": dark,
     }
     if scope is not None:
-        view["level"] = scope
+        # prefixed, so an entity whose id is "top" never reads as the top level
+        view["level"] = f"cell:{scope}"
     return view
 
 

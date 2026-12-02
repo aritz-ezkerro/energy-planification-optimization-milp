@@ -210,6 +210,7 @@ def build_cells(
     carriers: Mapping[str, str],
     networks: Mapping[str, tuple[str, ...]] | None = None,
     min_total: float | None = None,
+    unknown_tags_common: bool = False,
 ) -> list[Cell]:
     """One cell per entity (even without equipment) plus the common one, in section order.
 
@@ -217,6 +218,10 @@ def build_cells(
     out), ``carriers`` by bus id and ``networks`` by cell key. Equipment lines are added by
     (name, unit); ``min_total`` hides the ones below it. Demands are not equipment: the
     demand lines of a cell come from the annual energy of its entity.
+
+    A tag naming no entity gets its own «Sin clasificar» cell (a run keeps what it had);
+    with ``unknown_tags_common`` its equipment goes to the common cell instead, as
+    :func:`block_owners` places it in the design.
     """
     networks = networks or {}
     known = {e.id: e for e in entities}
@@ -230,8 +235,11 @@ def build_cells(
             continue
         tag = component.get("entity")
         key = str(tag) if tag else None
-        if key is not None and key not in known and key not in unknown:
-            unknown.append(key)
+        if key is not None and key not in known:
+            if unknown_tags_common:
+                key = None
+            elif key not in unknown:
+                unknown.append(key)
         label = names.get(component_id, component_id)
         carrier = carriers.get(_output_bus(component), "")
         lines = parts.setdefault(key, {})
@@ -464,8 +472,9 @@ def block_owners(diagram: dg.Diagram, spec: ConsumptionSpec) -> dict[str, str]:
     """Block id -> key of its cell (entity id or :data:`COMMON`).
 
     A component belongs to the entity it is tagged with (if the spec has it), a managed
-    demand to the entity that generates it. A bus belongs to the only entity whose demands
-    touch it; with several, or if it is a group, or with none, it is common.
+    demand to the entity that generates it. A bus (or a vector group) belongs to the only
+    entity whose demands touch it; with several, or with none, it is common. A tag naming no
+    entity of the spec is common too (as in :func:`build_cells` with ``unknown_tags_common``).
     """
     entities = {e.id for e in spec.entities}
     owners: dict[str, str] = {}
@@ -478,8 +487,7 @@ def block_owners(diagram: dg.Diagram, spec: ConsumptionSpec) -> dict[str, str]:
     for block in diagram.blocks:
         if block.is_bus:
             cells = touching.get(block.id, set())
-            single = len(cells) == 1 and block.id not in diagram.groups
-            owners[block.id] = next(iter(cells)) if single else COMMON
+            owners[block.id] = next(iter(cells)) if len(cells) == 1 else COMMON
         elif block.id in demands:
             owners[block.id] = demands[block.id]
         else:

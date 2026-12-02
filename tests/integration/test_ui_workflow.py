@@ -274,6 +274,22 @@ def test_design_page_merges_and_dissolves_buses(tmp_path: Path) -> None:
     assert len([c for c in diagram.buses().values() if c == "heat_lt"]) == 2
 
 
+def test_design_page_dissolves_a_recreated_group_again(tmp_path: Path) -> None:
+    """Every manual click is a new action: dissolving a group with the same id twice works."""
+    root, scenario = designed_project(tmp_path)
+    group = next(b for b in api.load_diagram(scenario).buses() if b.startswith("grupo_"))
+    at = _app(root, "diseno")
+    _button(at, "Disolver").click().run()
+    assert not at.exception, at.exception
+    at.multiselect(key="cell-network:cells").set_value(["residencial_a", "servicios"]).run()
+    _button(at, "Conectar a la red de calor").click().run()
+    assert not at.exception, at.exception
+    assert dg.is_group(api.load_diagram(scenario), group)  # the same id comes back
+    _button(at, "Disolver").click().run()
+    assert not at.exception, at.exception
+    assert not dg.is_group(api.load_diagram(scenario), group)
+
+
 SECTOR_SPEC = copy.deepcopy(GUIDED_SPEC)
 SECTOR_SPEC["entities"][0] |= {"sector": "domestico", "building_type": "unifamiliar"}
 

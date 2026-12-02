@@ -314,7 +314,96 @@ def test_cell_links_dedup() -> None:
 def test_cell_links_empty_entity_has_none() -> None:
     diagram, spec = _owner_fixture()
     links = cl.cell_links(diagram, cl.block_owners(diagram, spec))
+    # the fixture does produce links (A and B reach the common electricity bus) ...
+    assert cl.CellLink("A", cl.COMMON, "electricity") in links
+    assert cl.CellLink("B", cl.COMMON, "electricity") in links
+    # ... but none of them involves E, which has no blocks at all
     assert all("E" not in (link.source, link.target) for link in links)
+
+
+def _two_circuit_fixture() -> tuple[dg.Diagram, cs.ConsumptionSpec]:
+    """Entity A with two heat circuits on their own buses and a boiler on each."""
+    consumption = {"carrier": "heat_lt", "annual": "1 MWh", "profile": "p"}
+    spec, problems = cs.parse_spec(
+        {
+            "entities": [
+                {
+                    "id": "A",
+                    "name": "A",
+                    "consumptions": [
+                        {"id": "c1", "name": "C1", **consumption},
+                        {"id": "c2", "name": "C2", **consumption},
+                    ],
+                },
+                {"id": "B", "name": "B", "consumptions": []},
+            ]
+        }
+    )
+    assert spec is not None, problems
+    entity = spec.entity("A")
+    assert entity is not None
+    blocks = []
+    for n, consumption_spec in enumerate(entity.consumptions, start=1):
+        bus = f"bus_A_heat_lt_{n}"
+        blocks.append(dg.Block(bus, "bus", {"id": bus, "carrier": "heat_lt"}))
+        did = cs.demand_id(entity, consumption_spec)
+        blocks.append(dg.Block(did, "demand", {"id": did, "type": "demand", "bus": bus}))
+        boiler = f"boiler_{n}"
+        blocks.append(dg.Block(boiler, "converter", {"id": boiler, "output": bus, "entity": "A"}))
+    return dg.Diagram(blocks=blocks, groups={}), spec
+
+
+def test_block_owners_group_of_one_entity_stays_in_its_cell() -> None:
+    """Merging two buses of one cell keeps the group (and its boilers' links) in the cell."""
+    diagram, spec = _two_circuit_fixture()
+    merged, group = dg.merge_buses(diagram, "bus_A_heat_lt_2", "bus_A_heat_lt_1")
+    owners = cl.block_owners(merged, spec)
+    assert owners[group] == "A"
+    assert cl.cell_links(merged, owners) == []
+
+
+def test_block_owners_heat_network_of_one_entity_stays_in_its_cell() -> None:
+    diagram, spec = _two_circuit_fixture()
+    merged, group = cl.connect_heat_network(diagram, spec, ["A", "B"], "Red")
+    assert cl.block_owners(merged, spec)[group] == "A"
+
+
+def test_block_owners_group_of_several_entities_is_common() -> None:
+    diagram, spec = _owner_fixture()
+    merged, group = dg.merge_buses(diagram, "heat_B", "heat_A")
+    owners = cl.block_owners(merged, spec)
+    assert owners[group] == cl.COMMON
+    assert cl.CellLink("A", cl.COMMON, "heat_lt") in cl.cell_links(merged, owners)
+
+
+def test_design_cells_unknown_tag_is_common_like_its_owner() -> None:
+    """In the design an unknown entity tag gives no card: the equipment is common, as in
+    :func:`block_owners` (results keep their «Sin clasificar» card)."""
+    components = [{"id": "pv1", "type": "renewable", "entity": "zzz", "bus": "b"}]
+    sizes = {"pv1": cl.Sizing(0.0, 1.5, None, "MW")}
+    cells = cl.build_cells(
+        [], components, sizes, {}, carriers={"b": "electricity"}, unknown_tags_common=True
+    )
+    assert [c.key for c in cells] == [cl.COMMON]
+    assert cells[0].equipment[0].components == ("pv1",)
+
+
+def test_api_design_cells_folds_unknown_tags_into_common(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    diagram, spec = _owner_fixture()
+    scenario = _write_consumptions(tmp_path, spec.model_dump(mode="json"))
+    seen: dict[str, object] = {}
+    real = cl.build_cells
+
+    def spy(*args: object, **kwargs: object) -> list[cl.Cell]:
+        seen.update(kwargs)
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(cl, "build_cells", spy)
+    keys = [c.key for c in api.design_cells(scenario, diagram)]
+    assert seen.get("unknown_tags_common") is True
+    assert "zzz" not in keys and cl.block_owners(diagram, spec)["pv_x"] == cl.COMMON
 
 
 def _write_consumptions(tmp_path: Path, spec_raw: object | None, text: str | None = None) -> Path:

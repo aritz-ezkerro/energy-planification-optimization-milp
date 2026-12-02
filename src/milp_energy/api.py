@@ -1449,6 +1449,8 @@ def design_cells(scenario_path: Path, diagram: dg.Diagram | None = None) -> list
         names,
         carriers=diagram.buses(),
         networks=cells.cell_networks(diagram, spec),
+        # the same cells as cell_owners: a tag naming no entity is common
+        unknown_tags_common=True,
     )
 
 

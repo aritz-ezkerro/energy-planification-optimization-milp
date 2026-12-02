@@ -23,7 +23,7 @@ not rerun the app and the layout survives a reload.
     carriers: {carrier: {"color": str, "label": str}}
     selected: str | None
     dark:     bool
-    level:    str   # optional: "top" (the cells) or a cell key; absent in the flat diagram
+    level:    str   # optional: "top" (the cells) or "cell:<key>"; absent in the flat diagram
 
 The wrapper adds ``icons`` (data URIs of ``app/assets/icons``), ``storage_key``
 and ``height``.
@@ -33,9 +33,9 @@ Two block kinds only navigate between levels (``viz.cells_view`` and
 nor are the links that touch them:
 
 - ``kind: "cell"`` (top level, id ``cell:<key>``): wide card with name, subtitle and a
-  green or red dot (``ok``; ``problems`` in its tooltip, ``status_text`` «completa» or
-  «N problemas» also at the end of the subtitle). It can be moved; a click without
-  dragging emits ``enter``.
+  status line of its own: a ✓ or ! icon (``ok``) followed by ``status_text`` («completa»
+  or «N problemas», also at the end of the subtitle); ``problems`` go in its tooltip. It
+  can be moved; a click without dragging emits ``enter``.
 - ``kind: "port"`` (cell level, id ``port:<cell>:<carrier>``): pill on the border, coloured
   by its vector, one per other cell and vector («→ <cell name> · <vector>»). A click emits
   ``enter``.

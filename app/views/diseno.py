@@ -7,13 +7,14 @@ The diagram is the source of truth of buses, components and topology: every edit
 Buses of the same vector can be merged into a group (drag one onto the other) and dissolved
 (right click), so several consumptions share one supply system (ADR 0008).
 
-Conexiones has two levels (ADR 0011): the cells (one square per building type, by sector,
+Conexiones has two levels (ADR 0012): the cells (one square per building type, by sector,
 plus the common one) and, after clicking a square, the blocks of that cell with the links to
 the other cells as ports on the border. The level lives in ``session_state[SCOPE_KEY]``.
 """
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ from design_scope import (
     breadcrumb,
     entity_of,
     scope_of,
+    scope_report,
 )
 from forms import digest, put, show, show_save_message
 from quantity import number_input, quantity_input, split
@@ -742,6 +744,13 @@ def handle_action(diagram: api.Diagram, action: dict[str, Any]) -> None:
         apply(diagram, api.dg.disconnect, "desconectar", action["source"], action["target"])
 
 
+def manual_nonce(tag: str) -> str:
+    """Nonce of an action from a button: new on every click, so repeating the same action
+    (dissolve a group that came back with the same id, add the same preset again after
+    cancelling) is never taken for a replay."""
+    return f"{tag}:{uuid.uuid4().hex}"
+
+
 def preset_label(preset: str) -> str:
     spec = defaults.BLOCK_PRESETS[preset]
     return f"{spec['group']} · {spec['label']}"
@@ -758,9 +767,7 @@ def manual_controls(
             "Añadir bloque", presets, format_func=preset_label, key=f"diagram:add:{path.name}"
         )
         if a2.button("Añadir", icon=":material/add:", key=f"diagram:add:btn:{path.name}"):
-            handle_action(
-                diagram, {"op": "add", "preset": preset, "nonce": f"manual:{scope}:{preset}"}
-            )
+            handle_action(diagram, {"op": "add", "preset": preset, "nonce": manual_nonce("add")})
         c1, c2, c3 = st.columns([2, 2, 1], vertical_alignment="bottom")
         source = c1.selectbox(
             "Conectar desde", ids, format_func=labelled(diagram), key=f"diagram:src:{path.name}"
@@ -797,7 +804,7 @@ def group_controls(diagram: api.Diagram, ids: list[str], *, flat: bool) -> None:
     if g3.button("Fusionar", icon=":material/merge:", key=f"diagram:merge:{path.name}"):
         handle_action(
             diagram,
-            {"op": "merge", "source": source, "target": target, "nonce": f"m:{source}:{target}"},
+            {"op": "merge", "source": source, "target": target, "nonce": manual_nonce("merge")},
         )
     if flat:
         carriers = sorted({c for b, c in diagram.buses().items()})
@@ -831,7 +838,7 @@ def dissolve_controls(diagram: api.Diagram, buses: list[str]) -> None:
         key=f"diagram:split:{path.name}",
     )
     if s2.button("Disolver", icon=":material/call_split:", key=f"diagram:split:b:{path.name}"):
-        handle_action(diagram, {"op": "split", "id": group, "nonce": f"s:{group}"})
+        handle_action(diagram, {"op": "split", "id": group, "nonce": manual_nonce("split")})
 
 
 def names(diagram: api.Diagram, group: str) -> list[str]:
@@ -855,12 +862,18 @@ def mount(diagram: api.Diagram, view: dict[str, Any]) -> None:
         handle_action(diagram, action)
 
 
-def report_summary(report: api.DiagramReport) -> None:
+def report_summary(report: api.DiagramReport, *, cell: bool = False) -> None:
+    """State of the whole diagram, or of one cell (``cell``: ``report`` already filtered)."""
     if report.ok:
-        st.success("Diagrama completo: todos los bloques están configurados y conectados.")
+        st.success(
+            "Celda completa: todos sus bloques están configurados y conectados."
+            if cell
+            else "Diagrama completo: todos los bloques están configurados y conectados."
+        )
     else:
         count = plural(len(report.messages()), "problema")
-        with st.expander(f"Diagrama incompleto: {count}"):
+        title = "Celda incompleta" if cell else "Diagrama incompleto"
+        with st.expander(f"{title}: {count}"):
             for problem in report.messages():
                 st.markdown(f"- {problem}")
 
@@ -925,7 +938,10 @@ def edit_level(
         add_dialog(diagram, str(pending["preset"]), pending.get("index"), scope)
     elif isinstance(doomed, str) and doomed in ids and doomed not in diagram.managed:
         delete_dialog(diagram, doomed)
-    report_summary(report)
+    if scope is None:
+        report_summary(report)
+    else:
+        report_summary(scope_report(report, owners or {}, scope), cell=True)
     if cell is not None:
         render_cell(cell, key="cell", add=lambda c: add_form(diagram, c))
     manual_controls(diagram, ids, presets, scope=scope)
@@ -946,7 +962,7 @@ def top_level(
 ) -> None:
     """The cells: navigate into one, and join or split heat networks between them."""
     st.caption(
-        "Cada cuadrado es una celda: un tipo de edificio, en el marco de su sector, o «Comunes "
+        "Cada cuadrado es una celda: un tipo de edificio, en la columna de su sector, o «Comunes "
         "y externos» (red, combustibles y equipos compartidos). Las líneas son los vectores que "
         "comparten. **Haz clic en una celda** para ver y editar sus equipos. El número de "
         "edificios y la cubierta se cambian en «Consumos»."

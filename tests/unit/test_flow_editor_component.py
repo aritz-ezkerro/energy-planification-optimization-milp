@@ -40,7 +40,7 @@ def test_component_data_keeps_port_blocks_and_cell_level() -> None:
     owners["heatpump"] = "B"
     view = viz.diagram_view(diagram, scope="B", owners=owners)
     data = flow_editor.component_data(view, storage_key="proyecto/actual", height=640)
-    assert data["level"] == "B"
+    assert data["level"] == "cell:B"
     kinds = {b["id"]: b["kind"] for b in data["blocks"]}
     assert "port" in kinds.values() and kinds == {b["id"]: b["kind"] for b in view["blocks"]}
     used = {b["icon"] for b in view["blocks"]} | {x["icon"] for x in view["library"]}
