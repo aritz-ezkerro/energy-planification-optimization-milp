@@ -64,7 +64,8 @@ buses:
   - {id: gas,  carrier: natural_gas}
 
 components:                      # todos admiten `entity: <id de entidad>` (celda; sin él, común).
-                                 # El compilador lo ignora.
+                                 # y `subtype: <id de subtipo>` de esa entidad (ADR 0013).
+                                 # El compilador ignora las dos etiquetas.
                                  # Renombrar una entidad cambia la etiqueta; borrarla borra sus equipos y demandas.
   - id: grid_import
     type: grid_import
@@ -204,8 +205,16 @@ entities:
         carrier: heat_lt
         annual: 9.0 MWh              # por unidad y año (kWh, MWh o GWh, de una lista)
         profile: calefaccion         # perfil de timeseries/profiles.parquet
-        # circuit: Gas natural       # opcional: nombre del circuito que lo abastece
+        # circuit: Gas natural       # opcional: nombre del circuito que lo abastece (no con subtypes)
         # block: demanda_calor       # solo justo tras importar: id de su demanda antigua
+    subtypes:                   # opcional (ADR 0013): reparte los consumos de calor del tipo
+      - id: gas_natural         # derivado del nombre; se conserva al renombrar
+        name: Gas natural
+        units: 15               # edificios del subtipo; la suma de los subtipos = units del tipo
+        heating: gas_boiler     # opcional: tecnología de categoría boiler del catálogo
+        fuel_bus: bus_gas       # opcional: bus del combustible (alimentado por un commodity)
+        # existing_power: "300 kW"  # opcional: potencia existente de TODOS sus edificios
+      - {id: gasoleo, name: Gasóleo, units: 10, heating: gas_boiler, fuel_bus: bus_gasoleo}
 hidden_profiles: [industria]      # perfiles quitados en este escenario (y en sus copias)
 ```
 
@@ -219,6 +228,8 @@ hidden_profiles: [industria]      # perfiles quitados en este escenario (y en su
 - **Demanda horaria:** $D_t = A\cdot N\cdot p_t/\Delta t$ (MW), con $\sum_t D_t\Delta t = A N$. Cada consumo genera una demanda `dem_<entidad>_<consumo>` (o su `block`) en `components` con `profile: ts:<id>`, y su columna en la serie del escenario (fuente «Consumos: …»).
 - **Red eléctrica común (v0.3, ADR 0011).** Un consumo eléctrico creado de nuevo se conecta por defecto a un único bus `bus_electricidad` («Electricidad (red común)»), compartido por todas las entidades; los excedentes de FV de cubierta se comparten así entre celdas. Los proyectos existentes no se reagrupan al abrirlos: una demanda ya colocada conserva su bus, y si el usuario separa la red, guardar en Consumos lo respeta. Calor y frío siguen siendo un bus por entidad y vector. El campo opcional `circuit` de un consumo crea un bus propio `bus_<entidad>_<vector>_<slug(circuito)>`: consumos de la misma entidad, vector y circuito comparten bus (p. ej. calefacción y ACS de un combustible), y circuitos distintos nunca se juntan al renombrar ids.
 - Sin circuito, las demandas de una misma entidad y vector comparten un bus, `bus_<entidad>_<vector>`, que en el diagrama se muestra como «<entidad> · <vector>» (`labels:` del fichero del diagrama). Si ese bus ya se fusionó en un grupo, un consumo nuevo se conecta al grupo. Un consumo que ya existía conserva su bus (aunque sea un grupo). Los ids generados se guardan en el diagrama (`consumptions:`) para saber qué borrar. Los proyectos con el esquema anterior (un bus por consumo, `bus_<entidad>_<consumo>`) se pasan a este al abrirlos: los buses de una misma entidad y vector se unen, también dentro de los grupos existentes.
+- **Subtipos de edificio (v0.3, ADR 0013).** `subtypes` es opcional y no existe en transporte. Validación: la suma de `units` de los subtipos es exactamente la del tipo, nombres no vacíos y distintos (también como circuito), y un consumo de calor del tipo no puede llevar `circuit` (lo fija el subtipo). Todo lo que construye demandas, series, buses y celdas lee la **vista aplanada** (`consumptions.flatten`, `workspace.load_effective_consumptions`): cada consumo `heat_lt` del tipo pasa a uno por subtipo, id `<consumo>_<subtipo>` (demanda `dem_<entidad>_<consumo>_<subtipo>`), mismo perfil, circuito = nombre del subtipo (bus `bus_<entidad>_heat_lt_<slug(subtipo)>`) y anual × `units_subtipo / units`; la suma de las demandas de los subtipos es la del tipo. Electricidad y frío no se reparten. Un tipo sin subtipos da los mismos ids que antes. El fichero guarda la especificación con subtipos.
+- **Caldera existente gestionada por subtipo.** Cada subtipo con `heating` genera al guardar un componente `boiler` `caldera_<entidad>_<subtipo>` con `entity`, `subtype`, `technology: <heating>`, `output` = bus de calor del subtipo, `input` = `fuel_bus` (si falta o no existe, queda como borrador en el diagrama y no llega al YAML) y `capacity: {existing: "<x> MW"}`, con $x$ = `existing_power` o, si está vacío, la punta horaria de calor del subtipo $\max_t \sum_c A_c N_s p_{c,t}/\Delta t$ (recalculada en cada guardado). Sus ids se guardan en el fichero del diagrama (clave `equipment`) y Diseño los muestra bloqueados. Borrar el subtipo o quitar su `heating` borra la caldera, sus casos de variabilidad y su bus si nadie más lo usa.
 - Un escenario anterior a ADR 0008 importa sus demandas al abrir el paso Consumos: una entidad «Consumos del escenario» con un consumo por demanda (anual = $\sum D_t\Delta t$, perfil = $D_t\Delta t/$anual), mismas ids y mismos valores horarios.
 
 ### 2.1 Diagrama del escenario (`scenarios/diagrams/<nombre>.yaml`)
@@ -241,6 +252,7 @@ groups:                         # agrupaciones de vectores (ADR 0008)
       dem_residencial_a_calefaccion: {bus: bus_residencial_a_calefaccion}
       dem_servicios_calor: {bus: bus_servicios_calor}
 consumptions: [dem_residencial_a_calefaccion, dem_servicios_calor]   # demandas generadas
+equipment: [caldera_residencial_a_gas_natural]   # calderas existentes gestionadas por subtipo (ADR 0013)
 labels:                         # nombre visible de los buses generados por Consumos
   bus_residencial_a_heat_lt: Residencial tipo A · calor
 ```
@@ -262,7 +274,7 @@ Reglas:
 - Si falta el fichero o está dañado, se usa el orden del YAML y no hay borradores. Borrarlo no cambia el escenario.
 - `milp-energy run`/`validate` y el compilador solo leen el YAML: los borradores no se optimizan.
 
-**Bloques etiquetados por celda (v0.3).** Cada componente puede llevar `entity: <id de entidad>` en el escenario: el equipo pertenece a esa celda (un edificio tipo repetido N veces). Sin `entity` es común (FV en suelo, eólica, red, suministros, baterías comunitarias). El compilador lo ignora: no hay restricciones ni términos nuevos, y el autoconsumo solo se conoce para el conjunto (ADR 0011, enfoque A). `scenarios/cells.py::build_cells` agrupa los equipos por celda y sector; el límite de FV de cubierta de una celda se propone con P-ROOF. Al renombrar una entidad se actualiza la etiqueta de sus equipos; al borrarla se borran sus equipos tras confirmación.
+**Bloques etiquetados por celda (v0.3).** Cada componente puede llevar `entity: <id de entidad>` en el escenario: el equipo pertenece a esa celda (un edificio tipo repetido N veces). Sin `entity` es común (FV en suelo, eólica, red, suministros, baterías comunitarias). El compilador lo ignora: no hay restricciones ni términos nuevos, y el autoconsumo solo se conoce para el conjunto (ADR 0011, enfoque A). `scenarios/cells.py::build_cells` agrupa los equipos por celda y sector; el límite de FV de cubierta de una celda se propone con P-ROOF. Al renombrar una entidad se actualiza la etiqueta de sus equipos; al borrarla se borran sus equipos tras confirmación. Un componente puede llevar además `subtype: <id de subtipo>` de su entidad (ADR 0013): `build_cells` le da una línea propia por subtipo («Caldera de gas · Gasóleo», media por edificio sobre los edificios del subtipo); sin etiqueta, o si no nombra un subtipo de la entidad, cuenta para el tipo entero. También se ignora en el compilador.
 
 **Escenario por defecto** (plantilla `community`, `milp-energy init --template community`):
 - buses `bus_elec_res`, `bus_elec_serv`, `bus_calor` y `bus_gas`;

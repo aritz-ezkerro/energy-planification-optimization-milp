@@ -3,6 +3,7 @@
 - Estado: aceptada · 2026-12-01
 - Afecta a: ADR 0008 y 0009 (Consumos y Diseño); no cambia la formulación del optimizador
 - Nota (2026-12-02): la vista de celdas de Diseño (pestaña «Celdas») pasa al [ADR 0012](0012-celdas-en-conexiones.md): las celdas son ahora el nivel superior del diagrama de Conexiones y la pestaña desaparece. El resto del ADR sigue vigente.
+- Nota (2026-12-02): los subtipos de edificio del [ADR 0013](0013-subtipos-de-edificio.md) reutilizan el mecanismo `circuit` (un bus de calor por subtipo); en un tipo con subtipos, sus consumos de calor no admiten `circuit` propio.
 
 ## Contexto
 
