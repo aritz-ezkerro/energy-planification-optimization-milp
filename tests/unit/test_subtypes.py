@@ -112,13 +112,33 @@ def test_heat_consumption_with_circuit_rejected_with_subtypes() -> None:
     assert cs.subtype_problems(cs.ConsumptionSpec(entities=[plain])) == []
 
 
-def test_subtype_names_must_be_unique() -> None:
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("Gas", "Gas"), ("Gas", "gas "), ("Gas-1", "Gas 1"), ("Gas natural", "gas-natural")],
+)
+def test_subtype_names_must_be_unique_as_circuits(first: str, second: str) -> None:
     twins = [
-        cs.Subtype(id="a", name="Gas", units=50),
-        cs.Subtype(id="b", name="Gas", units=50),
+        cs.Subtype(id="a", name=first, units=50),
+        cs.Subtype(id="b", name=second, units=50),
     ]
-    with pytest.raises(ValidationError, match="Gas"):
+    with pytest.raises(ValidationError, match="mismo bus de calor"):
         _entity(twins)
+    # an in-memory spec that bypassed the validator is reported too, naming both subtypes
+    spec = cs.ConsumptionSpec(entities=[_entity(_subtypes())])
+    spec.entities[0].subtypes = twins
+    problems = cs.subtype_problems(spec)
+    assert any(f"«{first}»" in p and f"«{second}»" in p and "Unifamiliar" in p for p in problems)
+    assert any("mismo bus de calor" in p for p in cs.spec_problems(spec, None))
+
+
+def test_different_subtype_names_accepted() -> None:
+    entity = _entity(
+        [
+            cs.Subtype(id="a", name="Gas natural", units=50),
+            cs.Subtype(id="b", name="Gasóleo", units=50),
+        ]
+    )
+    assert cs.subtype_problems(cs.ConsumptionSpec(entities=[entity])) == []
 
 
 def test_transport_with_subtypes_rejected() -> None:
@@ -134,13 +154,14 @@ def test_transport_with_subtypes_rejected() -> None:
 
 def test_subtype_ids_follow_names_and_survive_rename() -> None:
     subtypes = [
-        cs.Subtype(id="s1", name="Caldera de gas", units=60),
-        cs.Subtype(id="s2", name="Caldera-de-gas", units=40),
+        cs.Subtype(id="s1", name="Caldera de gas natural de condensación, bloque A", units=60),
+        cs.Subtype(id="s2", name="Caldera de gas natural de condensación, bloque B", units=40),
     ]
     entity = _entity(subtypes)
     spec, renames = cs.assign_ids(cs.ConsumptionSpec(entities=[entity]))
-    assert [s.id for s in spec.entities[0].subtypes] == ["caldera_de_gas", "caldera_de_gas_2"]
-    assert renames.subtypes[("unifamiliar", "s1")] == ("unifamiliar", "caldera_de_gas")
+    base = "caldera_de_gas_natural_de_condensacion_b"  # names cut to 40 characters
+    assert [s.id for s in spec.entities[0].subtypes] == [base, f"{base}_2"]
+    assert renames.subtypes[("unifamiliar", "s1")] == ("unifamiliar", base)
     assert renames
 
     before, _ = cs.assign_ids(cs.ConsumptionSpec(entities=[_entity(_subtypes())]))

@@ -387,18 +387,19 @@ def _subtype_rule_problems(entity: Entity) -> list[str]:
         problems.append(
             f"«{entity.name}»: el sector «transporte» no tiene edificios; quita sus subtipos"
         )
-    seen: set[str] = set()
-    reported: set[str] = set()
+    # Names are told apart as circuits are (circuit_key): «Gas 1» and «Gas-1» would share one
+    # heat bus. The slug also covers repeated names and case-only differences.
+    first: dict[str | None, str] = {}
     for s in entity.subtypes:
-        key = s.name.strip().casefold()
-        if key not in seen:
-            seen.add(key)
-        elif key not in reported:
-            reported.add(key)
-            problems.append(
-                f"«{entity.name}»: el subtipo «{s.name}» está repetido; "
-                "da a cada subtipo un nombre distinto"
-            )
+        key = circuit_key(s.name)
+        if key not in first:
+            first[key] = s.name
+            continue
+        problems.append(
+            f"«{entity.name}»: los subtipos «{first[key]}» y «{s.name}» tienen el mismo nombre "
+            "o solo se diferencian en mayúsculas, espacios o signos y compartirían el mismo "
+            "bus de calor; da a cada subtipo un nombre distinto"
+        )
     total = sum(s.units for s in entity.subtypes)
     if total != entity.units:
         problems.append(
@@ -485,6 +486,10 @@ def assign_ids(
     Subtype ids follow their names too (unique in the entity, same carrying of the old id);
     for the heat consumptions split among subtypes (:func:`flatten`) the renames also cover
     the split demand and the bus of the subtype's circuit.
+
+    ``spec`` must already be valid (built with :func:`parse_spec` and free of
+    :func:`spec_problems`): the output ``ConsumptionSpec`` re-runs the ``Entity`` validators, so
+    an entity that breaks the subtype rules (sum of buildings, names) raises here.
     """
     source = previous or spec
     old_items = {(e.id, c.id): (e, c) for e, c in source.items()}
