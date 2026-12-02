@@ -59,18 +59,27 @@ def entity_blocks(diagram: dg.Diagram, entity_id: str) -> list[str]:
 
 
 def retag_blocks(
-    diagram: dg.Diagram, renames: Mapping[str, str], removed: Collection[str]
+    diagram: dg.Diagram,
+    renames: Mapping[str, str],
+    removed: Collection[str],
+    subtypes: Mapping[tuple[str, str], tuple[str, str]] | None = None,
 ) -> dg.Diagram:
-    """Carry the entity tags over a change of the entities.
+    """Carry the entity and subtype tags over a change of the entities.
 
     First the blocks of the ``removed`` entities are deleted, then the tags are renamed
-    (``renames``: old entity id -> new one, applied at once). Both use the old ids, so an
-    entity that takes the id of a removed one does not take its equipment.
+    (``renames``: old entity id -> new one; ``subtypes``: (old entity id, old subtype id) ->
+    (new entity id, new subtype id); all applied at once). All use the old ids, so an entity
+    that takes the id of a removed one does not take its equipment.
     """
     new = dg.remove_blocks(diagram, [i for e in removed for i in entity_blocks(diagram, e)])
     for block in new.blocks:
         tag = block.data.get("entity")
-        if isinstance(tag, str) and tag in renames:
+        if not isinstance(tag, str):
+            continue
+        sub = block.data.get("subtype")
+        if subtypes and isinstance(sub, str) and (tag, sub) in subtypes:
+            block.data["subtype"] = subtypes[(tag, sub)][1]
+        if tag in renames:
             block.data["entity"] = renames[tag]
     return new
 
@@ -595,6 +604,38 @@ def _born_in_subtype(
     peak = sub.peak_heat_mw(spec, profiles, entity.id, subtype.id)
     if peak > 0:  # spec decision 7: the maximum is born equal to the peak
         block.data["capacity"] = {**capacity, "invest": True, "max": sub.mw_text(peak)}
+
+
+def move_to_subtype(
+    diagram: dg.Diagram, spec: ConsumptionSpec, block_id: str, subtype_id: str
+) -> dg.Diagram:
+    """Connect the heat ports of the tagged block ``block_id`` to the heat bus of its
+    building subtype ``subtype_id`` (or the group it was merged into), as
+    :func:`add_to_cell` does for a new block; its other ports keep their buses.
+
+    A heat port is one whose expected vector is ``heat_lt`` (for a storage, the vector of the
+    bus it is on). Used when the subtype of existing equipment changes in Diseño. ``spec`` as
+    stored, with its subtypes; an unknown subtype raises ``DiagramError``.
+    """
+    new = diagram.copy()
+    block = new.block(block_id)
+    entity, subtype = _subtype(spec, block.data.get("entity"), subtype_id)
+    buses = new.buses()
+    target = sub.heat_bus_id(entity, subtype)
+    for port in dg.PORTS.get(block.kind, ()):
+        if block.kind == dg.STORAGE_TYPE:
+            carrier = buses.get(str(block.data.get(port)))
+        else:
+            carrier = dg.EXPECTED_CARRIER.get((block.kind, port))
+        if carrier != _HEAT or sub.resolve_bus(new, target) is None:
+            continue
+        for group in new.groups.values():  # a member remembered for the old bus goes
+            links = group.get("links") or {}
+            (links.get(block_id) or {}).pop(port, None)
+            if block_id in links and not links[block_id]:
+                links.pop(block_id)
+        sub.connect_port(new, block.data, port, target)
+    return new
 
 
 def connect_heat_network(

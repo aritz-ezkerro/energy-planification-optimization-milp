@@ -15,6 +15,7 @@ the other cells as ports on the border. The level lives in ``session_state[SCOPE
 from __future__ import annotations
 
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -553,7 +554,12 @@ def block_form(diagram: api.Diagram, block_id: str) -> None:
             new = build_component(kind, values)
             new["id"] = block_id  # ids are never typed: the block keeps its own
             apply(
-                diagram, api.dg.update_block, f"guardar «{name}»", block_id, new, saved=f"«{name}»"
+                diagram,
+                partial(api.update_cell_block, path),
+                f"guardar «{name}»",
+                block_id,
+                new,
+                saved=f"«{name}»",
             )
     if block_id in diagram.managed:
         st.caption("Este consumo se edita o elimina en el paso «Consumos».")
@@ -843,13 +849,14 @@ def managed_message(diagram: api.Diagram, block_id: str) -> str:
 
 
 def link(diagram: api.Diagram, edit: Any, what: str, source: str, target: str) -> None:
-    """Connect or disconnect two blocks; refused when one of them is generated from Consumos
-    (its connections follow the consumptions and the subtypes)."""
-    managed = next((b for b in (source, target) if diagram.is_managed(str(b))), None)
+    """Connect or disconnect two blocks; refused when one of them is existing equipment
+    generated from the subtypes in Consumos (its connections follow them). The demands
+    generated from Consumos can be reconnected (saving Consumos respects a split network)."""
+    managed = next((b for b in (source, target) if str(b) in diagram.managed_equipment), None)
     if managed is not None:
         st.info(
             f"No se puede {what}: «{name_of(diagram, str(managed))}» se genera desde los "
-            "consumos y sus conexiones se editan en el paso «Consumos»."
+            "subtipos y sus conexiones se editan en el paso «Consumos»."
         )
         return
     apply(diagram, edit, what, source, target)

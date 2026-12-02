@@ -14,6 +14,7 @@ from typing import Any
 from milp_energy import defaults
 from milp_energy.scenarios.cells import COMMON, SECTOR_LABELS, Cell, CellLink, sections
 from milp_energy.scenarios.diagram import (
+    CARRIER_LABELS,
     COLUMN_LABELS,
     COLUMNS,
     EXPECTED_CARRIER,
@@ -24,6 +25,7 @@ from milp_energy.scenarios.diagram import (
     Block,
     Diagram,
     DiagramReport,
+    block_label,
     column_of,
     group_members,
 )
@@ -47,42 +49,10 @@ TYPE_LABELS = {
     "demand": "Demanda",
     "bus": "Bus",
 }
-CARRIER_LABELS = {
-    "electricity": "electricidad",
-    "heat_lt": "calor",
-    "cold": "frío",
-    "natural_gas": "gas natural",
-}
 
 
 def _preset_kind(spec: dict[str, Any]) -> str:
     return "bus" if "bus" in spec else str(spec["component"]["type"])
-
-
-_SUFFIX = re.compile(r"_(\d+)$")
-
-
-def block_label(diagram: Diagram, block_id: str) -> str:
-    """Name a block is shown with (UI text), so that ids stay out of sight.
-
-    A component shows its name (``description``); a generated bus its label («Servicios ·
-    electricidad»); a vector group «Grupo calor (2)»; any other bus «Bus de <vector>» (with the
-    number of its id, if any). The id is only the last resort.
-    """
-    if not diagram.has(block_id):
-        return block_id
-    block = diagram.block(block_id)
-    if not block.is_bus:
-        return str(block.data.get("description") or diagram.labels.get(block_id) or block_id)
-    carrier = str(block.data.get("carrier", ""))
-    vector = CARRIER_LABELS.get(carrier, carrier)
-    members = group_members(diagram, block_id)
-    if members:
-        return f"Grupo {vector} ({len(members)})"
-    if block_id in diagram.labels:
-        return diagram.labels[block_id]
-    match = _SUFFIX.search(block_id)
-    return f"Bus de {vector}" + (f" {match.group(1)}" if match else "")
 
 
 def _words(*texts: object) -> str:
@@ -241,8 +211,10 @@ def diagram_view(
     subtitle with «· <subtype name>» (the same kind of block; only its label changes).
 
     Vector groups are flagged (``group``, ``members``); demands generated from the consumptions
-    (``diagram.managed``) show their name and are ``locked`` (edited in Consumos), like the
-    existing equipment of the building subtypes (``diagram.managed_equipment``). Palette
+    (``diagram.managed``) show their name and are ``locked`` (no delete button: edited in
+    Consumos), like the existing equipment of the building subtypes
+    (``diagram.managed_equipment``), which is also ``fixed``: its connections are not edited
+    by hand either (a managed demand can still be reconnected). Palette
     presets of ``exclude_kinds`` are left out. Every block carries its logo (``icon``, see
     :func:`icon_key`) and its connection points (``ports``); ``carriers`` gives the colour and
     name of each vector.
@@ -292,6 +264,7 @@ def diagram_view(
                     "group": bool(members),
                     "members": members,
                     "locked": diagram.is_managed(b.id),
+                    "fixed": b.id in diagram.managed_equipment,
                     **({} if subtype is None else {"subtype": subtype}),
                 }
             )
@@ -419,6 +392,7 @@ def _port_block(port_id: str, cell_name: str, edge: Mapping[str, Any]) -> dict[s
         "group": False,
         "members": [],
         "locked": True,
+        "fixed": True,
     }
 
 

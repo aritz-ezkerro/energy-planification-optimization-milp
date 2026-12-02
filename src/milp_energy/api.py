@@ -95,7 +95,6 @@ from milp_energy.scenarios.templates import template_scenario as _template_scena
 from milp_energy.solve import LOG_FILE, RawResults, SolveStatus, solve_scenario
 from milp_energy.solve.warm_start import RELAXATION_LOG_FILE
 from milp_energy.validation import ValidationReport, validate_bundle
-from milp_energy.viz.diagram import block_label
 
 log = logging.getLogger(__name__)
 
@@ -822,6 +821,10 @@ def catalog_for_scenario(scenario_path: Path) -> dict[str, dict[str, str]]:
     }
 
 
+#: Errors of reading a project file the user may have broken (catalogue, diagram).
+_UNREADABLE = (MilpEnergyError, OSError, ValueError, yaml.YAMLError, PydanticValidationError)
+
+
 @dataclass(frozen=True)
 class SubtypeOptions:
     """Choices of the subtype editor of Consumos (ids -> names shown)."""
@@ -833,20 +836,30 @@ class SubtypeOptions:
 
 
 def subtype_options(scenario_path: Path) -> SubtypeOptions:
-    """Boilers of the project catalogue and fuel buses of the current diagram, for subtypes."""
+    """Boilers of the project catalogue and fuel buses of the current diagram, for subtypes.
+
+    An unreadable catalogue or diagram gives no options (the page that edits it says why),
+    never an exception: the Consumos page must still open."""
+    try:
+        technologies = catalog_for_scenario(scenario_path)
+    except _UNREADABLE:
+        technologies = {}
     boilers = {
         tech_id: info["name"]
-        for tech_id, info in catalog_for_scenario(scenario_path).items()
+        for tech_id, info in technologies.items()
         if info["category"] == "boiler"
     }
-    diagram = load_diagram(scenario_path)
+    try:
+        diagram = load_diagram(scenario_path)
+    except _UNREADABLE:
+        return SubtypeOptions(boilers=boilers, fuel_buses={})
     buses = diagram.buses()
     fed = [
         str(b.data.get("bus"))
         for b in diagram.blocks
         if b.kind == "commodity" and b.data.get("bus") in buses
     ]
-    fuel_buses = {bus: block_label(diagram, bus) for bus in dict.fromkeys(fed)}
+    fuel_buses = {bus: dg.block_label(diagram, bus) for bus in dict.fromkeys(fed)}
     return SubtypeOptions(boilers=boilers, fuel_buses=fuel_buses)
 
 
@@ -1473,7 +1486,7 @@ def design_cells(scenario_path: Path, diagram: dg.Diagram | None = None) -> list
         ) from exc
     try:
         technologies = catalog_for_scenario(scenario_path)
-    except (MilpEnergyError, OSError, ValueError, yaml.YAMLError, PydanticValidationError):
+    except _UNREADABLE:
         technologies = {}
     components = [b.data for b in diagram.blocks if not b.is_bus]
     names = {
@@ -1546,6 +1559,25 @@ def add_cell_block(
     return cells.add_to_cell(
         diagram, spec, entity_id, preset, ports, subtype_id=subtype_id, profiles=profiles
     )
+
+
+def update_cell_block(
+    scenario_path: Path, diagram: dg.Diagram, block_id: str, data: dict[str, Any]
+) -> dg.Diagram:
+    """Save the fields of a component from its form (``dg.update_block``). When its building
+    subtype changes to another subtype, its heat ports move to that subtype's heat bus
+    (``cells.move_to_subtype``); with «Todo el tipo» they stay where they are."""
+    old = diagram.block(block_id).data.get("subtype") if diagram.has(block_id) else None
+    new = dg.update_block(diagram, block_id, data)
+    subtype = data.get("subtype")
+    new_id = str(data.get("id", block_id))
+    if not subtype or subtype == old or not new.has(new_id):
+        return new
+    try:
+        spec = ws.load_consumptions(scenario_path)
+    except MilpEnergyError:
+        return new  # Consumos reports the broken spec; the tag is saved anyway
+    return cells.move_to_subtype(new, spec, new_id, str(subtype))
 
 
 def connect_heat_network(
@@ -1657,6 +1689,7 @@ BUILDING_TYPE_LABELS = cells.BUILDING_TYPE_LABELS
 UNCLASSIFIED = cells.UNCLASSIFIED
 TRANSPORT = str(cs.Sector.TRANSPORT)
 slug = cs.slug
+circuit_key = cs.circuit_key
 unique_slug = cs.unique_slug
 demand_id = cs.demand_id
 dump_consumptions = cs.dump_spec
@@ -1664,6 +1697,28 @@ scenario_runs = ws.scenario_runs
 variability_runs = ws.variability_runs
 latest_valid = ws.latest_valid
 load_variability = ws.load_variability
+
+
+@dataclass(frozen=True)
+class ConsumptionsSave:
+    """Outcome of :func:`apply_consumptions_checked`."""
+
+    #: What is wrong (empty = saved and applied to the scenario).
+    problems: list[str]
+    #: Whether the spec file was written: ``False`` when it was rejected before (schema,
+    #: names of subtypes that collide...), ``True`` when saved but maybe not applied.
+    written: bool
+
+
+def apply_consumptions_checked(scenario_path: Path, raw_spec: dict[str, Any]) -> ConsumptionsSave:
+    """:func:`apply_consumptions`, telling a spec rejected before writing anything from one
+    written but not applied (incomplete)."""
+    if not scenario_path.is_file():
+        return ConsumptionsSave([f"scenario file not found: {scenario_path}"], written=False)
+    parsed, problems = cs.parse_spec(raw_spec)
+    if parsed is None:
+        return ConsumptionsSave(problems, written=False)
+    return ConsumptionsSave(apply_consumptions(scenario_path, raw_spec), written=True)
 
 
 def apply_consumptions(scenario_path: Path, raw_spec: dict[str, Any]) -> list[str]:

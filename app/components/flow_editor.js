@@ -111,6 +111,8 @@ function normaliseView(data) {
       group: b.group === true,
       members: asArray(b.members).map(String),
       locked: b.locked === true || nav,
+      // fixed: its connections are not edited by hand (cells, ports, managed equipment)
+      fixed: b.fixed === true || nav,
     });
   }
   const edges = asArray(raw.edges)
@@ -365,8 +367,9 @@ export default function (component) {
   const nameOf = (id) => (blockById.get(id) || { label: id }).label;
   const columnCount = (column) => view.blocks.filter((b) => b.column === column).length;
   // A link that touches a cell or a port is not deleted from the canvas.
-  // Edges of cells, ports and blocks generated from Consumos (locked) are not edited here.
-  const isFixed = (e) => blockById.get(e.source).locked || blockById.get(e.target).locked;
+  // Edges of cells, ports and managed equipment (fixed) are not edited here; the edges of
+  // the demands generated from Consumos are (only the block itself is locked).
+  const isFixed = (e) => blockById.get(e.source).fixed || blockById.get(e.target).fixed;
   if (ui.selectedEdge && !view.edges.some((e) => edgeKey(e.source, e.target) === ui.selectedEdge)) {
     ui.selectedEdge = null;
   }
@@ -514,8 +517,8 @@ export default function (component) {
       del.title = b.group ? "Disolver «" + b.label + "»" : "Eliminar «" + b.label + "»";
       blk.appendChild(del);
     }
-    // Cells, ports and locked blocks keep their ports only to anchor the edges: no handle.
-    if (!b.locked) portsOf(b).forEach((port, i) => {
+    // Cells, ports and managed equipment keep their ports only to anchor the edges: no handle.
+    if (!b.fixed) portsOf(b).forEach((port, i) => {
       const handle = h("span", "fe-handle fe-handle-" + (port.edge === "left" ? "l" : "r"));
       handle.dataset.index = String(i);
       handle.dataset.side = port.side;
@@ -888,7 +891,7 @@ export default function (component) {
   function connection(from, to) {
     const a = blockById.get(from.id);
     const b = blockById.get(to.id);
-    if (a.locked || b.locked) return null; // cells, ports and managed blocks: not by hand
+    if (a.fixed || b.fixed) return null; // cells, ports and managed equipment: not by hand
     if (a.isBus === b.isBus) {
       if (a.isBus || a.column === b.column) return null;
       return { source: a.id, target: b.id, ok: false }; // Python explains why not

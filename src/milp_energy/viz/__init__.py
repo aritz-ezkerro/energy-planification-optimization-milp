@@ -1,5 +1,6 @@
 """Pure functions: persisted results -> plotly.graph_objects.Figure (no Streamlit, no state)."""
 
+from milp_energy.scenarios.diagram import CARRIER_LABELS, block_label
 from milp_energy.viz.compare import (
     comparison_bar_figure,
     comparison_capacities_figure,
@@ -7,9 +8,7 @@ from milp_energy.viz.compare import (
     tradeoff_figure,
 )
 from milp_energy.viz.diagram import (
-    CARRIER_LABELS,
     TYPE_LABELS,
-    block_label,
     cells_view,
     diagram_view,
     icon_key,

@@ -522,6 +522,40 @@ def group_members(diagram: Diagram, group_id: str) -> list[str]:
     return [str(m.get("id")) for m in group.get("members") or [] if isinstance(m, dict)]
 
 
+#: Spanish name of each carrier (UI text).
+CARRIER_LABELS = {
+    "electricity": "electricidad",
+    "heat_lt": "calor",
+    "cold": "frío",
+    "natural_gas": "gas natural",
+}
+
+_SUFFIX = re.compile(r"_(\d+)$")
+
+
+def block_label(diagram: Diagram, block_id: str) -> str:
+    """Name a block is shown with (UI text), so that ids stay out of sight.
+
+    A component shows its name (``description``); a generated bus its label («Servicios ·
+    electricidad»); a vector group «Grupo calor (2)»; any other bus «Bus de <vector>» (with the
+    number of its id, if any). The id is only the last resort.
+    """
+    if not diagram.has(block_id):
+        return block_id
+    block = diagram.block(block_id)
+    if not block.is_bus:
+        return str(block.data.get("description") or diagram.labels.get(block_id) or block_id)
+    carrier = str(block.data.get("carrier", ""))
+    vector = CARRIER_LABELS.get(carrier, carrier)
+    members = group_members(diagram, block_id)
+    if members:
+        return f"Grupo {vector} ({len(members)})"
+    if block_id in diagram.labels:
+        return diagram.labels[block_id]
+    match = _SUFFIX.search(block_id)
+    return f"Bus de {vector}" + (f" {match.group(1)}" if match else "")
+
+
 def _ports_on(diagram: Diagram, bus_id: str) -> dict[str, dict[str, str]]:
     """component id -> {port: bus_id} for every connection to ``bus_id``."""
     out: dict[str, dict[str, str]] = {}

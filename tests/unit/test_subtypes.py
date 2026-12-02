@@ -726,6 +726,11 @@ def test_managed_boiler_is_locked_in_view() -> None:
     assert locked["caldera_manual"] is False
     assert locked["red_gas"] is False
     assert locked["dem_unifamiliar_calefaccion_gas"] is True
+    # only the managed equipment has its connections fixed; a managed demand is reconnectable
+    fixed = {b["id"]: b["fixed"] for b in view["blocks"]}
+    assert fixed["caldera_unifamiliar_gas"] is True
+    assert fixed["caldera_manual"] is False
+    assert fixed["dem_unifamiliar_calefaccion_gas"] is False
 
 
 def test_managed_boiler_id_is_shortened_like_bus_ids() -> None:
@@ -854,3 +859,16 @@ def test_subtype_options_lists_project_boilers_and_commodity_buses(tmp_path: Pat
     assert options.fuel_buses == {"bus_gas": "Bus de gas natural"}
     assert lonely not in options.fuel_buses
     assert options.boilers == boilers
+
+
+@pytest.mark.parametrize("broken", ["catalog_for_scenario", "load_diagram"])
+def test_subtype_options_survive_a_broken_catalogue_or_diagram(
+    broken: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: Any, **_kwargs: Any) -> Any:
+        raise ValueError("unreadable")
+
+    monkeypatch.setattr(api, "catalog_for_scenario", lambda _p: {})
+    monkeypatch.setattr(api, "load_diagram", lambda _p: dg.Diagram())
+    monkeypatch.setattr(api, broken, fail)
+    assert api.subtype_options(tmp_path / "actual.yaml") == api.SubtypeOptions({}, {})

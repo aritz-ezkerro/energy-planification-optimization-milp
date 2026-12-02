@@ -2,6 +2,7 @@
 
 import copy
 import importlib
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -351,6 +352,96 @@ def test_consumos_subtype_sum_mismatch_blocks_save_with_message(tmp_path: Path) 
     assert api.dump_consumptions(api.load_consumptions(scenario)) == before  # nothing saved
 
 
+def _split_toggle(at: AppTest) -> Any:
+    return next(t for t in at.toggle if t.label == "Dividir en subtipos")
+
+
+def test_consumos_split_on_without_rows_is_not_left_pending(tmp_path: Path) -> None:
+    root, _scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
+    at = _app(root, "consumos")
+    _split_toggle(at).set_value(True).run()
+    assert not at.exception, at.exception
+    _button(at, "Guardar entidad").click().run()
+    assert not at.exception, at.exception
+    label = at.expander[0].label
+    assert "cambios sin guardar" not in label and "guardado y aplicado" in label
+
+
+def test_consumos_split_on_warns_about_designed_equipment(tmp_path: Path) -> None:
+    root, _scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
+    at = _app(root, "consumos")
+    assert "hay que reconectar al bus de cada subtipo" not in _texts(at)
+    _split_toggle(at).set_value(True).run()
+    assert not at.exception, at.exception
+    assert "hay que reconectar al bus de cada subtipo en «Diseño»" in _texts(at)
+
+
+def test_consumos_split_off_warns_before_deleting_subtypes(tmp_path: Path) -> None:
+    root, _scenario = designed_project(tmp_path, spec=SUBTYPE_SPEC)
+    at = _app(root, "consumos")
+    assert "se eliminarán los subtipos" not in _texts(at)
+    _split_toggle(at).set_value(False).run()
+    assert not at.exception, at.exception
+    assert "Al guardar se eliminarán los subtipos y sus calderas automáticas" in _texts(at)
+
+
+def test_consumos_subtype_names_colliding_as_circuits_are_refused_in_view(
+    tmp_path: Path,
+) -> None:
+    root, scenario = designed_project(tmp_path, spec=SUBTYPE_SPEC)
+    before = api.dump_consumptions(api.load_consumptions(scenario))
+    at = _app(root, "consumos")
+    at.session_state[_subtype_editor_key(at)] = {
+        "edited_rows": {1: {"Nombre": "gas-natural"}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at.run()
+    _button(at, "Guardar entidad").click().run()
+    assert not at.exception, at.exception
+    errors = " ".join(e.value for e in at.error)
+    assert "«Gas natural» y «gas-natural»" in errors
+    assert api.dump_consumptions(api.load_consumptions(scenario)) == before
+    assert not at.warning or "guardado, pero" not in " ".join(w.value for w in at.warning)
+
+
+def test_consumos_banner_says_not_saved_when_the_spec_is_rejected(tmp_path: Path) -> None:
+    root, _scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
+    message = {"what": "Entidad «X»", "problems": ["entities.0: mal"], "written": False}
+    at = _app(root, "consumos", consumption_message=message)
+    assert not at.exception, at.exception
+    shown = " ".join([e.value for e in at.error] + [w.value for w in at.warning])
+    assert "Entidad «X»: no guardado" in shown and "guardado, pero" not in shown
+
+
+def test_apply_consumptions_checked_tells_rejected_from_written(tmp_path: Path) -> None:
+    _root, scenario = designed_project(tmp_path, spec=SUBTYPE_SPEC)
+    path = scenario.parent / "consumptions" / f"{scenario.stem}.yaml"
+    before = path.read_text(encoding="utf-8")
+    bad = copy.deepcopy(SUBTYPE_SPEC)
+    bad["entities"][0]["subtypes"][1]["name"] = "gas-natural"  # same circuit as «Gas natural»
+    result = api.apply_consumptions_checked(scenario, bad)
+    assert result.problems and not result.written
+    assert path.read_text(encoding="utf-8") == before
+    incomplete = copy.deepcopy(SUBTYPE_SPEC)
+    incomplete["entities"][0]["consumptions"][0]["profile"] = "no_existe"
+    result = api.apply_consumptions_checked(scenario, incomplete)
+    assert result.problems and result.written
+
+
+def test_consumos_fuel_column_defaults_to_the_only_fuel_bus(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, spec=SUBTYPE_SPEC)
+    at = _app(root, "consumos")
+    editor = next(e for e in at.data_editor if str(e.key).endswith("-subtypes"))
+    columns = json.loads(editor.proto.columns)
+    assert "default" not in columns["Combustible"]  # no fuel bus yet: nothing proposed
+    _with_gas_supply(scenario)
+    at = _app(root, "consumos")
+    editor = next(e for e in at.data_editor if str(e.key).endswith("-subtypes"))
+    columns = json.loads(editor.proto.columns)
+    assert columns["Combustible"]["default"] == "bus_gas"
+
+
 def test_consumos_without_subtypes_unchanged(tmp_path: Path) -> None:
     root, scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
     path = scenario.parent / "consumptions" / f"{scenario.stem}.yaml"
@@ -584,6 +675,51 @@ def test_diseno_add_equipment_to_subtype(tmp_path: Path) -> None:
     assert "Gasóleo" in tables
 
 
+def _add_pump_to_subtype(scenario: Path, subtype_id: str) -> str:
+    diagram = api.load_diagram(scenario)
+    ports = {
+        port: options[0]
+        for port, options in api.cell_port_options(
+            scenario, diagram, "residencial_a", "heat_pump", subtype_id=subtype_id
+        ).items()
+        if options
+    }
+    diagram, pump = api.add_cell_block(
+        scenario, diagram, "residencial_a", "heat_pump", ports, subtype_id=subtype_id
+    )
+    assert api.save_diagram(scenario, diagram)[0]
+    return pump
+
+
+def test_renaming_a_subtype_carries_the_subtype_tag_of_its_equipment(tmp_path: Path) -> None:
+    _root, scenario = designed_project(tmp_path, spec=SUBTYPE_SECTOR_SPEC)
+    pump = _add_pump_to_subtype(scenario, "gasoleo")
+    spec = copy.deepcopy(SUBTYPE_SECTOR_SPEC)
+    spec["entities"][0]["subtypes"][1]["name"] = "Propano"  # id kept: a rename
+    assert api.apply_consumptions(scenario, spec) == []
+    entity = api.load_consumptions(scenario).entities[0]
+    assert [s.id for s in entity.subtypes] == ["gas_natural", "propano"]
+    data = api.load_diagram(scenario).block(pump).data
+    assert (data["entity"], data["subtype"]) == ("residencial_a", "propano")
+    assert data["output"] == _subtype_bus(scenario, "propano")
+    cell = next(c for c in api.design_cells(scenario) if c.key == "residencial_a")
+    (line,) = [ln for ln in cell.equipment if pump in ln.components]
+    assert (line.subtype_id, line.subtype) == ("propano", "Propano")
+
+
+def test_renaming_an_entity_and_its_subtype_in_one_save_keeps_the_tags(tmp_path: Path) -> None:
+    _root, scenario = designed_project(tmp_path, spec=SUBTYPE_SECTOR_SPEC)
+    pump = _add_pump_to_subtype(scenario, "gasoleo")
+    spec = copy.deepcopy(SUBTYPE_SECTOR_SPEC)
+    spec["entities"][0]["name"] = "Unifamiliares"
+    spec["entities"][0]["subtypes"][1]["name"] = "Propano"
+    assert api.apply_consumptions(scenario, spec) == []
+    entity = api.load_consumptions(scenario).entities[0]
+    data = api.load_diagram(scenario).block(pump).data
+    assert (data["entity"], data["subtype"]) == (entity.id, "propano")
+    assert entity.id != "residencial_a"
+
+
 def test_diseno_add_equipment_without_subtypes_has_no_subtype_choice(tmp_path: Path) -> None:
     root, _scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
     at = _app(root, "diseno", design_scope="residencial_a")
@@ -674,6 +810,50 @@ def test_diseno_managed_boiler_connections_are_refused(tmp_path: Path) -> None:
     assert not at.exception, at.exception
     assert "sus conexiones se editan en el paso «Consumos»" in " ".join(i.value for i in at.info)
     assert api.load_diagram(scenario).block(boiler).data == before
+
+
+def test_diseno_managed_demand_can_be_reconnected(tmp_path: Path) -> None:
+    """Only the managed equipment is locked: a demand generated from Consumos keeps being
+    reconnectable by hand (saving Consumos respects a split network)."""
+    root, scenario = designed_project(tmp_path, spec=SUBTYPE_SECTOR_SPEC)
+    diagram, bus = dg.add_block(api.load_diagram(scenario), "bus_heat")
+    # the cell's own heat bus: one of its demands is moved there first
+    diagram = dg.connect(diagram, "dem_residencial_a_calefaccion_gas_natural", bus)
+    assert api.save_diagram(scenario, diagram)[0]
+    demand = "dem_residencial_a_calefaccion_gasoleo"
+    assert demand in diagram.managed
+    at = _app(root, "diseno", design_scope="residencial_a")
+    assert not at.exception, at.exception
+    at.session_state["diagram:src:actual.yaml"] = demand
+    at.session_state["diagram:dst:actual.yaml"] = bus
+    at.run()
+    _button(at, "Conectar").click().run()
+    assert not at.exception, at.exception
+    assert "se genera desde" not in " ".join(i.value for i in at.info)
+    assert api.load_diagram(scenario).block(demand).data["bus"] == bus
+
+
+def test_diseno_side_panel_subtype_change_moves_the_heat_port(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, spec=SUBTYPE_SECTOR_SPEC)
+    diagram = api.load_diagram(scenario)
+    for group in list(diagram.groups):  # each subtype on its own heat bus again
+        diagram = dg.split_group(diagram, group)
+    assert api.save_diagram(scenario, diagram)[0]
+    assert _subtype_bus(scenario, "gasoleo") != _subtype_bus(scenario, "gas_natural")
+    pump = _add_pump_to_subtype(scenario, "gasoleo")
+    assert api.load_diagram(scenario).block(pump).data["output"] == _subtype_bus(
+        scenario, "gasoleo"
+    )
+    at = _app(root, "diseno", design_scope="residencial_a", diagram_selected=pump)
+    assert not at.exception, at.exception
+    (subtype,) = _panel_subtype(at)
+    subtype.set_value("gas_natural").run()
+    _button(at, "Guardar bloque").click().run()
+    assert not at.exception, at.exception
+    data = api.load_diagram(scenario).block(pump).data
+    assert data["subtype"] == "gas_natural"
+    assert data["output"] == _subtype_bus(scenario, "gas_natural")
+    assert data["input"]  # the other ports keep their bus
 
 
 def _panel_subtype(at: AppTest) -> list[Any]:

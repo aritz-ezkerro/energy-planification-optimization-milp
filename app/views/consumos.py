@@ -64,6 +64,12 @@ message = st.session_state.pop(MESSAGE_KEY, None)
 if message:
     if message.get("deleted") and not message["problems"]:
         st.success(f"{message['what']}.", icon=":material/check:")
+    elif message["problems"] and not message.get("written", True):
+        st.error(
+            f"{message['what']}: no guardado (no se ha escrito nada):\n"
+            + "\n".join(f"- {p}" for p in message["problems"]),
+            icon=":material/error:",
+        )
     elif message["problems"]:
         st.warning(
             f"{message['what']}: guardado, pero no se ha aplicado al escenario:\n"
@@ -88,8 +94,12 @@ options = api.subtype_options(scenario)
 
 
 def apply(new_spec: dict[str, Any], what: str) -> None:
-    problems = api.apply_consumptions(scenario, new_spec)
-    st.session_state[MESSAGE_KEY] = {"what": what, "problems": problems}
+    result = api.apply_consumptions_checked(scenario, new_spec)
+    st.session_state[MESSAGE_KEY] = {
+        "what": what,
+        "problems": result.problems,
+        "written": result.written,
+    }
     st.rerun()
 
 
@@ -234,6 +244,16 @@ def subtypes_to_save(
     if table is None:
         return [], []
     subtypes, problems = rows_to_subtypes(table, entity.get("subtypes") or [])
+    first: dict[str | None, str] = {}
+    for s in subtypes:  # told apart as circuits: each subtype has its own heat bus
+        key = api.circuit_key(s["name"])
+        if key in first:
+            problems.append(
+                f"Los subtipos «{first[key]}» y «{s['name']}» solo se diferencian en "
+                "mayúsculas, espacios o signos y compartirían el mismo bus de calor: da a cada "
+                "subtipo un nombre distinto."
+            )
+        first.setdefault(key, s["name"])
     total = sum(s["units"] for s in subtypes)
     if subtypes and total != n_units:
         problems.append(
@@ -254,8 +274,18 @@ def subtype_editor(key: str, entity: dict[str, Any], n_units: int) -> pd.DataFra
         help="Edificios del tipo con distinto sistema de calefacción existente. Cada subtipo "
         "recibe la parte de los consumos de calor que le toca por su número de edificios.",
     ):
+        if subtypes:
+            st.caption(
+                ":orange[:material/warning: Al guardar se eliminarán los subtipos y sus calderas "
+                "automáticas (y sus casos de variabilidad).]"
+            )
         return None
     st.markdown("**Subtipos** (añade filas al final de la tabla)")
+    if not subtypes:
+        st.caption(
+            ":material/info: Los equipos ya diseñados en esta celda hay que reconectar al bus "
+            "de cada subtipo en «Diseño»."
+        )
     heating = {**options.boilers}
     fuels = {**options.fuel_buses}
     for s in subtypes:  # a saved choice that is no longer offered is kept, not dropped
@@ -279,6 +309,8 @@ def subtype_editor(key: str, entity: dict[str, Any], n_units: int) -> pd.DataFra
             ),
             FUEL: st.column_config.SelectboxColumn(
                 options=list(fuels),
+                # ADR 0013 decision 4: the only fuel bus is proposed for new rows
+                default=next(iter(options.fuel_buses)) if len(options.fuel_buses) == 1 else None,
                 format_func=lambda b: fuels.get(b, b),
                 help="Opcional: bus del combustible (alimentado por un suministro en «Diseño»).",
             ),
@@ -326,6 +358,10 @@ def pending_edits(key: str, entity: dict[str, Any]) -> bool:
             table.get(k) for k in ("edited_rows", "added_rows", "deleted_rows")
         ):
             return True
+    split = st.session_state.get(f"{key}-split")
+    if split is False and entity.get("subtypes"):
+        return True  # saving deletes the subtypes
+    # switched on without rows (caught above when there are some): nothing to save
     return any(
         k in st.session_state and st.session_state[k] != value
         for k, value in (
@@ -335,7 +371,6 @@ def pending_edits(key: str, entity: dict[str, Any]) -> bool:
             (f"{key}-sector", entity.get("sector")),
             (f"{key}-type", entity.get("building_type")),
             (f"{key}-roof", roof_area(entity)),
-            (f"{key}-split", bool(entity.get("subtypes"))),
         )
     )
 

@@ -40,7 +40,7 @@ from milp_energy.jobs import RunRecord, RunRegistry
 from milp_energy.scenarios import cells
 from milp_energy.scenarios import consumptions as cs
 from milp_energy.scenarios import diagram as dg
-from milp_energy.scenarios import subtypes as st
+from milp_energy.scenarios import subtypes as sub
 from milp_energy.scenarios import variability as vb
 from milp_energy.scenarios.overrides import SWEEPS_DIR, VARIANTS_DIR
 from milp_energy.scenarios.templates import (
@@ -208,8 +208,8 @@ def create_blank_project(
 ) -> Path:
     """A new project with its mandatory «Escenario actual» (no consumptions or design yet)."""
     root = folder_for(base, name)
-    for sub in (SCENARIOS_DIR, TIMESERIES_DIR, "results"):
-        (root / sub).mkdir(parents=True, exist_ok=True)
+    for folder in (SCENARIOS_DIR, TIMESERIES_DIR, "results"):
+        (root / folder).mkdir(parents=True, exist_ok=True)
     settings = ProjectSettings(name=name.strip() or root.name, description=description)
     if lifetime_years is not None:
         settings = settings.model_copy(update={"lifetime": lifetime_years})
@@ -278,8 +278,8 @@ def create_from_reference(
 def _from_template(base: Path, template: str, *, name: str, lifetime_years: float | None) -> Path:
     title = next(t for k, t, _ in REFERENCE_PROJECTS if k == template)
     root = folder_for(base, name)
-    for sub in (SCENARIOS_DIR, TIMESERIES_DIR, "results"):
-        (root / sub).mkdir(parents=True, exist_ok=True)
+    for folder in (SCENARIOS_DIR, TIMESERIES_DIR, "results"):
+        (root / folder).mkdir(parents=True, exist_ok=True)
     settings = ProjectSettings(
         name=name.strip() or title,
         description=f"Copia del proyecto de referencia «{title}»",
@@ -798,8 +798,8 @@ def save_consumptions(
         ),
     )
     changed: dg.Diagram | None = None
-    if renames.entities or removed:
-        changed = cells.retag_blocks(diagram, renames.entities, removed)
+    if renames.entities or renames.subtypes or removed:
+        changed = cells.retag_blocks(diagram, renames.entities, removed, renames.subtypes)
         changed = cs.remove_demands(changed, sorted(removed_demands))
     if renames:
         changed = dg.rename_ids(changed or diagram, renames.demands, renames.buses)
@@ -819,7 +819,7 @@ def save_consumptions(
     write_demand_series(scenario_path, flat)
     synced = cs.sync_diagram(changed or diagram, flat, moved=renames.moved)
     # the existing heating of the building subtypes, once their heat buses exist
-    final = st.sync_existing_equipment(synced, spec, profiles)
+    final = sub.sync_existing_equipment(synced, spec, profiles)
     removed_boilers = set(synced.managed_equipment) - set(final.managed_equipment)
     if removed_boilers:
         _drop_variability(

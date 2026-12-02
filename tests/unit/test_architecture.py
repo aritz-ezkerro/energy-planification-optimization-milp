@@ -1,6 +1,8 @@
 """Enforces the dependency rules of docs/ARCHITECTURE.md §2 by parsing imports with ast."""
 
 import ast
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -148,3 +150,14 @@ def test_app_only_uses_api_and_viz(path: Path) -> None:
                 if alias.name.split(".")[0] in ("oemof", "pyomo", "highspy"):
                     violations.append(f"import {alias.name}")
     assert not violations, "\n".join(violations)
+
+
+def test_api_imports_without_plotly() -> None:
+    """plotly is only in the ``ui`` extra: the CLI and job processes import api without it."""
+    code = (
+        "import sys; sys.modules['plotly'] = None; import milp_energy.api; import milp_energy.cli"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert proc.returncode == 0, proc.stderr
