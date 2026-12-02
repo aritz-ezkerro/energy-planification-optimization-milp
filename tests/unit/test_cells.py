@@ -427,3 +427,67 @@ def test_api_cell_owners_matches_block_owners(tmp_path: Path) -> None:
     assert owners == cl.block_owners(diagram, spec)
     links = api.cell_links(diagram, owners)
     assert api.CellLink("A", cl.COMMON, "electricity") in links
+
+
+def _subtype_fixture() -> tuple[dg.Diagram, cs.ConsumptionSpec]:
+    """Entity A (raw spec, two subtypes) with the split heat demands on their subtype buses."""
+    spec, problems = cs.parse_spec(
+        {
+            "entities": [
+                {
+                    "id": "A",
+                    "name": "A",
+                    "units": 3,
+                    "consumptions": [
+                        {
+                            "id": "heat",
+                            "name": "Heat",
+                            "carrier": "heat_lt",
+                            "annual": "1 MWh",
+                            "profile": "p",
+                        }
+                    ],
+                    "subtypes": [
+                        {"id": "gas", "name": "Gas", "units": 2},
+                        {"id": "oil", "name": "Oil", "units": 1},
+                    ],
+                },
+                {"id": "B", "name": "B", "consumptions": []},
+            ]
+        }
+    )
+    assert spec is not None, problems
+    blocks = []
+    for sub in ("gas", "oil"):
+        bus, did = f"bus_A_heat_lt_{sub}", f"dem_A_heat_{sub}"
+        blocks.append(dg.Block(bus, "bus", {"id": bus, "carrier": "heat_lt"}))
+        blocks.append(dg.Block(did, "demand", {"id": did, "type": "demand", "bus": bus}))
+    return dg.Diagram(blocks=blocks, groups={}), spec
+
+
+def test_block_owners_assigns_subtype_buses_to_the_entity() -> None:
+    diagram, spec = _subtype_fixture()
+    owners = cl.block_owners(diagram, spec)  # the raw spec: flattened inside
+    assert owners["bus_A_heat_lt_gas"] == owners["bus_A_heat_lt_oil"] == "A"
+    assert owners["dem_A_heat_gas"] == owners["dem_A_heat_oil"] == "A"
+    assert cl.cell_buses(diagram, spec, "A") == {
+        "heat_lt": ["bus_A_heat_lt_gas", "bus_A_heat_lt_oil"]
+    }
+    merged, group = cl.connect_heat_network(diagram, spec, ["A"], "Red A")
+    assert cl.block_owners(merged, spec)[group] == "A"
+    assert cl.cell_networks(merged, spec) == {"A": ("Red A",)}
+
+
+def test_entity_info_counts_subtypes_without_changing_totals() -> None:
+    _, spec = _subtype_fixture()
+    entity = spec.entity("A")
+    assert entity is not None
+    info = cl.EntityInfo.from_entity(entity)
+    flat = cl.EntityInfo.from_entity(cs.flatten(spec).entities[0])
+    assert info.annual_mwh == pytest.approx(flat.annual_mwh) == {"heat_lt": 3.0}
+    assert [(s.id, s.name, s.units) for s in info.subtypes] == [
+        ("gas", "Gas", 2),
+        ("oil", "Oil", 1),
+    ]
+    plain = cl.EntityInfo.from_entity(cs.Entity(id="x", name="X"))
+    assert plain.subtypes == () and "subtypes" not in plain.to_snapshot()

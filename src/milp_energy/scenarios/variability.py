@@ -18,7 +18,13 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from milp_energy.scenarios.consumptions import ConsumptionSpec, demand_id, slug
+from milp_energy.scenarios.consumptions import (
+    ConsumptionSpec,
+    demand_id,
+    flatten,
+    slug,
+    split_consumption,
+)
 from milp_energy.scenarios.overrides import parse_path, set_path
 
 VARIABILITY_DIR = "variability"
@@ -239,10 +245,12 @@ def apply_case(
 
 
 def _consumption_columns(key: str, consumptions: ConsumptionSpec | None) -> list[str]:
+    """Demand columns of an entity or of one consumption as the user wrote it (the stored
+    spec): a heat consumption of a type with subtypes covers the demand of every subtype."""
     if consumptions is None:
         raise ValueError(f"parameter '{key}': the scenario has no consumptions")
     if key.startswith(ENTITY_PREFIX):
-        entity = consumptions.entity(key[len(ENTITY_PREFIX) :])
+        entity = flatten(consumptions).entity(key[len(ENTITY_PREFIX) :])
         if entity is None:
             raise ValueError(f"parameter '{key}': entity not found")
         return [demand_id(entity, c) for c in entity.consumptions]
@@ -251,4 +259,11 @@ def _consumption_columns(key: str, consumptions: ConsumptionSpec | None) -> list
     match = [c for c in (entity.consumptions if entity else []) if c.id == consumption_id]
     if entity is None or not match:
         raise ValueError(f"parameter '{key}': consumption not found")
-    return [demand_id(entity, match[0])]
+    flat = flatten(consumptions).entity(entity_id)
+    if flat is None:  # flatten keeps every entity: never happens
+        raise ValueError(f"parameter '{key}': entity not found")
+    # a consumption flatten did not split keeps its id; a split one is replaced by its parts
+    ids = ({match[0].id} & {c.id for c in flat.consumptions}) or {
+        split_consumption(entity, match[0], s).id for s in entity.subtypes
+    }
+    return [demand_id(flat, c) for c in flat.consumptions if c.id in ids]

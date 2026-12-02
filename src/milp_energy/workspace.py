@@ -661,6 +661,14 @@ def load_consumptions(scenario_path: Path) -> cs.ConsumptionSpec:
     return spec
 
 
+def load_effective_consumptions(scenario_path: Path) -> cs.ConsumptionSpec:
+    """The consumptions as the scenario uses them: :func:`load_consumptions` flattened
+    (:func:`milp_energy.scenarios.consumptions.flatten`, one heat consumption per building
+    subtype). What builds demands, series, buses and cells reads this view; the stored spec
+    (with subtypes) is what Consumos edits. Raises MilpEnergyError if broken."""
+    return cs.flatten(load_consumptions(scenario_path))
+
+
 def ensure_consumptions(scenario_path: Path) -> bool:
     """Import the demands of a scenario made before ADR 0008 as consumptions (first visit).
 
@@ -695,12 +703,13 @@ def consumption_problems(scenario_path: Path) -> list[str]:
     except MilpEnergyError as exc:
         return [str(exc)]
     problems = cs.spec_problems(spec, load_profiles(_project_root(scenario_path)))
-    if not problems and not _demands_in_sync(scenario_path, spec):
+    if not problems and not _demands_in_sync(scenario_path, cs.flatten(spec)):
         problems.append("los consumos no se han aplicado al escenario: guárdalos de nuevo")
     return problems
 
 
 def _demands_in_sync(scenario_path: Path, spec: cs.ConsumptionSpec) -> bool:
+    """Whether every demand of ``spec`` (the flattened view) is in the scenario and its series."""
     raw = _read_yaml(scenario_path)
     demands = {
         str(c.get("id")): c
@@ -731,6 +740,9 @@ def save_consumptions(
     diagram synced only when :func:`milp_energy.scenarios.consumptions.spec_problems` finds
     nothing. The caller saves the returned diagram with ``api.save_diagram`` (``None`` =
     nothing to save).
+
+    The stored spec keeps its building subtypes; the demands, series, buses and dropped
+    variability cases of components follow the flattened view (one heat demand per subtype).
     """
     parsed, problems = cs.parse_spec(raw_spec)
     if parsed is None:
@@ -745,7 +757,21 @@ def save_consumptions(
     kept = {e.id for e in parsed.entities}
     gone = [e for e in previous.entities if e.id not in kept] if previous else []
     removed = {e.id for e in gone}
-    removed_demands = {cs.demand_id(e, c) for e in gone for c in e.consumptions}
+    # demands: the flattened views (a removed subtype loses its split demands)
+    flat_previous = cs.flatten(previous) if previous else None
+    flat_gone = [e for e in flat_previous.entities if e.id not in kept] if flat_previous else []
+    removed_demands = {cs.demand_id(e, c) for e in flat_gone for c in e.consumptions}
+    flat_still = {(e.id, c.id) for e, c in cs.flatten(parsed).items()}
+    lost_demands = (
+        {
+            cs.demand_id(e, c)
+            for e, c in flat_previous.items()
+            if e.id in kept and (e.id, c.id) not in flat_still
+        }
+        if flat_previous
+        else set()
+    )
+    # variability keys of consumptions: the stored (raw) ones the user chose
     still = {(e.id, c.id) for e, c in parsed.items()}
     lost = (
         [(e, c) for e, c in previous.items() if e.id in kept and (e.id, c.id) not in still]
@@ -759,7 +785,7 @@ def save_consumptions(
         + [(e.id, c.id) for e in gone for c in e.consumptions],
         components=sorted(
             removed_demands
-            | {cs.demand_id(e, c) for e, c in lost}
+            | lost_demands
             | {i for e in removed for i in cells.entity_blocks(diagram, e)}
         ),
     )
@@ -780,8 +806,9 @@ def save_consumptions(
             changed = (changed or diagram).copy()
             changed.pending_moves = sorted(set(changed.pending_moves) | renames.moved)
         return problems, changed
-    write_demand_series(scenario_path, spec)
-    return [], cs.sync_diagram(changed or diagram, spec, moved=renames.moved)
+    flat = cs.flatten(spec)
+    write_demand_series(scenario_path, flat)
+    return [], cs.sync_diagram(changed or diagram, flat, moved=renames.moved)
 
 
 def origin_scenario(scenario_path: Path) -> Path:
@@ -807,8 +834,11 @@ def origin_scenario(scenario_path: Path) -> Path:
 
 def entity_snapshot(scenario_path: Path) -> list[dict[str, Any]]:
     """The entities of a scenario as a run keeps them (``entities.json``), with the annual
-    energy of all their units per vector (MWh/a). Empty without readable consumptions
-    (a variant or sweep keeps those of its base)."""
+    energy of all their units per vector (MWh/a) and their building subtypes. Empty without
+    readable consumptions (a variant or sweep keeps those of its base).
+
+    Read from the stored spec (it has the subtypes); the annual energy per vector is the same
+    as that of the flattened view."""
     try:
         spec = load_consumptions(origin_scenario(scenario_path))
     except MilpEnergyError as exc:
@@ -835,7 +865,7 @@ def entity_states(scenario_path: Path) -> dict[str, EntityState]:
     except MilpEnergyError:
         return {}
     profiles = load_profiles(_project_root(scenario_path))
-    in_sync = _demands_in_sync(scenario_path, spec)
+    in_sync = _demands_in_sync(scenario_path, cs.flatten(spec))
     out: dict[str, EntityState] = {}
     for e in spec.entities:
         problems = cs.spec_problems(cs.ConsumptionSpec(entities=[e]), profiles)
@@ -953,7 +983,10 @@ def _rename_variability(scenario_path: Path, renames: cs.Renames) -> None:
 
 
 def write_demand_series(scenario_path: Path, spec: cs.ConsumptionSpec) -> Path:
-    """(Re)write the generated demand columns in the scenario's series table."""
+    """(Re)write the generated demand columns in the scenario's series table.
+
+    One column per demand of the flattened ``spec`` (one per building subtype for heat)."""
+    spec = cs.flatten(spec)
     root = _project_root(scenario_path)
     raw = _read_yaml(scenario_path)
     time = raw.get("time") if isinstance(raw.get("time"), dict) else {}

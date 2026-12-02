@@ -1431,7 +1431,10 @@ cell_sections = cells.sections
 
 def design_cells(scenario_path: Path, diagram: dg.Diagram | None = None) -> list[Cell]:
     """The cells of a scenario as designed: its entities, the equipment tagged with each and
-    the common one. Equipment is named by its catalogue technology, else its description."""
+    the common one. Equipment is named by its catalogue technology, else its description.
+
+    The entities come from the stored spec (with their subtypes); their buses and heat
+    networks from its flattened view (``cells`` flattens it)."""
     diagram = diagram or load_diagram(scenario_path)
     try:
         spec = ws.load_consumptions(scenario_path)
@@ -1467,7 +1470,7 @@ def design_cells(scenario_path: Path, diagram: dg.Diagram | None = None) -> list
 def cell_owners(scenario_path: Path, diagram: dg.Diagram) -> dict[str, str]:
     """Block id -> key of the cell it belongs to (entity id or the common one)."""
     try:
-        spec = ws.load_consumptions(scenario_path)
+        spec = ws.load_effective_consumptions(scenario_path)
     except MilpEnergyError as exc:
         raise MilpEnergyError(
             f"no se pueden leer los consumos del escenario ({exc}); corrígelos en «Consumos»"
@@ -1484,7 +1487,8 @@ def cell_port_options(
     scenario_path: Path, diagram: dg.Diagram, entity_id: str | None, preset: str
 ) -> dict[str, list[str]]:
     """Buses each port of a new block may connect to (the ones of the cell first)."""
-    return cells.port_options(diagram, ws.load_consumptions(scenario_path), entity_id, preset)
+    spec = ws.load_effective_consumptions(scenario_path)
+    return cells.port_options(diagram, spec, entity_id, preset)
 
 
 def add_cell_block(
@@ -1495,7 +1499,8 @@ def add_cell_block(
     ports: Mapping[str, str],
 ) -> tuple[dg.Diagram, str]:
     """Add equipment to a cell (``None`` = common) connected to the chosen buses."""
-    return cells.add_to_cell(diagram, ws.load_consumptions(scenario_path), entity_id, preset, ports)
+    spec = ws.load_effective_consumptions(scenario_path)
+    return cells.add_to_cell(diagram, spec, entity_id, preset, ports)
 
 
 def connect_heat_network(
@@ -1503,7 +1508,7 @@ def connect_heat_network(
 ) -> tuple[dg.Diagram, str]:
     """Join the heat buses of several cells into one named network."""
     return cells.connect_heat_network(
-        diagram, ws.load_consumptions(scenario_path), entity_ids, label
+        diagram, ws.load_effective_consumptions(scenario_path), entity_ids, label
     )
 
 
@@ -1590,6 +1595,7 @@ delete_profile = ws.delete_profile
 profile_usage = ws.profile_usage
 profile_problems = cs.profile_problems
 load_consumptions = ws.load_consumptions
+load_effective_consumptions = ws.load_effective_consumptions
 consumption_problems = ws.consumption_problems
 entity_states = ws.entity_states
 consumption_label = cs.label

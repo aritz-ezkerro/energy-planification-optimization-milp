@@ -26,7 +26,9 @@ from milp_energy.scenarios.consumptions import (
     ConsumptionSpec,
     Entity,
     Sector,
+    Subtype,
     demand_id,
+    flatten,
 )
 from milp_energy.units import parse_value
 
@@ -89,8 +91,26 @@ class Sizing(NamedTuple):
 
 
 @dataclass(frozen=True)
+class SubtypeInfo:
+    """A building subtype of an entity, as a run keeps it (``entities.json``)."""
+
+    id: str
+    name: str
+    #: How many of the entity's buildings belong to it.
+    units: int
+
+    @classmethod
+    def from_subtype(cls, subtype: Subtype) -> SubtypeInfo:
+        return cls(id=subtype.id, name=subtype.name, units=subtype.units)
+
+
+@dataclass(frozen=True)
 class EntityInfo:
-    """What a cell needs to know of an entity of Consumos (kept with each run)."""
+    """What a cell needs to know of an entity of Consumos (kept with each run).
+
+    Built from the entity as stored (with its subtypes): the annual energy per vector is the
+    same as that of the flattened entity, since :func:`flatten` keeps the type's total.
+    """
 
     id: str
     name: str
@@ -101,6 +121,8 @@ class EntityInfo:
     roof_area_m2: float | None
     #: Annual energy of all the units per vector (MWh/a).
     annual_mwh: dict[str, float]
+    #: Building subtypes (empty if the entity has none).
+    subtypes: tuple[SubtypeInfo, ...] = ()
 
     @classmethod
     def from_entity(cls, entity: Entity) -> EntityInfo:
@@ -116,12 +138,17 @@ class EntityInfo:
             units=entity.units,
             roof_area_m2=entity.roof_area_m2,
             annual_mwh=annual,
+            subtypes=tuple(SubtypeInfo.from_subtype(s) for s in entity.subtypes),
         )
 
     @classmethod
     def from_snapshot(cls, data: Mapping[str, Any]) -> EntityInfo:
         """Read an item of ``entities.json`` (the area may carry its unit)."""
         area = data.get("roof_area_m2")
+        subtypes = tuple(
+            SubtypeInfo(id=str(s["id"]), name=str(s.get("name") or s["id"]), units=int(s["units"]))
+            for s in data.get("subtypes") or []
+        )
         return cls(
             id=str(data["id"]),
             name=str(data.get("name") or data["id"]),
@@ -130,10 +157,12 @@ class EntityInfo:
             units=int(data.get("units", 1)),
             roof_area_m2=None if area is None else parse_value(area, "m**2", allow_bare=True),
             annual_mwh={str(k): float(v) for k, v in (data.get("annual_MWh") or {}).items()},
+            subtypes=subtypes,
         )
 
     def to_snapshot(self) -> dict[str, Any]:
-        return {
+        """Item of ``entities.json``; ``subtypes`` only when there are some (as before them)."""
+        out: dict[str, Any] = {
             "id": self.id,
             "name": self.name,
             "sector": self.sector,
@@ -142,6 +171,11 @@ class EntityInfo:
             "roof_area_m2": self.roof_area_m2,
             "annual_MWh": dict(self.annual_mwh),
         }
+        if self.subtypes:
+            out["subtypes"] = [
+                {"id": s.id, "name": s.name, "units": s.units} for s in self.subtypes
+            ]
+        return out
 
     @property
     def section(self) -> str:
@@ -349,8 +383,11 @@ def _preset_kind(preset: str) -> str:
 
 
 def cell_buses(diagram: dg.Diagram, spec: ConsumptionSpec, entity_id: str) -> dict[str, list[str]]:
-    """Vector -> buses (or groups) the demands of an entity are connected to, without repeats."""
-    entity = spec.entity(entity_id)
+    """Vector -> buses (or groups) the demands of an entity are connected to, without repeats.
+
+    Read on the flattened spec (:func:`flatten`): an entity with subtypes has one heat demand,
+    and so one heat bus, per subtype."""
+    entity = flatten(spec).entity(entity_id)
     out: dict[str, list[str]] = {}
     if entity is None:
         return out
@@ -475,7 +512,9 @@ def block_owners(diagram: dg.Diagram, spec: ConsumptionSpec) -> dict[str, str]:
     demand to the entity that generates it. A bus (or a vector group) belongs to the only
     entity whose demands touch it; with several, or with none, it is common. A tag naming no
     entity of the spec is common too (as in :func:`build_cells` with ``unknown_tags_common``).
+    The demands are those of the flattened spec (one heat demand per subtype).
     """
+    spec = flatten(spec)
     entities = {e.id for e in spec.entities}
     owners: dict[str, str] = {}
     demands = {demand_id(e, c): e.id for e in spec.entities for c in e.consumptions}
