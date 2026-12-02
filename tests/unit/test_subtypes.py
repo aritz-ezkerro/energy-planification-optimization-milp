@@ -836,3 +836,21 @@ def test_sync_never_overwrites_a_manual_block_with_the_boiler_id() -> None:
     assert again.managed_equipment == ["caldera_unifamiliar_gas_2"]
     assert [b.id for b in again.blocks].count("caldera_unifamiliar_gas_2") == 1
     assert again.block("caldera_unifamiliar_gas").data == manual
+
+
+def test_subtype_options_lists_project_boilers_and_commodity_buses(tmp_path: Path) -> None:
+    """Boilers of the project catalogue and the buses a commodity feeds, for the Consumos editor."""
+    scenario = _scenario(tmp_path)
+    assert api.apply_consumptions(scenario, _raw_spec(subtypes=False)) == []
+    empty = api.subtype_options(scenario)
+    assert empty.fuel_buses == {}  # no commodity yet
+    technologies = api.catalog_for_scenario(scenario)
+    boilers = {t: i["name"] for t, i in technologies.items() if i["category"] == "boiler"}
+    assert boilers and empty.boilers == boilers
+    diagram = _gas_supply(api.load_diagram(scenario))
+    diagram, lonely = dg.add_block(diagram, "bus_gas")  # a fuel bus no commodity feeds
+    assert api.save_diagram(scenario, diagram)[0]
+    options = api.subtype_options(scenario)
+    assert options.fuel_buses == {"bus_gas": "Bus de gas natural"}
+    assert lonely not in options.fuel_buses
+    assert options.boilers == boilers

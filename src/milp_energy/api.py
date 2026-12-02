@@ -95,6 +95,7 @@ from milp_energy.scenarios.templates import template_scenario as _template_scena
 from milp_energy.solve import LOG_FILE, RawResults, SolveStatus, solve_scenario
 from milp_energy.solve.warm_start import RELAXATION_LOG_FILE
 from milp_energy.validation import ValidationReport, validate_bundle
+from milp_energy.viz.diagram import block_label
 
 log = logging.getLogger(__name__)
 
@@ -819,6 +820,34 @@ def catalog_for_scenario(scenario_path: Path) -> dict[str, dict[str, str]]:
         tech_id: {"category": str(t.category), "name": t.name, "source": t.source}
         for tech_id, t in catalog.technologies.items()
     }
+
+
+@dataclass(frozen=True)
+class SubtypeOptions:
+    """Choices of the subtype editor of Consumos (ids -> names shown)."""
+
+    #: Catalogue technologies of category ``boiler`` (existing heating system).
+    boilers: dict[str, str]
+    #: Buses fed by a ``commodity`` block of the diagram (fuel of the existing heating).
+    fuel_buses: dict[str, str]
+
+
+def subtype_options(scenario_path: Path) -> SubtypeOptions:
+    """Boilers of the project catalogue and fuel buses of the current diagram, for subtypes."""
+    boilers = {
+        tech_id: info["name"]
+        for tech_id, info in catalog_for_scenario(scenario_path).items()
+        if info["category"] == "boiler"
+    }
+    diagram = load_diagram(scenario_path)
+    buses = diagram.buses()
+    fed = [
+        str(b.data.get("bus"))
+        for b in diagram.blocks
+        if b.kind == "commodity" and b.data.get("bus") in buses
+    ]
+    fuel_buses = {bus: block_label(diagram, bus) for bus in dict.fromkeys(fed)}
+    return SubtypeOptions(boilers=boilers, fuel_buses=fuel_buses)
 
 
 #: Initial values (unit strings, as a user would write them) for new components.

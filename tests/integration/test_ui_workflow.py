@@ -263,6 +263,108 @@ def test_consumption_page_new_entity_takes_a_sector(
     assert new(at.text_input, "new-name")[0].value == ""  # the block is cleared
 
 
+SUBTYPE_SPEC = copy.deepcopy(GUIDED_SPEC)
+SUBTYPE_SPEC["entities"][0] |= {
+    "sector": "domestico",
+    "building_type": "unifamiliar",
+    "subtypes": [
+        {"id": "gas_natural", "name": "Gas natural", "units": 15},
+        {"id": "gasoleo", "name": "Gasóleo", "units": 10},
+    ],
+}
+
+
+def _with_gas_supply(scenario: Path) -> None:
+    diagram, bus = dg.add_block(api.load_diagram(scenario), "bus_gas")
+    diagram, supply = dg.add_block(diagram, "grid_gas")
+    assert api.save_diagram(scenario, dg.connect(diagram, supply, bus))[0]
+
+
+def _subtype_editor_key(at: AppTest) -> str:
+    keys = [str(e.key) for e in at.data_editor if str(e.key).endswith("-subtypes")]
+    assert len(keys) == 1, keys
+    return keys[0]
+
+
+def test_consumos_subtype_table_saves_into_spec(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
+    _with_gas_supply(scenario)
+    at = _app(root, "consumos")
+    split = [t for t in at.toggle if t.label == "Dividir en subtipos"]
+    assert len(split) == 2 and not split[0].value  # one per building entity, off
+    split[0].set_value(True).run()
+    assert not at.exception, at.exception
+    at.session_state[_subtype_editor_key(at)] = {
+        "edited_rows": {},
+        "added_rows": [
+            {
+                "Nombre": "Gas natural",
+                "Sistema existente": "gas_boiler",
+                "Combustible": "bus_gas",
+                "Edificios": 15,
+                "Potencia existente": 40.0,
+                "Unidad de potencia": "kW",
+            },
+            {"Nombre": "Gasóleo", "Edificios": 10},
+        ],
+        "deleted_rows": [],
+    }
+    at.run()
+    assert not at.exception, at.exception
+    assert "Los subtipos suman 25 de 25 edificios" in _texts(at)
+    _button(at, "Guardar entidad").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+    entity = api.load_consumptions(scenario).entities[0]
+    assert [(s.id, s.name, s.units) for s in entity.subtypes] == [
+        ("gas_natural", "Gas natural", 15),
+        ("gasoleo", "Gasóleo", 10),
+    ]
+    gas, oil = entity.subtypes
+    assert (gas.heating, gas.fuel_bus, gas.existing_power) == ("gas_boiler", "bus_gas", 0.04)
+    assert (oil.heating, oil.fuel_bus, oil.existing_power) == (None, None, None)
+    assert "caldera_residencial_a_gas_natural" in api.load_diagram(scenario).managed_equipment
+    # a second save without edits keeps the subtypes as they are (the table round-trips)
+    at = _app(root, "consumos")
+    assert next(t for t in at.toggle if t.label == "Dividir en subtipos").value
+    _button(at, "Guardar entidad").click().run()
+    assert not at.exception, at.exception
+    assert api.load_consumptions(scenario).entities[0].subtypes == entity.subtypes
+
+
+def test_consumos_subtype_sum_mismatch_blocks_save_with_message(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, spec=SUBTYPE_SPEC)
+    before = api.dump_consumptions(api.load_consumptions(scenario))
+    at = _app(root, "consumos")
+    assert "Los subtipos suman 25 de 25 edificios" in _texts(at)
+    units = next(n for n in at.number_input if n.label == "Número de edificios")
+    units.set_value(30).run()
+    assert not at.exception, at.exception
+    assert "Los subtipos suman 25 de 30 edificios" in _texts(at)  # follows the new N
+    _button(at, "Guardar entidad").click().run()
+    assert not at.exception, at.exception
+    errors = " ".join(e.value for e in at.error)
+    assert "Los subtipos suman 25 de 30 edificios" in errors
+    assert "corrige los edificios de los subtipos o el número de edificios" in errors
+    assert api.dump_consumptions(api.load_consumptions(scenario)) == before  # nothing saved
+
+
+def test_consumos_without_subtypes_unchanged(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
+    path = scenario.parent / "consumptions" / f"{scenario.stem}.yaml"
+    assert path.is_file()
+    before = api.dump_consumptions(api.load_consumptions(scenario))
+    at = _app(root, "consumos")
+    assert not [e for e in at.data_editor if str(e.key).endswith("-subtypes")]  # hidden
+    assert "Los subtipos suman" not in _texts(at)
+    _button(at, "Guardar entidad").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+    assert api.dump_consumptions(api.load_consumptions(scenario)) == before
+    assert "subtypes" not in path.read_text(encoding="utf-8")
+    assert "guardado y aplicado" in " ".join(s.value for s in at.success)
+
+
 def test_design_page_merges_and_dissolves_buses(tmp_path: Path) -> None:
     root, scenario = designed_project(tmp_path)
     group = next(b for b in api.load_diagram(scenario).buses() if b.startswith("grupo_"))

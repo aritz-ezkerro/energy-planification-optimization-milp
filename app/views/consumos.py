@@ -15,6 +15,9 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 from forms import digest
+from quantity import UNITS as QUANTITY_UNITS
+from quantity import split as split_quantity
+from quantity import unit_label
 from ui_state import (
     fmt,
     nav_footer,
@@ -36,6 +39,11 @@ UNITS = {"kWh": 1e-3, "MWh": 1.0, "GWh": 1e3}
 ANNUAL = "Consumo anual por edificio"
 COLUMNS = ["id", "Nombre", "Vector", ANNUAL, "Unidad", "Perfil", "Circuito"]
 SHOWN = COLUMNS[1:]
+HEATING, FUEL, BUILDINGS = "Sistema existente", "Combustible", "Edificios"
+POWER, POWER_UNIT = "Potencia existente", "Unidad de potencia"
+SUBTYPE_COLUMNS = ["id", "Nombre", HEATING, FUEL, BUILDINGS, POWER, POWER_UNIT]
+SUBTYPE_SHOWN = SUBTYPE_COLUMNS[1:]
+POWER_UNITS = QUANTITY_UNITS["power"]
 
 project = require_project()
 page_header("consumos")
@@ -76,6 +84,7 @@ used_here = {c.profile for _, c in spec.items()}
 profile_names = [p for p in profiles.columns if p not in hidden or p in used_here]
 raw_spec: dict[str, Any] = api.dump_consumptions(spec)
 states = api.entity_states(scenario)
+options = api.subtype_options(scenario)
 
 
 def apply(new_spec: dict[str, Any], what: str) -> None:
@@ -143,6 +152,166 @@ def rows_to_consumptions(
     return out, problems
 
 
+def subtype_rows(entity: dict[str, Any]) -> pd.DataFrame:
+    rows = []
+    for s in entity.get("subtypes") or []:
+        power, unit = split_quantity(s.get("existing_power"))
+        rows.append(
+            {
+                "id": s["id"],
+                "Nombre": s["name"],
+                HEATING: s.get("heating"),
+                FUEL: s.get("fuel_bus"),
+                BUILDINGS: int(s["units"]),
+                POWER: power,
+                POWER_UNIT: unit if unit in POWER_UNITS else POWER_UNITS[0],
+            }
+        )
+    table = pd.DataFrame(rows, columns=SUBTYPE_COLUMNS)
+    # explicit dtypes: an empty table must still edit numbers in these columns
+    return table.astype({BUILDINGS: "Int64", POWER: "float"})
+
+
+def _filled(value: Any) -> bool:
+    return value is not None and value != "" and not (isinstance(value, float) and pd.isna(value))
+
+
+def subtype_total(table: pd.DataFrame) -> int:
+    """Buildings of the named subtype rows of the editor."""
+    return sum(
+        int(row[BUILDINGS])
+        for row in table.to_dict("records")
+        if str(row.get("Nombre") or "").strip() and _filled(row.get(BUILDINGS))
+    )
+
+
+def rows_to_subtypes(
+    table: pd.DataFrame, previous: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Subtype dicts from the editor. Like :func:`rows_to_consumptions`, the hidden ``id``
+    keeps a renamed subtype; the final ids follow the names when saving."""
+    old = {s["id"] for s in previous}
+    out, problems = [], []
+    for n, row in enumerate(table.to_dict("records"), start=1):
+        name = str(row.get("Nombre") or "").strip()
+        if not name:
+            if any(_filled(row.get(k)) for k in (HEATING, FUEL, BUILDINGS, POWER)):
+                problems.append(f"subtipo {n}: falta el nombre")
+            continue
+        units = row.get(BUILDINGS)
+        if not _filled(units):
+            problems.append(f"subtipo «{name}»: faltan los edificios")
+            continue
+        sid = row.get("id")
+        subtype: dict[str, Any] = {
+            "id": sid
+            if isinstance(sid, str) and sid in old
+            else api.slug(name, fallback="subtipo"),
+            "name": name,
+            "units": int(units),
+        }
+        for column, field in ((HEATING, "heating"), (FUEL, "fuel_bus")):
+            value = row.get(column)
+            if isinstance(value, str) and value:
+                subtype[field] = value
+        power = row.get(POWER)
+        if _filled(power):
+            subtype["existing_power"] = f"{float(power)!r} {row.get(POWER_UNIT) or POWER_UNITS[0]}"
+        out.append(subtype)
+    ids = [s["id"] for s in out]
+    for s in out:  # new rows whose provisional id clashes keep apart until ids are assigned
+        if ids.count(s["id"]) > 1 and s["id"] not in old:
+            s["id"] = api.unique_slug(s["name"], set(ids), fallback="subtipo")
+            ids.append(s["id"])
+    return out, problems
+
+
+def subtypes_to_save(
+    table: pd.DataFrame | None, entity: dict[str, Any], n_units: int
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Subtypes to save (none when the entity is not split) and what blocks the save: a
+    subtype row without name or buildings, or buildings that do not add up to the type's."""
+    if table is None:
+        return [], []
+    subtypes, problems = rows_to_subtypes(table, entity.get("subtypes") or [])
+    total = sum(s["units"] for s in subtypes)
+    if subtypes and total != n_units:
+        problems.append(
+            f"Los subtipos suman {total} de {plural(n_units, 'edificio')}: corrige los "
+            "edificios de los subtipos o el número de edificios del tipo."
+        )
+    return subtypes, problems
+
+
+def subtype_editor(key: str, entity: dict[str, Any], n_units: int) -> pd.DataFrame | None:
+    """Optional «Subtipos» block of a building entity: the edited table, or ``None`` when the
+    entity is not split. Hidden until the toggle is on (on by default only with subtypes)."""
+    subtypes = entity.get("subtypes") or []
+    if not st.toggle(
+        "Dividir en subtipos",
+        value=bool(subtypes),
+        key=f"{key}-split",
+        help="Edificios del tipo con distinto sistema de calefacción existente. Cada subtipo "
+        "recibe la parte de los consumos de calor que le toca por su número de edificios.",
+    ):
+        return None
+    st.markdown("**Subtipos** (añade filas al final de la tabla)")
+    heating = {**options.boilers}
+    fuels = {**options.fuel_buses}
+    for s in subtypes:  # a saved choice that is no longer offered is kept, not dropped
+        if s.get("heating"):
+            heating.setdefault(s["heating"], s["heating"])
+        if s.get("fuel_bus"):
+            fuels.setdefault(s["fuel_bus"], s["fuel_bus"])
+    table: pd.DataFrame = st.data_editor(
+        subtype_rows(entity),
+        num_rows="dynamic",
+        hide_index=True,
+        width="stretch",
+        key=f"{key}-subtypes",
+        column_order=SUBTYPE_SHOWN,
+        column_config={
+            "Nombre": st.column_config.TextColumn(required=True),
+            HEATING: st.column_config.SelectboxColumn(
+                options=list(heating),
+                format_func=lambda t: heating.get(t, t),
+                help="Opcional: tecnología del catálogo de la caldera existente.",
+            ),
+            FUEL: st.column_config.SelectboxColumn(
+                options=list(fuels),
+                format_func=lambda b: fuels.get(b, b),
+                help="Opcional: bus del combustible (alimentado por un suministro en «Diseño»).",
+            ),
+            BUILDINGS: st.column_config.NumberColumn(
+                min_value=1, step=1, format="%d", required=True
+            ),
+            POWER: st.column_config.NumberColumn(
+                min_value=0.0,
+                format="%g",
+                help="Opcional: potencia de todos los edificios del subtipo. Vacío: automática "
+                "(pico de su demanda de calor).",
+            ),
+            POWER_UNIT: st.column_config.SelectboxColumn(
+                "Unidad",
+                options=POWER_UNITS,
+                default=POWER_UNITS[0],
+                format_func=unit_label,
+            ),
+        },
+    )
+    named = [r for r in table.to_dict("records") if str(r.get("Nombre") or "").strip()]
+    if not named:
+        st.caption("Sin filas no se guardan subtipos.")
+        return table
+    total = subtype_total(table)
+    text = f"Los subtipos suman {total} de {plural(n_units, 'edificio')}"
+    if total == n_units:
+        st.caption(f":green[:material/check: {text}]")
+    else:
+        st.caption(f":red[:material/error: {text}]")
+    return table
+
+
 def roof_area(entity: dict[str, Any]) -> float | None:
     """Roof area in m² from the stored ``"<value> m**2"`` (``None`` = not set)."""
     value = entity.get("roof_area_m2")
@@ -151,11 +320,12 @@ def roof_area(entity: dict[str, Any]) -> float | None:
 
 def pending_edits(key: str, entity: dict[str, Any]) -> bool:
     """True if the editor of an entity has changes that are not saved yet."""
-    table = st.session_state.get(f"{key}-table")
-    if isinstance(table, dict) and any(
-        table.get(k) for k in ("edited_rows", "added_rows", "deleted_rows")
-    ):
-        return True
+    for editor in (f"{key}-table", f"{key}-subtypes"):
+        table = st.session_state.get(editor)
+        if isinstance(table, dict) and any(
+            table.get(k) for k in ("edited_rows", "added_rows", "deleted_rows")
+        ):
+            return True
     return any(
         k in st.session_state and st.session_state[k] != value
         for k, value in (
@@ -165,6 +335,7 @@ def pending_edits(key: str, entity: dict[str, Any]) -> bool:
             (f"{key}-sector", entity.get("sector")),
             (f"{key}-type", entity.get("building_type")),
             (f"{key}-roof", roof_area(entity)),
+            (f"{key}-split", bool(entity.get("subtypes"))),
         )
     )
 
@@ -281,6 +452,7 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
                 ),
             },
         )
+        subtype_table = None if transport else subtype_editor(key, entity, int(n_units))
         if state is not None and state.problems and not pending_edits(key, entity):
             for problem in state.problems:
                 st.caption(f":orange[:material/error: {problem}]")
@@ -293,6 +465,8 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
             key=f"{key}-save",
         ):
             rows, problems = rows_to_consumptions(table, consumptions)
+            subtypes, subtype_problems = subtypes_to_save(subtype_table, entity, int(n_units))
+            problems += subtype_problems
             if not name.strip():
                 problems.insert(0, "Pon un nombre a la entidad.")
             if problems:
@@ -300,7 +474,7 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
                     st.error(problem)
             else:
                 new = copy.deepcopy(raw_spec)
-                new["entities"][index] = {
+                updated = {
                     **entity,
                     "name": name.strip(),
                     "description": description,
@@ -310,6 +484,11 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
                     "roof_area_m2": None if roof is None else f"{float(roof)!r} m**2",
                     "consumptions": rows,
                 }
+                # only a split entity has the key: one without subtypes is saved as before them
+                updated.pop("subtypes", None)
+                if subtypes:
+                    updated["subtypes"] = subtypes
+                new["entities"][index] = updated
                 apply(new, f"Entidad «{name.strip()}»")
         if b2.button("Eliminar entidad", key=f"{key}-delete", icon=":material/delete:"):
             confirm_delete(index, entity)
