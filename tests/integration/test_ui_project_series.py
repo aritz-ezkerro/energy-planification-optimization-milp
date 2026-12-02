@@ -128,11 +128,15 @@ COMMON_KEY = "comunes"
 
 def test_building_cells_do_not_offer_grid_or_fuel_supplies(tmp_path: Path) -> None:
     root = api.create_from_reference(tmp_path, "building", name="p")
-    at = ui_page("diseno.py", root)
-    assert not at.exception, at.exception
-    offers = {s.key: list(s.options) for s in at.selectbox if s.label == "Equipo"}
+    (scenario, *_) = api.list_scenarios(root)
+    keys = [c.key for c in api.design_cells(scenario)]
+    assert COMMON_KEY in keys and len(keys) > 1
+    offers: dict[str, list[str]] = {}
+    for key in keys:  # the add form of a cell is shown inside that cell
+        at = ui_page("diseno.py", root, design_scope=key)
+        assert not at.exception, at.exception
+        (offer,) = [list(s.options) for s in at.selectbox if s.label == "Equipo"]
+        offers[key] = offer
+    common = offers.pop(COMMON_KEY)
     assert offers
-    common = [o for k, o in offers.items() if k.endswith(f"{COMMON_KEY}:preset")]
-    entity = [o for k, o in offers.items() if not k.endswith(f"{COMMON_KEY}:preset")]
-    assert common and entity
-    assert all(len(c) > len(e) for c in common for e in entity)
+    assert all(len(common) > len(e) for e in offers.values())

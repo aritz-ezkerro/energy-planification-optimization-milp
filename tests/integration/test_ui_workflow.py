@@ -278,12 +278,25 @@ SECTOR_SPEC = copy.deepcopy(GUIDED_SPEC)
 SECTOR_SPEC["entities"][0] |= {"sector": "domestico", "building_type": "unifamiliar"}
 
 
-def test_design_cells_tab_adds_equipment_to_a_cell(tmp_path: Path) -> None:
-    root, scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
+def test_design_top_level_shows_the_cells_and_the_heat_network(tmp_path: Path) -> None:
+    root, _scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
     at = _app(root, "diseno")
     assert not at.exception, at.exception
-    assert {"Doméstico", "Comunes y externos"} <= {s.value for s in at.subheader}
-    assert "Conexiones" in [t.label for t in at.tabs]
+    labels = [t.label for t in at.tabs]
+    assert {"Conexiones", "Series de suministro", "Catálogo de tecnologías"} <= set(labels)
+    assert "Celdas" not in labels
+    assert "design_scope" not in at.session_state
+    assert not [s for s in at.selectbox if s.label == "Equipo"]  # no add form at the top
+    assert any(m.label == "Celdas conectadas" for m in at.multiselect)
+    assert not [b for b in at.button if b.label == "Volver"]
+
+
+def test_design_cell_level_adds_equipment_to_the_cell(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
+    at = _app(root, "diseno", design_scope="residencial_a")
+    assert not at.exception, at.exception
+    assert any("Región › Doméstico › **Residencial A**" in m.value for m in at.markdown)
+    assert [s.key for s in at.selectbox if s.label == "Equipo"] == ["cell-add:residencial_a:preset"]
     at.selectbox(key="cell-add:residencial_a:preset").set_value("heat_pump").run()
     _button(at, "Añadir a «Residencial A»").click().run()
     assert not at.exception, at.exception
@@ -291,6 +304,41 @@ def test_design_cells_tab_adds_equipment_to_a_cell(tmp_path: Path) -> None:
         b for b in api.load_diagram(scenario).blocks if b.data.get("entity") == "residencial_a"
     ]
     assert [b.kind for b in tagged] == ["heat_pump"]
+    # the selector only offers the blocks of this cell, and the new one is selected
+    selector = at.selectbox(key="diagram_selected")
+    assert selector.value == tagged[0].id
+    owners = api.cell_owners(scenario, api.load_diagram(scenario))
+    assert len(selector.options) == sum(o == "residencial_a" for o in owners.values())
+    _button(at, "Volver").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["diagram_selected"] is None  # the selection does not leak
+    assert not [b for b in at.button if b.label == "Volver"]
+
+
+def test_design_block_added_from_the_canvas_is_born_in_its_cell(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
+    pending = {"preset": "electric_heater", "index": None}
+    at = _app(root, "diseno", design_scope="residencial_a", diagram_pending_add=pending)
+    assert not at.exception, at.exception
+    capacity = next(c for c in at.checkbox if c.label == "Se puede invertir")
+    capacity.check().run()
+    maximum = next(n for n in at.number_input if n.label.startswith("Máximo nuevo"))
+    maximum.set_value(1.0).run()
+    _button(at, "Añadir al diagrama").click().run()
+    assert not at.exception, at.exception
+    diagram = api.load_diagram(scenario)
+    heaters = [b for b in diagram.blocks if b.kind == "electric_heater"]
+    born = [b for b in heaters if b.data.get("entity") == "residencial_a"]
+    assert len(born) == 1, [b.data for b in heaters]
+    assert born[0].data.get("output")  # connected to the heat bus of the cell
+
+
+def test_design_scope_of_a_deleted_entity_falls_back_to_the_top(tmp_path: Path) -> None:
+    root, _scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
+    at = _app(root, "diseno", design_scope="ya_no_existe", diagram_selected="ya_no_existe")
+    assert not at.exception, at.exception
+    assert "design_scope" not in at.session_state
+    assert not [b for b in at.button if b.label == "Volver"]
 
 
 def test_constraints_page_saves_budget(tmp_path: Path) -> None:

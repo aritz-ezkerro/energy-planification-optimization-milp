@@ -6,6 +6,10 @@ The diagram is the source of truth of buses, components and topology: every edit
 ``scenarios/diagrams/``. The demand blocks come from the Consumos step and are locked here.
 Buses of the same vector can be merged into a group (drag one onto the other) and dissolved
 (right click), so several consumptions share one supply system (ADR 0008).
+
+Conexiones has two levels (ADR 0011): the cells (one square per building type, by sector,
+plus the common one) and, after clicking a square, the blocks of that cell with the links to
+the other cells as ports on the border. The level lives in ``session_state[SCOPE_KEY]``.
 """
 
 from __future__ import annotations
@@ -15,8 +19,17 @@ from typing import Any
 
 import streamlit as st
 import yaml
-from cells_view import render_sections
+from cells_view import render_cell
 from components.flow_editor import flow_editor
+from design_scope import (
+    CELL_PRESETS,
+    COMMON,
+    ENTITY_PRESETS,
+    allowed_presets,
+    breadcrumb,
+    entity_of,
+    scope_of,
+)
 from forms import digest, put, show, show_save_message
 from quantity import number_input, quantity_input, split
 from sections import catalog as catalog_section
@@ -94,9 +107,11 @@ OVERRIDE_LABELS = {
     "efficiency_charge": "Rendimiento de carga",
     "efficiency_discharge": "Rendimiento de descarga",
 }
-COMMON_SECTION = "comunes"
+COMMON_SECTION = COMMON
 PENDING_KEY = "diagram_pending_add"
 DELETE_KEY = "diagram_pending_delete"
+#: Level of the Conexiones diagram: ``None`` = the cells, else the key of the cell inside.
+SCOPE_KEY = "design_scope"
 
 
 def remember(what: str, saved: bool, report: api.ValidationReport) -> None:
@@ -127,9 +142,9 @@ path, entry = require_scenario(project)
 dark = is_dark()
 step_banner(steps()["diseno"])
 st.markdown(
-    "Añade los equipos de cada tipo de edificio en **Celdas** (cada celda es un tipo de edificio "
-    "o lo común y externo). En **Conexiones** conecta las tecnologías a los buses de cada vector: "
-    "**arrastra un bus sobre otro del mismo vector** para que compartan un sistema de "
+    "En **Conexiones**, cada cuadrado es una celda: un tipo de edificio o lo común y externo. "
+    "**Haz clic en una celda para entrar**, añadir sus equipos y conectarlos a los buses de cada "
+    "vector; **arrastra un bus sobre otro del mismo vector** para que compartan un sistema de "
     "suministro (agrupación) y usa el **clic derecho** sobre una agrupación para disolverla."
 )
 
@@ -148,8 +163,8 @@ except (api.MilpEnergyError, yaml.YAMLError) as exc:
 technologies = api.catalog_for_scenario(path) if raw else {}
 series_columns = sorted(api.scenario_series_columns(path) or [])
 
-tab_cells, tab_diagram, tab_series, tab_catalog = st.tabs(
-    ["Celdas", "Conexiones", "Series de suministro", "Catálogo de tecnologías"],
+tab_diagram, tab_series, tab_catalog = st.tabs(
+    ["Conexiones", "Series de suministro", "Catálogo de tecnologías"],
     key="design_tab",
     on_change="rerun",
 )
@@ -524,12 +539,55 @@ def _cancel_add() -> None:
     st.session_state.pop(PENDING_KEY, None)
 
 
+def port_choices(
+    diagram: api.Diagram, kind: str, preset: str, scope: str | None
+) -> dict[str, list[str]]:
+    """Buses each port of a new block may take: the cell's first inside a cell (``scope``),
+    every bus of the expected vector in the flat diagram (``scope`` is ``None``)."""
+    if scope is not None:
+        return api.cell_port_options(path, diagram, entity_of(scope), preset)
+    buses = diagram.buses()
+    out: dict[str, list[str]] = {}
+    for port in [f for f in api.COMPONENT_FIELDS.get(kind, []) if f in BUS_FIELDS]:
+        expected = api.dg.EXPECTED_CARRIER.get((kind, port))
+        out[port] = [b for b, c in buses.items() if expected is None or c == expected]
+    return out
+
+
+def insert_block(
+    diagram: api.Diagram,
+    preset: str,
+    *,
+    index: int | None,
+    scope: str | None,
+    data: dict[str, Any],
+    ports: dict[str, str],
+) -> tuple[api.Diagram, str]:
+    """The new block in the diagram: born in the cell ``scope`` (a component inside a cell)
+    or plain (a bus, or anything in the flat diagram)."""
+    if "bus" in defaults.BLOCK_PRESETS[preset] or scope is None:
+        new, block_id = api.dg.add_block(diagram, preset, index=index)
+        block = new.block(block_id)
+        extra = {} if block.is_bus else {"type": block.kind}
+        block.data = {"id": block_id, **extra, **data, **ports}  # flat: ports are data
+        return new, block_id
+    new, block_id = api.add_cell_block(path, diagram, entity_of(scope), preset, ports)
+    block = new.block(block_id)
+    block.data = {**block.data, **data}  # keeps its id, entity and connections
+    return new, block_id
+
+
 @st.dialog("Nueva tecnología", width="large", on_dismiss=_cancel_add)
-def add_dialog(diagram: api.Diagram, preset: str, index: int | None) -> None:
-    """Specifications of a new block; it reaches the diagram only when they are complete."""
+def add_dialog(diagram: api.Diagram, preset: str, index: int | None, scope: str | None) -> None:
+    """Specifications of a new block; it reaches the diagram only when they are complete.
+
+    Inside a cell (``scope``) the block is born in it (``api.add_cell_block``: its ``entity``
+    and, for the roof PV, its limit); ``scope`` is ``None`` only in the flat diagram.
+    """
     spec = defaults.BLOCK_PRESETS[preset]
     st.markdown(f"**{spec['group']} · {spec['label']}**")
-    key = f"add:{path.name}:{preset}:"
+    key = f"add:{path.name}:{scope or ''}:{preset}:"
+    ports: dict[str, str] = {}
     if "bus" in spec:
         carriers = api.CARRIERS
         current = str(spec["bus"].get("carrier", carriers[0]))
@@ -545,6 +603,15 @@ def add_dialog(diagram: api.Diagram, preset: str, index: int | None) -> None:
     else:
         kind = str(spec["component"]["type"])
         base = {"type": kind, **dict(spec["component"])}
+        try:
+            if scope is not None:
+                # What the block is born with in this cell (its entity, the roof PV limit).
+                born, born_id = api.add_cell_block(path, diagram, entity_of(scope), preset, {})
+                base = dict(born.block(born_id).data)
+            choices = port_choices(diagram, kind, preset, scope)
+        except api.MilpEnergyError as exc:
+            st.error(f"No se puede añadir: {exc}")
+            return
         description = st.text_input("Nombre", placeholder=spec["label"], key=key + "description")
         values = {
             f: field_widget(f, kind, base, key)
@@ -554,20 +621,18 @@ def add_dialog(diagram: api.Diagram, preset: str, index: int | None) -> None:
         data = {k: v for k, v in build_component(kind, values).items() if k != "id"}
         put(data, "description", description.strip())
         st.markdown("**Conexiones** (opcional: también se hacen después en el diagrama)")
-        buses = diagram.buses()
-        for port in [f for f in api.COMPONENT_FIELDS.get(kind, []) if f in BUS_FIELDS]:
-            expected = api.dg.EXPECTED_CARRIER.get((kind, port))
-            options = [b for b, c in buses.items() if expected is None or c == expected]
+        for port, options in choices.items():
             choice = st.selectbox(
                 LABELS.get(port, port),
                 options,
-                index=None,
+                index=0 if len(options) == 1 else None,
                 placeholder="Conectar después",
                 format_func=lambda b: diagram.labels.get(b, b),
                 key=key + port,
             )
-            put(data, port, choice)
-        problems = missing_specs(kind, data)
+            if choice:
+                ports[port] = choice
+        problems = missing_specs(kind, {**data, **ports})
     if problems:
         st.warning(
             "Para añadirla falta:\n" + "\n".join(f"- {p}" for p in problems),
@@ -582,10 +647,10 @@ def add_dialog(diagram: api.Diagram, preset: str, index: int | None) -> None:
         key=key + "ok",
     ):
         try:
-            new, block_id = api.dg.add_block(diagram, preset, index=index)
-            block = new.block(block_id)
-            block.data = {"id": block_id, **({} if block.is_bus else {"type": block.kind}), **data}
-        except api.DiagramError as exc:
+            new, block_id = insert_block(
+                diagram, preset, index=index, scope=scope, data=data, ports=ports
+            )
+        except api.MilpEnergyError as exc:
             st.error(f"No se puede añadir: {exc}")
             return
         st.session_state.pop(PENDING_KEY, None)
@@ -596,15 +661,60 @@ def add_dialog(diagram: api.Diagram, preset: str, index: int | None) -> None:
         st.rerun()
 
 
+def go_to(scope: str | None) -> None:
+    """Change the level of Conexiones (``None`` = the cells). Nothing of the level left
+    behind survives: a selected block, a pending addition or deletion belong to it."""
+    if scope is None:
+        st.session_state.pop(SCOPE_KEY, None)
+    else:
+        st.session_state[SCOPE_KEY] = scope
+    # None, not pop: the selector would keep showing the old block in the browser.
+    st.session_state[SELECTED_KEY] = None
+    st.session_state.pop(PENDING_KEY, None)
+    st.session_state.pop(DELETE_KEY, None)
+
+
+def navigate(action: dict[str, Any]) -> None:
+    """``enter`` a cell (a cell square or a port towards it) or go ``back`` to the cells."""
+    current = st.session_state.get(SCOPE_KEY)
+    target = scope_of(str(action.get("id") or "")) if action.get("op") == "enter" else None
+    if action.get("op") == "enter" and target is None:
+        return  # not a cell nor a port
+    if target != current:
+        go_to(target)
+        st.rerun()
+
+
+def pick(diagram: api.Diagram, action: dict[str, Any]) -> None:
+    """``select`` a block (``None`` = none) or ask to ``delete_block`` it."""
+    block_id = action.get("id")
+    if block_id is None:
+        if action.get("op") == "select":
+            st.session_state[SELECTED_KEY] = None
+            st.rerun()
+        return
+    if not diagram.has(str(block_id)):
+        return  # a cell or a port: they only navigate
+    if action.get("op") == "select":
+        st.session_state[SELECTED_KEY] = block_id
+        st.rerun()
+    elif block_id in diagram.managed:
+        st.info("Los consumos se eliminan en el paso «Consumos».")
+    else:
+        st.session_state[DELETE_KEY] = block_id  # confirmed in delete_dialog
+        st.rerun()
+
+
 def handle_action(diagram: api.Diagram, action: dict[str, Any]) -> None:
     """Apply one gesture of the editor (each action carries a nonce; replays are ignored)."""
     if action.get("nonce") == st.session_state.get(NONCE_KEY):
         return
     st.session_state[NONCE_KEY] = action.get("nonce")
     op = action.get("op")
-    if op == "select":
-        st.session_state[SELECTED_KEY] = action.get("id")
-        st.rerun()
+    if op in ("enter", "back"):
+        navigate(action)
+    elif op in ("select", "delete_block"):
+        pick(diagram, action)
     elif op == "add":
         # Nothing is added yet: the dialog asks for the specifications first.
         st.session_state[PENDING_KEY] = {
@@ -614,12 +724,6 @@ def handle_action(diagram: api.Diagram, action: dict[str, Any]) -> None:
         st.rerun()
     elif op == "connect":
         apply(diagram, api.dg.connect, "conectar", action["source"], action["target"])
-    elif op == "delete_block":
-        if action["id"] in diagram.managed:
-            st.info("Los consumos se eliminan en el paso «Consumos».")
-            return
-        st.session_state[DELETE_KEY] = action["id"]  # confirmed in delete_dialog
-        st.rerun()
     elif op == "merge":
         try:
             new, group = api.dg.merge_buses(diagram, action["source"], action["target"])
@@ -637,21 +741,25 @@ def handle_action(diagram: api.Diagram, action: dict[str, Any]) -> None:
         apply(diagram, api.dg.disconnect, "desconectar", action["source"], action["target"])
 
 
-def manual_controls(diagram: api.Diagram) -> None:
-    """The same edits without drag and drop (keyboard users and tests)."""
+def preset_label(preset: str) -> str:
+    spec = defaults.BLOCK_PRESETS[preset]
+    return f"{spec['group']} · {spec['label']}"
+
+
+def manual_controls(
+    diagram: api.Diagram, ids: list[str], presets: list[str], *, scope: str | None
+) -> None:
+    """The same edits without drag and drop (keyboard users and tests), on the blocks ``ids``
+    of the level shown."""
     with st.expander("Editar sin arrastrar", icon=":material/keyboard:"):
         a1, a2 = st.columns([3, 1], vertical_alignment="bottom")
         preset = a1.selectbox(
-            "Añadir bloque",
-            list(defaults.BLOCK_PRESETS),
-            format_func=lambda p: (
-                f"{defaults.BLOCK_PRESETS[p]['group']} · {defaults.BLOCK_PRESETS[p]['label']}"
-            ),
-            key=f"diagram:add:{path.name}",
+            "Añadir bloque", presets, format_func=preset_label, key=f"diagram:add:{path.name}"
         )
         if a2.button("Añadir", icon=":material/add:", key=f"diagram:add:btn:{path.name}"):
-            handle_action(diagram, {"op": "add", "preset": preset, "nonce": f"manual:{preset}"})
-        ids = [b.id for b in diagram.blocks]
+            handle_action(
+                diagram, {"op": "add", "preset": preset, "nonce": f"manual:{scope}:{preset}"}
+            )
         c1, c2, c3 = st.columns([2, 2, 1], vertical_alignment="bottom")
         source = c1.selectbox(
             "Conectar desde", ids, format_func=labelled(diagram), key=f"diagram:src:{path.name}"
@@ -661,12 +769,14 @@ def manual_controls(diagram: api.Diagram) -> None:
         )
         if c3.button("Conectar", icon=":material/link:", key=f"diagram:connect:{path.name}"):
             apply(diagram, api.dg.connect, "conectar", source, target)
-        group_controls(diagram)
+        group_controls(diagram, ids, flat=scope is None)
 
 
-def group_controls(diagram: api.Diagram) -> None:
-    """Merge and dissolve vector groups without dragging."""
-    buses = [b.id for b in diagram.column("bus")]
+def group_controls(diagram: api.Diagram, ids: list[str], *, flat: bool) -> None:
+    """Merge and dissolve vector groups among the buses ``ids`` without dragging. Merging
+    every bus of a vector crosses cells: only in the flat diagram (the top level has the heat
+    network form)."""
+    buses = [b.id for b in diagram.column("bus") if b.id in ids]
     if len(buses) < 2:
         return
     g1, g2, g3 = st.columns([2, 2, 1], vertical_alignment="bottom")
@@ -688,32 +798,39 @@ def group_controls(diagram: api.Diagram) -> None:
             diagram,
             {"op": "merge", "source": source, "target": target, "nonce": f"m:{source}:{target}"},
         )
-    carriers = sorted({c for b, c in diagram.buses().items()})
-    h1, h2 = st.columns([4, 1], vertical_alignment="bottom")
-    carrier = h1.selectbox(
-        "Fusionar todos los buses de un vector",
-        carriers,
-        format_func=lambda c: CARRIER_LABELS.get(c, c),
-        key=f"diagram:merge:carrier:{path.name}",
-    )
-    if h2.button("Fusionar todos", icon=":material/merge_type:", key=f"diagram:mc:{path.name}"):
-        apply(
-            diagram,
-            api.dg.merge_by_carrier,
-            f"agrupar los buses de {CARRIER_LABELS.get(carrier, carrier)}",
-            carrier,
+    if flat:
+        carriers = sorted({c for b, c in diagram.buses().items()})
+        h1, h2 = st.columns([4, 1], vertical_alignment="bottom")
+        carrier = h1.selectbox(
+            "Fusionar todos los buses de un vector",
+            carriers,
+            format_func=lambda c: CARRIER_LABELS.get(c, c),
+            key=f"diagram:merge:carrier:{path.name}",
         )
+        if h2.button("Fusionar todos", icon=":material/merge_type:", key=f"diagram:mc:{path.name}"):
+            apply(
+                diagram,
+                api.dg.merge_by_carrier,
+                f"agrupar los buses de {CARRIER_LABELS.get(carrier, carrier)}",
+                carrier,
+            )
+    dissolve_controls(diagram, buses)
+
+
+def dissolve_controls(diagram: api.Diagram, buses: list[str]) -> None:
+    """«Disolver la agrupación» for the vector groups among ``buses``."""
     groups = [g for g in buses if api.dg.is_group(diagram, g)]
-    if groups:
-        s1, s2 = st.columns([4, 1], vertical_alignment="bottom")
-        group = s1.selectbox(
-            "Disolver la agrupación",
-            groups,
-            format_func=lambda g: f"{name_of(diagram, g)}: {', '.join(names(diagram, g))}",
-            key=f"diagram:split:{path.name}",
-        )
-        if s2.button("Disolver", icon=":material/call_split:", key=f"diagram:split:b:{path.name}"):
-            handle_action(diagram, {"op": "split", "id": group, "nonce": f"s:{group}"})
+    if not groups:
+        return
+    s1, s2 = st.columns([4, 1], vertical_alignment="bottom")
+    group = s1.selectbox(
+        "Disolver la agrupación",
+        groups,
+        format_func=lambda g: f"{name_of(diagram, g)}: {', '.join(names(diagram, g))}",
+        key=f"diagram:split:{path.name}",
+    )
+    if s2.button("Disolver", icon=":material/call_split:", key=f"diagram:split:b:{path.name}"):
+        handle_action(diagram, {"op": "split", "id": group, "nonce": f"s:{group}"})
 
 
 def names(diagram: api.Diagram, group: str) -> list[str]:
@@ -730,20 +847,56 @@ def labelled(diagram: api.Diagram) -> Any:
     return label
 
 
-def diagram_tab() -> None:
-    diagram = api.load_diagram(path)
-    report = api.diagram_report(path, diagram)
-    ids = [b.id for b in diagram.blocks]
+def mount(diagram: api.Diagram, view: dict[str, Any]) -> None:
+    """The canvas of any level; positions are kept per level (the component adds it)."""
+    action = flow_editor(view, key=f"flow:{path.name}", storage_key=f"{project.name}/{path.stem}")
+    if action is not None:
+        handle_action(diagram, action)
+
+
+def report_summary(report: api.DiagramReport) -> None:
+    if report.ok:
+        st.success("Diagrama completo: todos los bloques están configurados y conectados.")
+    else:
+        count = plural(len(report.messages()), "problema")
+        with st.expander(f"Diagrama incompleto: {count}"):
+            for problem in report.messages():
+                st.markdown(f"- {problem}")
+
+
+def edit_level(
+    diagram: api.Diagram,
+    report: api.DiagramReport,
+    *,
+    scope: str | None,
+    owners: dict[str, str] | None = None,
+    cell: api.Cell | None = None,
+) -> None:
+    """Canvas, dialogs, controls and block form of one cell (``scope``) or, with ``scope``
+    ``None``, of the whole flat diagram (when the cells cannot be built)."""
+    if scope is None:
+        ids = [b.id for b in diagram.blocks]
+        presets = list(defaults.BLOCK_PRESETS)
+    else:
+        owner = owners or {}
+        ids = [b.id for b in diagram.blocks if owner.get(b.id, COMMON) == scope]
+        presets = allowed_presets(scope)
     if st.session_state.get(SELECTED_KEY) not in ids:
-        st.session_state.pop(SELECTED_KEY, None)
+        st.session_state[SELECTED_KEY] = None  # selected in another level, or deleted
     selected = st.session_state.get(SELECTED_KEY)
     st.caption(
         "Arrastra tecnologías de la paleta al lienzo y colócalas donde quieras; conéctalas "
         "arrastrando desde un puerto (su forma y color indican el vector) y pulsa Supr para "
         "borrar (se pide confirmación). Los consumos vienen del paso «Consumos». La posición "
         "de los bloques se recuerda en este navegador."
+        + (
+            " Las píldoras del borde son las conexiones con otras celdas: haz clic en una para "
+            "ir a esa celda, o pulsa Esc para volver."
+            if scope is not None
+            else ""
+        )
     )
-    groups = [b.id for b in diagram.column("bus") if api.dg.is_group(diagram, b.id)]
+    groups = [b.id for b in diagram.column("bus") if b.id in ids and api.dg.is_group(diagram, b.id)]
     if groups:
         st.caption(
             "Agrupaciones de vectores: "
@@ -752,25 +905,26 @@ def diagram_tab() -> None:
             )
         )
     view = viz.diagram_view(
-        diagram, report, selected=selected, dark=dark, exclude_kinds=frozenset({"demand"})
+        diagram,
+        report,
+        selected=selected,
+        dark=dark,
+        exclude_kinds=frozenset({"demand"}),
+        scope=scope,
+        owners=owners,
+        allowed_presets=None if scope is None else frozenset(presets),
     )
-    action = flow_editor(view, key=f"flow:{path.name}", storage_key=f"{project.name}/{path.stem}")
-    if action is not None:
-        handle_action(diagram, action)
+    mount(diagram, view)
     pending = st.session_state.get(PENDING_KEY)
     doomed = st.session_state.get(DELETE_KEY)
-    if isinstance(pending, dict) and pending.get("preset") in defaults.BLOCK_PRESETS:
-        add_dialog(diagram, str(pending["preset"]), pending.get("index"))
+    if isinstance(pending, dict) and pending.get("preset") in presets:
+        add_dialog(diagram, str(pending["preset"]), pending.get("index"), scope)
     elif isinstance(doomed, str) and doomed in ids and doomed not in diagram.managed:
         delete_dialog(diagram, doomed)
-    manual_controls(diagram)
-    if report.ok:
-        st.success("Diagrama completo: todos los bloques están configurados y conectados.")
-    else:
-        count = plural(len(report.messages()), "problema")
-        with st.expander(f"Diagrama incompleto: {count}"):
-            for problem in report.messages():
-                st.markdown(f"- {problem}")
+    report_summary(report)
+    if cell is not None:
+        render_cell(cell, key="cell", add=lambda c: add_form(diagram, c))
+    manual_controls(diagram, ids, presets, scope=scope)
     st.selectbox(
         "Bloque seleccionado",
         ids,
@@ -783,16 +937,60 @@ def diagram_tab() -> None:
         block_form(diagram, str(st.session_state[SELECTED_KEY]))
 
 
-CELL_PRESETS = [
-    p
-    for p, spec in defaults.BLOCK_PRESETS.items()
-    if "component" in spec and spec["component"]["type"] != "demand"
-]
-# Grid connections and fuel supplies are common or external: not offered inside a building cell.
-_COMMON_ONLY = {"grid_import", "grid_export", "commodity"}
-ENTITY_PRESETS = [
-    p for p in CELL_PRESETS if defaults.BLOCK_PRESETS[p]["component"]["type"] not in _COMMON_ONLY
-]
+def top_level(
+    diagram: api.Diagram, report: api.DiagramReport, cells: list[api.Cell], owners: dict[str, str]
+) -> None:
+    """The cells: navigate into one, and join or split heat networks between them."""
+    st.caption(
+        "Cada cuadrado es una celda: un tipo de edificio, en el marco de su sector, o «Comunes "
+        "y externos» (red, combustibles y equipos compartidos). Las líneas son los vectores que "
+        "comparten. **Haz clic en una celda** para ver y editar sus equipos. El número de "
+        "edificios y la cubierta se cambian en «Consumos»."
+    )
+    mount(
+        diagram, viz.cells_view(cells, api.cell_links(diagram, owners), owners, report, dark=dark)
+    )
+    report_summary(report)
+    heat_network_form(diagram)
+
+
+def cell_level(
+    diagram: api.Diagram, report: api.DiagramReport, cell: api.Cell, owners: dict[str, str]
+) -> None:
+    """One cell: its blocks, ports to the other cells, its add form and the block form."""
+    crumbs = breadcrumb(cell)
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.button(
+            "Volver",
+            icon=":material/arrow_back:",
+            on_click=go_to,
+            args=(None,),
+            key=f"design-back:{path.name}",
+            help="Volver a las celdas (o pulsa Esc en el lienzo).",
+        )
+        st.markdown(" › ".join([*crumbs[:-1], f"**{crumbs[-1]}**"]))
+    edit_level(diagram, report, scope=cell.key, owners=owners, cell=cell)
+
+
+def diagram_tab() -> None:
+    diagram = api.load_diagram(path)
+    report = api.diagram_report(path, diagram)
+    try:
+        cells = api.design_cells(path, diagram)
+        owners = api.cell_owners(path, diagram)
+    except api.MilpEnergyError as exc:
+        st.error(f"No se pueden mostrar las celdas ({exc}); se muestra el diagrama completo.")
+        edit_level(diagram, report, scope=None)
+        return
+    by_key = {c.key: c for c in cells}
+    scope = st.session_state.get(SCOPE_KEY)
+    if scope is not None and scope not in by_key:
+        go_to(None)  # the entity was deleted or renamed while inside it
+        scope = None
+    if scope is None:
+        top_level(diagram, report, cells, owners)
+    else:
+        cell_level(diagram, report, by_key[scope], owners)
 
 
 def add_form(diagram: api.Diagram, cell: api.Cell) -> None:
@@ -803,9 +1001,7 @@ def add_form(diagram: api.Diagram, cell: api.Cell) -> None:
         preset = st.selectbox(
             "Equipo",
             CELL_PRESETS if entity is None else ENTITY_PRESETS,
-            format_func=lambda p: (
-                f"{defaults.BLOCK_PRESETS[p]['group']} · {defaults.BLOCK_PRESETS[p]['label']}"
-            ),
+            format_func=preset_label,
             key=f"{base}:preset",
         )
         ports: dict[str, str] = {}
@@ -825,16 +1021,18 @@ def add_form(diagram: api.Diagram, cell: api.Cell) -> None:
             except api.DiagramError as exc:
                 st.error(f"No se puede añadir: {exc}")
                 return
+            st.session_state[SELECTED_KEY] = block_id
             persist(path, new, f"«{name_of(new, block_id)}» añadido a «{cell.name}»")
 
 
 def heat_network_form(diagram: api.Diagram) -> None:
-    """Join the heat buses of several cells into one network."""
+    """Join the heat buses of several cells into one network, or split a network."""
     with st.expander("Red de calor común", icon=":material/device_hub:"):
         st.caption(
             "Conecta todos los circuitos de calor de las celdas elegidas: se unen en una sola red."
         )
         heat_network_fields(diagram)
+        dissolve_controls(diagram, [b.id for b in diagram.column("bus")])
 
 
 def heat_network_fields(diagram: api.Diagram) -> None:
@@ -857,26 +1055,6 @@ def heat_network_fields(diagram: api.Diagram) -> None:
         persist(path, new, f"red de calor «{name_of(new, group)}»")
 
 
-def cells_tab() -> None:
-    diagram = api.load_diagram(path)
-    st.caption(
-        "Equipos de cada celda: lo que se instala en cada tipo de edificio y lo común. "
-        "El equipo se conecta a los buses de su celda; ajústalo después en «Conexiones»."
-    )
-    try:
-        sections = api.cell_sections(api.design_cells(path, diagram))
-    except api.MilpEnergyError as exc:
-        st.error(f"No se pueden mostrar las celdas: {exc}")
-        return
-
-    def add(cell: api.Cell) -> None:
-        add_form(diagram, cell)
-        if cell.section == COMMON_SECTION:
-            heat_network_form(diagram)
-
-    render_sections(sections, key="cell", add=add)
-
-
 def yaml_section() -> None:
     text = path.read_text(encoding="utf-8")
     with st.form(f"yaml:{path.name}:{digest(text)}", border=False):
@@ -893,8 +1071,6 @@ def yaml_section() -> None:
                     save(path, parsed, "YAML")
 
 
-with tab_cells:
-    cells_tab()
 with tab_diagram:
     diagram_tab()
 with tab_series:
