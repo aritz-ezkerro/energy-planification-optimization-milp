@@ -11,6 +11,7 @@ from streamlit.testing.v1 import AppTest
 
 from milp_energy import api
 from milp_energy.scenarios import diagram as dg
+from milp_energy.scenarios import subtypes
 from tests.conftest import GUIDED_SPEC, designed_project
 
 APP = Path(__file__).resolve().parents[2] / "app"
@@ -537,3 +538,84 @@ def test_results_and_comparison_show_solutions_per_building(tmp_path: Path) -> N
     at = _app(root, "comparar")
     assert not at.exception, at.exception
     assert "Por celda" in [t.label for t in at.tabs]
+
+
+SUBTYPE_SECTOR_SPEC = copy.deepcopy(SUBTYPE_SPEC)
+
+
+def _subtype_bus(scenario: Path, subtype_id: str) -> str:
+    entity = api.load_consumptions(scenario).entities[0]
+    subtype = next(s for s in entity.subtypes if s.id == subtype_id)
+    bus = subtypes.resolve_bus(api.load_diagram(scenario), subtypes.heat_bus_id(entity, subtype))
+    assert bus is not None
+    return bus
+
+
+def test_diseno_add_equipment_to_subtype(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, spec=SUBTYPE_SECTOR_SPEC)
+    at = _app(root, "diseno", design_scope="residencial_a")
+    assert not at.exception, at.exception
+    chooser = at.selectbox(key="cell-add:residencial_a:subtype")
+    assert chooser.options == ["Todo el tipo", "Gas natural", "Gasóleo"] and chooser.value is None
+    at.selectbox(key="cell-add:residencial_a:preset").set_value("heat_pump").run()
+    at.selectbox(key="cell-add:residencial_a:subtype").set_value("gasoleo").run()
+    assert not at.exception, at.exception
+    _button(at, "Añadir a «Residencial A»").click().run()
+    assert not at.exception, at.exception
+    diagram = api.load_diagram(scenario)
+    (pump,) = [b for b in diagram.blocks if b.kind == "heat_pump"]
+    assert (pump.data["entity"], pump.data["subtype"]) == ("residencial_a", "gasoleo")
+    assert pump.data["output"] == _subtype_bus(scenario, "gasoleo")
+    assert pump.data["capacity"]["invest"] is True and pump.data["capacity"]["max"] != "1 MW"
+    # the cell shows the new line with the name of its subtype
+    tables = " ".join(str(d.value.to_dict()) for d in at.dataframe)
+    assert "Gasóleo" in tables
+
+
+def test_diseno_add_equipment_without_subtypes_has_no_subtype_choice(tmp_path: Path) -> None:
+    root, _scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
+    at = _app(root, "diseno", design_scope="residencial_a")
+    assert not at.exception, at.exception
+    assert not [s for s in at.selectbox if str(s.key).endswith(":subtype")]
+
+
+def _managed_boiler_project(tmp_path: Path) -> tuple[Path, Path, str]:
+    root, scenario = designed_project(tmp_path, spec=SUBTYPE_SECTOR_SPEC)
+    _with_gas_supply(scenario)
+    spec = copy.deepcopy(SUBTYPE_SECTOR_SPEC)
+    spec["entities"][0]["subtypes"][0].update(heating="gas_boiler", fuel_bus="bus_gas")
+    assert api.apply_consumptions(scenario, spec) == []
+    (boiler,) = api.load_diagram(scenario).managed_equipment
+    return root, scenario, boiler
+
+
+def test_diseno_managed_boiler_cannot_be_saved_or_deleted(tmp_path: Path) -> None:
+    root, scenario, boiler = _managed_boiler_project(tmp_path)
+    before = api.load_diagram(scenario).block(boiler).data
+    at = _app(root, "diseno", design_scope="residencial_a", diagram_selected=boiler)
+    assert not at.exception, at.exception
+    labels = [b.label for b in at.button]
+    assert "Guardar bloque" not in labels and "Eliminar bloque" not in labels
+    assert "se genera desde los subtipos y se edita o elimina en el paso «Consumos»" in _texts(at)
+    # a pending deletion (Supr on the canvas) is refused, nothing is deleted
+    at = _app(root, "diseno", design_scope="residencial_a", diagram_pending_delete=boiler)
+    assert not at.exception, at.exception
+    assert "Eliminar" not in [b.label for b in at.button]
+    assert "se genera desde los subtipos" in " ".join(i.value for i in at.info)
+    assert "diagram_pending_delete" not in at.session_state
+    assert api.load_diagram(scenario).block(boiler).data == before
+
+
+def test_diseno_canvas_drop_into_a_subtype(tmp_path: Path) -> None:
+    root, scenario = designed_project(tmp_path, spec=SUBTYPE_SECTOR_SPEC)
+    pending = {"preset": "heat_pump", "index": None}
+    at = _app(root, "diseno", design_scope="residencial_a", diagram_pending_add=pending)
+    assert not at.exception, at.exception
+    at.selectbox(key="add:actual.yaml:residencial_a:heat_pump:subtype").set_value("gasoleo").run()
+    assert not at.exception, at.exception
+    _button(at, "Añadir al diagrama").click().run()
+    assert not at.exception, at.exception
+    (pump,) = [b for b in api.load_diagram(scenario).blocks if b.kind == "heat_pump"]
+    assert (pump.data["entity"], pump.data["subtype"]) == ("residencial_a", "gasoleo")
+    assert pump.data["output"] == _subtype_bus(scenario, "gasoleo")
+    assert pump.data["capacity"]["max"] != "1 MW"  # the peak of the subtype

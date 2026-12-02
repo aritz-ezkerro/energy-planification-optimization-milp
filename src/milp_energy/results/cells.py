@@ -60,7 +60,11 @@ def run_cells(
     technologies: Mapping[str, Any],
     entities: Sequence[Mapping[str, Any]],
 ) -> list[cl.Cell]:
-    """The cells of a run: its entities, their installed equipment and the common one."""
+    """The cells of a run: its entities, their installed equipment and the common one.
+
+    Components tagged with a ``subtype`` of their entity (``scenario.resolved.yaml``) give
+    lines by subtype (:func:`milp_energy.scenarios.cells.build_cells`); an old run without
+    the tag shows them by type only."""
     components = {str(c["id"]): c for c in scenario.get("components", [])}
     carriers = {str(b["id"]): str(b["carrier"]) for b in scenario.get("buses", [])}
     names = {cid: overview._component_name(c, technologies) for cid, c in components.items()}
@@ -78,14 +82,16 @@ def compare_cells(cells_by_run: Mapping[str, Sequence[cl.Cell]]) -> pd.DataFrame
     """Installed equipment per cell of each run, one column per run (``NaN`` = not there).
 
     Columns: ``section``, ``cell``, ``equipment``, ``unit`` and the run ids. Only equipment,
-    no demands; rows follow the order of the sections.
+    no demands; rows follow the order of the sections. Equipment of a building subtype is a
+    row of its own («<equipment> · <subtype>», :attr:`CellLine.title`); runs made before the
+    subtypes (no ``subtype`` tag in their components) only have rows by type.
     """
     run_ids = list(cells_by_run)
     rows: dict[tuple[str, str, str, str, str], dict[str, float]] = {}
     for run_id, run_cells in cells_by_run.items():
         for cell in run_cells:
             for line in cell.equipment:
-                key = (cell.section, cell.key, cell.name, line.label, line.unit)
+                key = (cell.section, cell.key, cell.name, line.title, line.unit)
                 rows.setdefault(key, {})[run_id] = line.total
     order = (*cl.SECTORS, cl.UNCLASSIFIED, cl.COMMON)
     keys = sorted(rows, key=lambda k: order.index(k[0]) if k[0] in order else len(order))

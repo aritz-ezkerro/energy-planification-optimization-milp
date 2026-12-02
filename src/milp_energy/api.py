@@ -1513,11 +1513,18 @@ def cell_links(diagram: dg.Diagram, owners: Mapping[str, str]) -> list[CellLink]
 
 
 def cell_port_options(
-    scenario_path: Path, diagram: dg.Diagram, entity_id: str | None, preset: str
+    scenario_path: Path,
+    diagram: dg.Diagram,
+    entity_id: str | None,
+    preset: str,
+    *,
+    subtype_id: str | None = None,
 ) -> dict[str, list[str]]:
-    """Buses each port of a new block may connect to (the ones of the cell first)."""
-    spec = ws.load_effective_consumptions(scenario_path)
-    return cells.port_options(diagram, spec, entity_id, preset)
+    """Buses each port of a new block may connect to (the ones of the cell first; with
+    ``subtype_id``, the ones of that building subtype before them)."""
+    # the stored spec: ``cells`` flattens it for the buses and keeps its subtypes
+    spec = ws.load_consumptions(scenario_path)
+    return cells.port_options(diagram, spec, entity_id, preset, subtype_id=subtype_id)
 
 
 def add_cell_block(
@@ -1526,10 +1533,19 @@ def add_cell_block(
     entity_id: str | None,
     preset: str,
     ports: Mapping[str, str],
+    *,
+    subtype_id: str | None = None,
 ) -> tuple[dg.Diagram, str]:
-    """Add equipment to a cell (``None`` = common) connected to the chosen buses."""
-    spec = ws.load_effective_consumptions(scenario_path)
-    return cells.add_to_cell(diagram, spec, entity_id, preset, ports)
+    """Add equipment to a cell (``None`` = common) connected to the chosen buses.
+
+    With ``subtype_id`` it belongs to that building subtype: tagged, its heat port on the
+    subtype's heat bus and, for heat equipment, a maximum equal to the subtype's heat peak
+    (``cells.add_to_cell``)."""
+    spec = ws.load_consumptions(scenario_path)
+    profiles = None if subtype_id is None else ws.scenario_profiles(scenario_path)
+    return cells.add_to_cell(
+        diagram, spec, entity_id, preset, ports, subtype_id=subtype_id, profiles=profiles
+    )
 
 
 def connect_heat_network(

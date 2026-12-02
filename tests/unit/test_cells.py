@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 import yaml
@@ -13,6 +14,8 @@ from milp_energy.results import cells as rc
 from milp_energy.scenarios import cells as cl
 from milp_energy.scenarios import consumptions as cs
 from milp_energy.scenarios import diagram as dg
+from milp_energy.scenarios import subtypes as subtypes_mod
+from milp_energy.units import parse_value
 
 
 def test_p_roof_limit() -> None:
@@ -491,3 +494,209 @@ def test_entity_info_counts_subtypes_without_changing_totals() -> None:
     ]
     plain = cl.EntityInfo.from_entity(cs.Entity(id="x", name="X"))
     assert plain.subtypes == () and "subtypes" not in plain.to_snapshot()
+
+
+# --- building subtypes inside a cell (Task 5) ----------------------------------------------------
+
+
+def _subtype_profiles() -> pd.DataFrame:
+    heat = np.full(cs.PROFILE_LENGTH, 1.0)
+    heat[10] = 30.0
+    return pd.DataFrame({"p": heat / heat.sum()})
+
+
+def _subtype_cell(annual: str = "1 MWh") -> tuple[dg.Diagram, cs.ConsumptionSpec]:
+    """Entity A (100 buildings, one heat consumption) split in «Gas» (60) and «Oil» (40),
+    with the demands and subtype heat buses generated as Consumos does."""
+    spec, problems = cs.parse_spec(
+        {
+            "entities": [
+                {
+                    "id": "A",
+                    "name": "A",
+                    "units": 100,
+                    "consumptions": [
+                        {
+                            "id": "heat",
+                            "name": "Heat",
+                            "carrier": "heat_lt",
+                            "annual": annual,
+                            "profile": "p",
+                        }
+                    ],
+                    "subtypes": [
+                        {"id": "gas", "name": "Gas", "units": 60},
+                        {"id": "oil", "name": "Oil", "units": 40},
+                    ],
+                },
+                {"id": "B", "name": "B", "consumptions": []},
+            ]
+        }
+    )
+    assert spec is not None, problems
+    return cs.sync_diagram(dg.Diagram(), cs.flatten(spec)), spec
+
+
+def _max_mw(data: dict[str, object]) -> float:
+    capacity = data["capacity"]
+    assert isinstance(capacity, dict)
+    return parse_value(capacity["max"], "MW")
+
+
+def test_add_to_cell_with_subtype_tags_and_defaults_max_to_peak() -> None:
+    profiles = _subtype_profiles()
+    diagram, spec = _subtype_cell()  # small peak: below the 1 MW of the presets
+    entity = spec.entity("A")
+    assert entity is not None
+    oil_bus = subtypes_mod.heat_bus_id(entity, entity.subtypes[1])
+    assert oil_bus in diagram.buses()
+    peak = subtypes_mod.peak_heat_mw(spec, profiles, "A", "oil")
+    assert 0 < peak < 1.0
+
+    new, block = cl.add_to_cell(
+        diagram, spec, "A", "heat_pump", {}, subtype_id="oil", profiles=profiles
+    )
+    data = new.block(block).data
+    assert (data["entity"], data["subtype"]) == ("A", "oil")
+    assert data["output"] == oil_bus  # the heat port goes to the subtype's bus by default
+    assert data["capacity"]["invest"] is True
+    assert _max_mw(data) == pytest.approx(peak, rel=1e-6)
+
+    # a boiler (no maximum in its preset) is born investable up to the peak
+    new, boiler = cl.add_to_cell(
+        diagram, spec, "A", "boiler", {}, subtype_id="oil", profiles=profiles
+    )
+    data = new.block(boiler).data
+    assert data["capacity"]["invest"] is True and _max_mw(data) == pytest.approx(peak, rel=1e-6)
+
+    # a preset maximum smaller than the peak is kept
+    big_diagram, big_spec = _subtype_cell("1000 MWh")
+    assert subtypes_mod.peak_heat_mw(big_spec, profiles, "A", "oil") > 1.0
+    new, block = cl.add_to_cell(
+        big_diagram, big_spec, "A", "heat_pump", {}, subtype_id="oil", profiles=profiles
+    )
+    assert _max_mw(new.block(block).data) == pytest.approx(1.0)
+
+    # an explicit port wins over the default; a merged bus is followed to its group
+    gas_bus = subtypes_mod.heat_bus_id(entity, entity.subtypes[0])
+    new, block = cl.add_to_cell(
+        diagram, spec, "A", "heat_pump", {"output": gas_bus}, subtype_id="oil", profiles=profiles
+    )
+    assert new.block(block).data["output"] == gas_bus
+    merged, group = dg.merge_buses(diagram, oil_bus, gas_bus)
+    new, block = cl.add_to_cell(
+        merged, spec, "A", "heat_pump", {}, subtype_id="oil", profiles=profiles
+    )
+    assert new.block(block).data["output"] == group
+    assert dg.split_group(new, group).block(block).data["output"] == oil_bus
+
+    # the subtype's buses come first among the options
+    options = cl.port_options(diagram, spec, "A", "heat_pump", subtype_id="oil")
+    assert options["output"][0] == oil_bus
+    assert (
+        options["output"]
+        != cl.port_options(diagram, spec, "A", "heat_pump", subtype_id="gas")["output"]
+    )
+
+    # without subtype: exactly as before (no tag, no default port, the preset capacity)
+    new, block = cl.add_to_cell(diagram, spec, "A", "heat_pump", {})
+    data = new.block(block).data
+    assert "subtype" not in data and "output" not in data
+    assert data["capacity"] == {"invest": True, "max": "1 MW"}
+    # a subtype id the entity does not have is a programming error
+    with pytest.raises(dg.DiagramError):
+        cl.add_to_cell(diagram, spec, "A", "heat_pump", {}, subtype_id="zzz", profiles=profiles)
+
+
+def _subtype_info() -> cl.EntityInfo:
+    return cl.EntityInfo(
+        "A",
+        "A",
+        "domestico",
+        "unifamiliar",
+        100,
+        None,
+        {"heat_lt": 100.0},
+        (cl.SubtypeInfo("gas", "Gas natural", 60), cl.SubtypeInfo("oil", "Propano", 40)),
+    )
+
+
+def _boilers(tags: bool) -> list[dict[str, object]]:
+    out: list[dict[str, object]] = []
+    for cid, subtype in (("b1", "gas"), ("b2", "oil"), ("b3", "gas"), ("b4", None), ("b5", "x")):
+        component: dict[str, object] = {"id": cid, "type": "boiler", "entity": "A", "output": "h"}
+        if tags and subtype is not None:
+            component["subtype"] = subtype
+        out.append(component)
+    return out
+
+
+def test_cell_lines_split_by_subtype() -> None:
+    sizes = {f"b{i}": cl.Sizing(0.0, float(i), None, "MW") for i in range(1, 6)}
+    names = dict.fromkeys(sizes, "Caldera de gas")
+    (cell, _common) = cl.build_cells(
+        [_subtype_info()], _boilers(True), sizes, names, carriers={"h": "heat_lt"}
+    )
+    lines = {line.subtype: line for line in cell.equipment}
+    assert set(lines) == {"Gas natural", "Propano", None}
+    assert lines["Gas natural"].components == ("b1", "b3")
+    assert lines["Gas natural"].total == pytest.approx(4.0)
+    assert lines["Propano"].components == ("b2",)
+    # no tag, or a tag naming no subtype of the entity: the whole type
+    assert lines[None].components == ("b4", "b5")
+    assert {line.label for line in cell.equipment} == {"Caldera de gas"}
+    assert lines["Propano"].title == "Caldera de gas · Propano"
+    assert lines[None].title == "Caldera de gas"
+    assert cell.subtypes == _subtype_info().subtypes
+    # the same equipment without tags: one line by type, as before the subtypes
+    (plain, _common) = cl.build_cells(
+        [_subtype_info()], _boilers(False), sizes, names, carriers={"h": "heat_lt"}
+    )
+    (line,) = plain.equipment
+    assert line.subtype is None and line.components == ("b1", "b2", "b3", "b4", "b5")
+    assert line.title == line.label
+
+
+def test_results_cells_group_by_subtype_and_old_runs_fall_back_to_type() -> None:
+    def run(tags: bool) -> list[cl.Cell]:
+        components = [{**c, "input": "g", "description": "Caldera de gas"} for c in _boilers(tags)]
+        caps = pd.DataFrame(
+            [
+                {
+                    "component_id": c["id"],
+                    "flow_id": f"{c['id']}->h",
+                    "unit": "MW",
+                    "existing": 1.0,
+                    "new": 0.0,
+                    "total": 1.0,
+                    "installed": True,
+                }
+                for c in components
+            ]
+        )
+        scenario = {
+            "buses": [{"id": "h", "carrier": "heat_lt"}, {"id": "g", "carrier": "natural_gas"}],
+            "components": components,
+        }
+        return rc.run_cells(
+            scenario=scenario,
+            capacities=caps,
+            technologies={},
+            entities=[_subtype_info().to_snapshot()],
+        )
+
+    tagged = run(True)
+    lines = {line.subtype: line for line in tagged[0].equipment}
+    assert set(lines) == {"Gas natural", "Propano", None}
+    assert lines["Gas natural"].total == pytest.approx(2.0)
+    table = rc.compare_cells({"r": tagged})
+    assert set(table["equipment"]) == {
+        f"{lines[None].label}",
+        f"{lines[None].label} · Gas natural",
+        f"{lines[None].label} · Propano",
+    }
+    # an old run (no subtype tags): only by type, as before
+    old = run(False)
+    (line,) = old[0].equipment
+    assert line.subtype is None and line.total == pytest.approx(5.0)
+    assert list(rc.compare_cells({"r": old})["equipment"]) == [line.label]

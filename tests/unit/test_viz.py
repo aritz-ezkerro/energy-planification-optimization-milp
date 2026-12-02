@@ -331,3 +331,20 @@ def test_diagram_view_scope_library_filtered() -> None:
     diagram, owners = _community()
     view = diagram_view(diagram, scope="A", owners=owners, allowed_presets=frozenset({"demand_el"}))
     assert [x["preset"] for x in view["library"]] == ["demand_el"]
+
+
+def test_diagram_view_cell_level_labels_subtype_blocks() -> None:
+    diagram, owners = _community()
+    diagram.block("heatpump").data.update(entity="B", subtype="gas")
+    names = {("B", "gas"): "Gas natural"}
+    view = diagram_view(diagram, scope="B", owners=owners, subtype_names=names)
+    block = next(b for b in view["blocks"] if b["id"] == "heatpump")
+    assert block["subtype"] == {"id": "gas", "name": "Gas natural"}
+    assert block["subtitle"].endswith(" · Gas natural")
+    assert block["kind"] == "heat_pump"  # no new kind of canvas block
+    # blocks without the tag, and the flat diagram, stay as they were
+    assert all("subtype" not in b for b in view["blocks"] if b["id"] != "heatpump")
+    flat = diagram_view(diagram, subtype_names=names)
+    assert all("subtype" not in b for b in flat["blocks"])
+    plain = diagram_view(diagram, scope="B", owners=owners)
+    assert "subtype" not in next(b for b in plain["blocks"] if b["id"] == "heatpump")

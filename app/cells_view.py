@@ -35,7 +35,7 @@ def cell_table(cell: api.Cell) -> pd.DataFrame:
     """Rows of a cell: its consumption and its equipment, average per building and total."""
     rows: list[tuple[str, str, str]] = []
     for line in (*cell.demand, *cell.equipment):
-        label = line.label
+        label = line.title  # «Caldera de gas · Gas natural» for a building subtype
         average = cell.per_building(line.total)
         if line.maximum is not None and cell.units is not None:
             limit = cell.per_building(line.maximum)
@@ -58,7 +58,7 @@ def result_table(cell: api.Cell) -> pd.DataFrame:
     rows: list[tuple[str, ...]] = []
     for line in cell.equipment:
         row = (
-            line.label,
+            line.title,
             _value(line.existing, line.unit),
             _value(line.total - line.existing, line.unit),
             _value(line.total, line.unit),

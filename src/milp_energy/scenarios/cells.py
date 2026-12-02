@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
@@ -19,6 +19,7 @@ from milp_energy import defaults
 from milp_energy.domain import Carrier, Component
 from milp_energy.domain.components import Commodity, Demand, GridExport, GridImport, Storage
 from milp_energy.scenarios import diagram as dg
+from milp_energy.scenarios import subtypes as sub
 from milp_energy.scenarios.consumptions import (
     CARRIER_NAMES,
     STRICT,
@@ -31,6 +32,9 @@ from milp_energy.scenarios.consumptions import (
     flatten,
 )
 from milp_energy.units import parse_value
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 #: Sectors in the order the lists are grouped by.
 SECTORS: tuple[str, ...] = tuple(str(s) for s in Sector)
@@ -193,6 +197,14 @@ class CellLine:
     total: float
     maximum: float | None
     components: tuple[str, ...]
+    #: Name of the building subtype its components serve (their ``subtype`` tag); ``None`` =
+    #: the whole cell (no tag, or a tag naming no subtype of the entity).
+    subtype: str | None = None
+
+    @property
+    def title(self) -> str:
+        """What the line is shown as: «<label> · <subtype>», or the label alone."""
+        return self.label if self.subtype is None else f"{self.label} · {self.subtype}"
 
 
 @dataclass(frozen=True)
@@ -206,6 +218,8 @@ class Cell:
     equipment: tuple[CellLine, ...]
     demand: tuple[CellLine, ...]
     networks: tuple[str, ...] = ()
+    #: Building subtypes of the entity (empty without them, and for the common cell).
+    subtypes: tuple[SubtypeInfo, ...] = ()
 
     def per_building(self, value: float) -> float | None:
         """Average per building of a total of the cell."""
@@ -219,7 +233,13 @@ def _output_bus(component: Mapping[str, Any]) -> str:
     return ""
 
 
-def _line(label: str, carrier: str, unit: str, parts: Sequence[tuple[str, Sizing]]) -> CellLine:
+def _line(
+    label: str,
+    carrier: str,
+    unit: str,
+    parts: Sequence[tuple[str, Sizing]],
+    subtype: str | None = None,
+) -> CellLine:
     maximum = None
     if any(s.maximum is not None for _, s in parts):
         # a part without investment can only reach what it already has
@@ -232,6 +252,7 @@ def _line(label: str, carrier: str, unit: str, parts: Sequence[tuple[str, Sizing
         total=sum(s.total for _, s in parts),
         maximum=maximum,
         components=tuple(i for i, _ in parts),
+        subtype=subtype,
     )
 
 
@@ -250,7 +271,9 @@ def build_cells(
 
     ``sizes`` and ``names`` are keyed by component id (components without size are left
     out), ``carriers`` by bus id and ``networks`` by cell key. Equipment lines are added by
-    (name, unit); ``min_total`` hides the ones below it. Demands are not equipment: the
+    (name, unit, subtype): a component tagged with a ``subtype`` of its entity gets a line of
+    that subtype (:attr:`CellLine.subtype` = its name), the rest one by type, as before the
+    subtypes; ``min_total`` hides the ones below it. Demands are not equipment: the
     demand lines of a cell come from the annual energy of its entity.
 
     A tag naming no entity gets its own «Sin clasificar» cell (a run keeps what it had);
@@ -259,8 +282,11 @@ def build_cells(
     """
     networks = networks or {}
     known = {e.id: e for e in entities}
-    # cell key -> (label, unit) -> carrier and (component id, size)
-    parts: dict[str | None, dict[tuple[str, str], tuple[str, list[tuple[str, Sizing]]]]] = {}
+    subtype_names = {(e.id, s.id): s.name for e in entities for s in e.subtypes}
+    # cell key -> (label, unit, subtype name) -> carrier and (component id, size)
+    parts: dict[
+        str | None, dict[tuple[str, str, str | None], tuple[str, list[tuple[str, Sizing]]]]
+    ] = {}
     unknown: list[str] = []
     for component in components:
         component_id = str(component.get("id", ""))
@@ -276,13 +302,15 @@ def build_cells(
                 unknown.append(key)
         label = names.get(component_id, component_id)
         carrier = carriers.get(_output_bus(component), "")
+        tagged = component.get("subtype")
+        subtype = subtype_names.get((key, str(tagged))) if key and tagged else None
         lines = parts.setdefault(key, {})
-        lines.setdefault((label, size.unit), (carrier, []))[1].append((component_id, size))
+        lines.setdefault((label, size.unit, subtype), (carrier, []))[1].append((component_id, size))
 
     def equipment(key: str | None) -> tuple[CellLine, ...]:
         found = (
-            _line(label, carrier, unit, items)
-            for (label, unit), (carrier, items) in parts.get(key, {}).items()
+            _line(label, carrier, unit, items, subtype)
+            for (label, unit, subtype), (carrier, items) in parts.get(key, {}).items()
         )
         return tuple(x for x in found if min_total is None or x.total >= min_total)
 
@@ -307,6 +335,7 @@ def build_cells(
                 for carrier, value in e.annual_mwh.items()
             ),
             networks=networks.get(e.id, ()),
+            subtypes=e.subtypes,
         )
         for e in entities
     ]
@@ -404,13 +433,46 @@ def cell_buses(diagram: dg.Diagram, spec: ConsumptionSpec, entity_id: str) -> di
     return out
 
 
+#: Component types whose main output is heat: born with the subtype's peak as maximum.
+HEAT_PRODUCERS: frozenset[str] = frozenset({"heat_pump", "boiler", "electric_heater"})
+_HEAT = str(Carrier.HEAT_LT)
+
+
+def _subtype(
+    spec: ConsumptionSpec, entity_id: str | None, subtype_id: str
+) -> tuple[Entity, Subtype]:
+    if entity_id is None:
+        raise dg.DiagramError(f"subtype '{subtype_id}' needs a cell")
+    try:
+        return sub.find_subtype(spec, entity_id, subtype_id)
+    except ValueError as exc:
+        raise dg.DiagramError(str(exc)) from exc
+
+
+def _subtype_buses(diagram: dg.Diagram, entity: Entity, subtype: Subtype) -> list[str]:
+    """Buses of a subtype as the diagram has them (merged ones: their group): heat, fuel."""
+    out: list[str] = []
+    for bus in (sub.heat_bus_id(entity, subtype), subtype.fuel_bus):
+        target = None if bus is None else sub.resolve_bus(diagram, bus)
+        if target is not None and target not in out:
+            out.append(target)
+    return out
+
+
 def port_options(
-    diagram: dg.Diagram, spec: ConsumptionSpec, entity_id: str | None, preset: str
+    diagram: dg.Diagram,
+    spec: ConsumptionSpec,
+    entity_id: str | None,
+    preset: str,
+    *,
+    subtype_id: str | None = None,
 ) -> dict[str, list[str]]:
     """Buses each port of a new block of ``preset`` may take, first the ones of the cell.
 
     A port whose vector the cell has no bus for (the fuel of a boiler) offers every bus of
-    that vector in the diagram; so does a block without cell.
+    that vector in the diagram; so does a block without cell. With ``subtype_id`` (a subtype
+    of the entity; ``spec`` as stored, with its subtypes) the buses of that subtype (its heat
+    bus, its fuel bus) come first.
     """
     kind = _preset_kind(preset)
     in_cell = {} if entity_id is None else cell_buses(diagram, spec, entity_id)
@@ -426,6 +488,11 @@ def port_options(
             b.id for b in diagram.column("bus") if carrier is None or all_buses[b.id] == carrier
         ]
         out[port] = (in_cell.get(carrier, []) if carrier else []) or every
+    if subtype_id is not None:
+        first = _subtype_buses(diagram, *_subtype(spec, entity_id, subtype_id))
+        for port, options in out.items():
+            front = [b for b in first if b in options]
+            out[port] = front + [b for b in options if b not in front]
     return out
 
 
@@ -435,13 +502,24 @@ def add_to_cell(
     entity_id: str | None,
     preset: str,
     ports: Mapping[str, str],
+    *,
+    subtype_id: str | None = None,
+    profiles: pd.DataFrame | None = None,
 ) -> tuple[dg.Diagram, str]:
     """New block of ``preset`` in a cell (``None`` = common), connected to the given buses.
 
     A port without bus leaves the block as a draft. The roof PV takes its limit from the
     roof area of the entity (P-ROOF).
+
+    With ``subtype_id`` (a subtype of the entity; ``spec`` as stored, with its subtypes) the
+    block is also tagged with ``subtype``, a heat port without bus goes to the subtype's heat
+    bus (or the group it was merged into) and a heat producer (:data:`HEAT_PRODUCERS`) may
+    invest up to the subtype's heat peak (``subtypes.peak_heat_mw`` over ``profiles``; a
+    smaller maximum of the preset is kept, and nothing changes with a zero peak or without
+    ``profiles``). An unknown subtype raises ``DiagramError``.
     """
     kind = _preset_kind(preset)
+    chosen = None if subtype_id is None else _subtype(spec, entity_id, subtype_id)
     new, block_id = dg.add_block(diagram, preset)
     block = new.block(block_id)
     entity = None if entity_id is None else spec.entity(entity_id)
@@ -450,12 +528,53 @@ def add_to_cell(
         if preset == ROOF_PV_PRESET and entity.roof_area_m2:
             limit = round(roof_pv_limit_mw(entity.roof_area_m2), 6)
             block.data["capacity"] = {"invest": True, "max": f"{limit} MW"}
+    if chosen is not None:
+        given = {port for port, bus in ports.items() if bus}
+        _born_in_subtype(
+            new, block, spec=spec, preset=preset, chosen=chosen, profiles=profiles, given=given
+        )
     for port, bus in ports.items():
         if not bus:
             continue
         into = port == "input" or kind in dg.LOAD_TYPES or kind == dg.STORAGE_TYPE
         new = dg.connect(new, bus, block_id) if into else dg.connect(new, block_id, bus)
     return new, block_id
+
+
+def _born_in_subtype(
+    diagram: dg.Diagram,
+    block: dg.Block,
+    *,
+    spec: ConsumptionSpec,
+    preset: str,
+    chosen: tuple[Entity, Subtype],
+    profiles: pd.DataFrame | None,
+    given: Collection[str],
+) -> None:
+    """Tag, default heat port (unless ``given``) and default maximum of a block added to a
+    subtype."""
+    kind = block.kind
+    entity, subtype = chosen
+    block.data["subtype"] = subtype.id
+    carriers = {
+        port: STORAGE_CARRIER.get(preset)
+        if kind == dg.STORAGE_TYPE
+        else dg.EXPECTED_CARRIER.get((kind, port))
+        for port in dg.PORTS.get(kind, ())
+    }
+    for port, carrier in carriers.items():
+        if carrier == _HEAT and port not in given and not block.data.get(port):
+            sub.connect_port(diagram, block.data, port, sub.heat_bus_id(entity, subtype))
+    if kind not in HEAT_PRODUCERS or profiles is None:
+        return
+    peak = sub.peak_heat_mw(spec, profiles, entity.id, subtype.id)
+    if peak <= 0:
+        return
+    capacity = dict(block.data.get("capacity") or {})
+    preset_max = capacity.get("max") if capacity.get("invest") else None
+    if preset_max is not None and parse_value(preset_max, "MW") <= peak:
+        return  # a preset maximum smaller than the peak is kept
+    block.data["capacity"] = {**capacity, "invest": True, "max": sub.mw_text(peak)}
 
 
 def connect_heat_network(

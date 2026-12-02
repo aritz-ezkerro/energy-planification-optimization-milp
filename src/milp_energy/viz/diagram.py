@@ -225,6 +225,7 @@ def diagram_view(
     owners: Mapping[str, str] | None = None,
     allowed_presets: frozenset[str] | None = None,
     cell_names: Mapping[str, str] | None = None,
+    subtype_names: Mapping[tuple[str, str], str] | None = None,
 ) -> dict[str, Any]:
     """JSON-serialisable ``view`` for ``app/components/flow_editor.py``.
 
@@ -235,6 +236,9 @@ def diagram_view(
     and two opposite ones become one ``bidirectional`` edge. The view then carries ``level`` =
     ``"cell:<scope>"`` (the top level of :func:`cells_view` is ``"top"``).
     ``allowed_presets`` limits the library to those presets. Without ``scope`` nothing changes.
+    At the cell level a component tagged with a building subtype found in ``subtype_names``
+    (keyed by (entity id, subtype id)) carries ``subtype`` = ``{"id", "name"}`` and ends its
+    subtitle with «· <subtype name>» (the same kind of block; only its label changes).
 
     Vector groups are flagged (``group``, ``members``); demands generated from the consumptions
     (``diagram.managed``) show their name and are ``locked`` (edited in Consumos), like the
@@ -269,6 +273,9 @@ def diagram_view(
                 subtitle = TYPE_LABELS.get(b.kind, b.kind)
                 if b.data.get("technology"):
                     subtitle += f" · {b.data['technology']}"
+            subtype = None if scope is None else _subtype_of(b, subtype_names)
+            if subtype is not None:
+                subtitle += f" · {subtype['name']}"
             blocks.append(
                 {
                     "id": b.id,
@@ -285,6 +292,7 @@ def diagram_view(
                     "group": bool(members),
                     "members": members,
                     "locked": diagram.is_managed(b.id),
+                    **({} if subtype is None else {"subtype": subtype}),
                 }
             )
     edges: list[dict[str, Any]] = []
@@ -337,6 +345,15 @@ def diagram_view(
         # prefixed, so an entity whose id is "top" never reads as the top level
         view["level"] = f"cell:{scope}"
     return view
+
+
+def _subtype_of(block: Block, names: Mapping[tuple[str, str], str] | None) -> dict[str, str] | None:
+    """``{"id", "name"}`` of the building subtype a component is tagged with, if known."""
+    tag = block.data.get("subtype")
+    if block.is_bus or not tag:
+        return None
+    name = (names or {}).get((str(block.data.get("entity")), str(tag)))
+    return None if name is None else {"id": str(tag), "name": name}
 
 
 def _carrier_colors(dark: bool) -> dict[str, str]:

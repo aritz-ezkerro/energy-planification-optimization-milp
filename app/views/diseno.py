@@ -64,6 +64,7 @@ CONSTANT = "(valor constante)"
 LABELS = {
     "description": "Nombre",
     "entity": "Celda",
+    "subtype": "Subtipo",
     "bus": "Bus",
     "input": "Bus de entrada",
     "output": "Bus de salida",
@@ -381,11 +382,50 @@ def entity_widget(current: Any, key: str) -> Any:
     )
 
 
+def cell_subtypes(entity: Any) -> dict[str, str]:
+    """Subtype id -> name of the building subtypes of a cell (none for the common one)."""
+    if not entity:
+        return {}
+    try:
+        cells = api.design_cells(path)
+    except api.MilpEnergyError:
+        return {}
+    cell = next((c for c in cells if c.key == entity), None)
+    return {} if cell is None else {s.id: s.name for s in cell.subtypes}
+
+
+def subtype_choice(subtypes: dict[str, str], key: str, current: Any = None) -> str | None:
+    """«Subtipo» of the equipment of a cell with building subtypes (``None`` = the whole
+    type); nothing is shown, and ``None`` returned, when the cell has no subtypes."""
+    options: list[str | None] = [None, *subtypes]
+    if current and current not in options:
+        options.append(str(current))  # a subtype that no longer exists stays visible
+    if len(options) == 1:
+        return None
+    chosen: str | None = st.selectbox(
+        LABELS["subtype"],
+        options,
+        index=options.index(current) if current in options else 0,
+        format_func=lambda s: "Todo el tipo" if s is None else subtypes.get(s, str(s)),
+        key=key,
+        help="Equipo de un subtipo: se conecta a su bus de calor y su máximo nuevo parte de la "
+        "punta de calor del subtipo.",
+    )
+    return chosen
+
+
+def cell_widget(field: str, comp: dict[str, Any], key: str) -> Any:
+    """Cell (``entity``) or building subtype (``subtype``) of a component."""
+    if field == "entity":
+        return entity_widget(comp.get("entity"), key)
+    return subtype_choice(cell_subtypes(comp.get("entity")), key + "subtype", comp.get(field))
+
+
 def field_widget(field: str, kind: str, comp: dict[str, Any], key: str) -> Any:
     """One form widget for ``field`` of a component; returns the value to save."""
     label = LABELS.get(field, field)
-    if field == "entity":
-        return entity_widget(comp.get("entity"), key)
+    if field in ("entity", "subtype"):
+        return cell_widget(field, comp, key)
     if field in ("technology", "overrides", "capacity", "operation"):
         return group_widget(field, kind, comp, key)
     if field == "curtailable":
@@ -478,6 +518,9 @@ def block_form(diagram: api.Diagram, block_id: str) -> None:
                 {"id": block_id, "carrier": carrier},
                 saved=f"«{name}»",
             )
+    elif block_id in diagram.managed_equipment:
+        # the existing heating of a building subtype: generated from Consumos, read only here
+        st.caption(f"**{name}** · {TYPE_LABELS.get(block.kind, block.kind)}")
     else:
         kind = block.kind
         ports = [f for f in api.COMPONENT_FIELDS.get(kind, []) if f in BUS_FIELDS]
@@ -502,6 +545,8 @@ def block_form(diagram: api.Diagram, block_id: str) -> None:
             )
     if block_id in diagram.managed:
         st.caption("Este consumo se edita o elimina en el paso «Consumos».")
+    elif block_id in diagram.managed_equipment:
+        st.caption(MANAGED_EQUIPMENT)
     elif api.dg.is_group(diagram, block_id):
         members = api.dg.group_members(diagram, block_id)
         st.caption("Agrupa: " + ", ".join(diagram.labels.get(m, m) for m in members))
@@ -513,14 +558,25 @@ def block_form(diagram: api.Diagram, block_id: str) -> None:
         st.rerun(scope="app")
 
 
+MANAGED_DEMAND = "Los consumos se eliminan en el paso «Consumos»."
+MANAGED_EQUIPMENT = (
+    "Este equipo existente se genera desde los subtipos y se edita o elimina en el paso "
+    "«Consumos» (sistema existente, combustible y potencia del subtipo)."
+)
+
+
 def _cancel_delete() -> None:
     st.session_state.pop(DELETE_KEY, None)
 
 
 @st.dialog("Eliminar bloque", on_dismiss=_cancel_delete)
 def delete_dialog(diagram: api.Diagram, block_id: str) -> None:
-    """Deleting a block (button, × or the Supr key) always asks first."""
+    """Deleting a block (button, × or the Supr key) always asks first. A block generated
+    from Consumos (``diagram.is_managed``) is refused."""
     name = name_of(diagram, block_id)
+    if diagram.is_managed(block_id):
+        st.info(MANAGED_EQUIPMENT if block_id in diagram.managed_equipment else MANAGED_DEMAND)
+        return
     links = [e for e in diagram.edges() if block_id in (e.source, e.target)]
     st.markdown(
         f"Se eliminará «{name}»"
@@ -543,12 +599,13 @@ def _cancel_add() -> None:
 
 
 def port_choices(
-    diagram: api.Diagram, kind: str, preset: str, scope: str | None
+    diagram: api.Diagram, kind: str, preset: str, scope: str | None, subtype: str | None = None
 ) -> dict[str, list[str]]:
-    """Buses each port of a new block may take: the cell's first inside a cell (``scope``),
-    every bus of the expected vector in the flat diagram (``scope`` is ``None``)."""
+    """Buses each port of a new block may take: the cell's first inside a cell (``scope``;
+    the ones of ``subtype`` before them), every bus of the expected vector in the flat
+    diagram (``scope`` is ``None``)."""
     if scope is not None:
-        return api.cell_port_options(path, diagram, entity_of(scope), preset)
+        return api.cell_port_options(path, diagram, entity_of(scope), preset, subtype_id=subtype)
     buses = diagram.buses()
     out: dict[str, list[str]] = {}
     for port in [f for f in api.COMPONENT_FIELDS.get(kind, []) if f in BUS_FIELDS]:
@@ -565,27 +622,38 @@ def insert_block(
     scope: str | None,
     data: dict[str, Any],
     ports: dict[str, str],
+    subtype: str | None = None,
 ) -> tuple[api.Diagram, str]:
-    """The new block in the diagram: born in the cell ``scope`` (a component inside a cell)
-    or plain (a bus, or anything in the flat diagram)."""
+    """The new block in the diagram: born in the cell ``scope`` (a component inside a cell,
+    of its building ``subtype`` if any) or plain (a bus, or anything in the flat diagram)."""
     if "bus" in defaults.BLOCK_PRESETS[preset] or scope is None:
         new, block_id = api.dg.add_block(diagram, preset, index=index)
         block = new.block(block_id)
         extra = {} if block.is_bus else {"type": block.kind}
         block.data = {"id": block_id, **extra, **data, **ports}  # flat: ports are data
         return new, block_id
-    new, block_id = api.add_cell_block(path, diagram, entity_of(scope), preset, ports)
+    new, block_id = api.add_cell_block(
+        path, diagram, entity_of(scope), preset, ports, subtype_id=subtype
+    )
     block = new.block(block_id)
-    block.data = {**block.data, **data}  # keeps its id, entity and connections
+    block.data = {**block.data, **data}  # keeps its id, entity, subtype and connections
     return new, block_id
 
 
 @st.dialog("Nueva tecnología", width="large", on_dismiss=_cancel_add)
-def add_dialog(diagram: api.Diagram, preset: str, index: int | None, scope: str | None) -> None:
+def add_dialog(
+    diagram: api.Diagram,
+    preset: str,
+    index: int | None,
+    scope: str | None,
+    subtypes: dict[str, str] | None = None,
+) -> None:
     """Specifications of a new block; it reaches the diagram only when they are complete.
 
     Inside a cell (``scope``) the block is born in it (``api.add_cell_block``: its ``entity``
-    and, for the roof PV, its limit); ``scope`` is ``None`` only in the flat diagram.
+    and, for the roof PV, its limit); ``scope`` is ``None`` only in the flat diagram. In a
+    cell with building ``subtypes`` (id -> name) the block may belong to one of them: its
+    heat port and default maximum then come from that subtype.
     """
     spec = defaults.BLOCK_PRESETS[preset]
     st.markdown(f"**{spec['group']} · {spec['label']}**")
@@ -606,12 +674,16 @@ def add_dialog(diagram: api.Diagram, preset: str, index: int | None, scope: str 
     else:
         kind = str(spec["component"]["type"])
         base = {"type": kind, **dict(spec["component"])}
+        subtype = None if scope is None else subtype_choice(subtypes or {}, key + "subtype")
+        key += f"{subtype or ''}:"  # the fields follow the defaults of the chosen subtype
         try:
             if scope is not None:
-                # What the block is born with in this cell (its entity, the roof PV limit).
-                born, born_id = api.add_cell_block(path, diagram, entity_of(scope), preset, {})
+                # What the block is born with in this cell (entity, subtype, defaults).
+                born, born_id = api.add_cell_block(
+                    path, diagram, entity_of(scope), preset, {}, subtype_id=subtype
+                )
                 base = dict(born.block(born_id).data)
-            choices = port_choices(diagram, kind, preset, scope)
+            choices = port_choices(diagram, kind, preset, scope, subtype)
         except api.MilpEnergyError as exc:
             st.error(f"No se puede añadir: {exc}")
             return
@@ -619,7 +691,7 @@ def add_dialog(diagram: api.Diagram, preset: str, index: int | None, scope: str 
         values = {
             f: field_widget(f, kind, base, key)
             for f in api.COMPONENT_FIELDS.get(kind, [])
-            if f not in BUS_FIELDS and f not in ("id", "description", "entity")
+            if f not in BUS_FIELDS and f not in ("id", "description", "entity", "subtype")
         }
         data = {k: v for k, v in build_component(kind, values).items() if k != "id"}
         put(data, "description", description.strip())
@@ -651,7 +723,7 @@ def add_dialog(diagram: api.Diagram, preset: str, index: int | None, scope: str 
     ):
         try:
             new, block_id = insert_block(
-                diagram, preset, index=index, scope=scope, data=data, ports=ports
+                diagram, preset, index=index, scope=scope, data=data, ports=ports, subtype=subtype
             )
         except api.MilpEnergyError as exc:
             st.error(f"No se puede añadir: {exc}")
@@ -702,7 +774,9 @@ def pick(diagram: api.Diagram, action: dict[str, Any]) -> None:
         st.session_state[SELECTED_KEY] = block_id
         st.rerun()
     elif block_id in diagram.managed:
-        st.info("Los consumos se eliminan en el paso «Consumos».")
+        st.info(MANAGED_DEMAND)
+    elif diagram.is_managed(str(block_id)):
+        st.info(MANAGED_EQUIPMENT)
     else:
         st.session_state[DELETE_KEY] = block_id  # confirmed in delete_dialog
         st.rerun()
@@ -920,6 +994,8 @@ def edit_level(
                 f"**{name_of(diagram, g)}** ({', '.join(names(diagram, g))})" for g in groups
             )
         )
+    subtypes = {} if cell is None else {s.id: s.name for s in cell.subtypes}
+    subtype_names = {(cell.key, s): n for s, n in subtypes.items()} if cell is not None else None
     view = viz.diagram_view(
         diagram,
         report,
@@ -930,13 +1006,17 @@ def edit_level(
         owners=owners,
         allowed_presets=None if scope is None else frozenset(presets),
         cell_names=cell_names,
+        subtype_names=subtype_names,
     )
     mount(diagram, view)
     pending = st.session_state.get(PENDING_KEY)
     doomed = st.session_state.get(DELETE_KEY)
     if isinstance(pending, dict) and pending.get("preset") in presets:
-        add_dialog(diagram, str(pending["preset"]), pending.get("index"), scope)
-    elif isinstance(doomed, str) and doomed in ids and doomed not in diagram.managed:
+        add_dialog(diagram, str(pending["preset"]), pending.get("index"), scope, subtypes)
+    elif isinstance(doomed, str) and doomed in ids and diagram.is_managed(doomed):
+        st.session_state.pop(DELETE_KEY, None)  # generated from Consumos: never deleted here
+        st.info(MANAGED_EQUIPMENT if doomed in diagram.managed_equipment else MANAGED_DEMAND)
+    elif isinstance(doomed, str) and doomed in ids:
         delete_dialog(diagram, doomed)
     if scope is None:
         report_summary(report)
@@ -1072,20 +1152,25 @@ def add_form(diagram: api.Diagram, cell: api.Cell) -> None:
             format_func=preset_label,
             key=f"{base}:preset",
         )
+        subtype = subtype_choice({s.id: s.name for s in cell.subtypes}, f"{base}:subtype")
         ports: dict[str, str] = {}
-        for port, buses in api.cell_port_options(path, diagram, entity, preset).items():
+        options = api.cell_port_options(path, diagram, entity, preset, subtype_id=subtype)
+        for port, buses in options.items():
             if len(buses) > 1:
                 ports[port] = st.selectbox(
                     LABELS.get(port, port),
                     buses,
                     format_func=lambda b: diagram.labels.get(b, b),
-                    key=f"{base}:{preset}:{port}",
+                    # per subtype: its own buses come first and are the default
+                    key=f"{base}:{preset}:{subtype or ''}:{port}",
                 )
             elif buses:
                 ports[port] = buses[0]
         if st.button(f"Añadir a «{cell.name}»", icon=":material/add:", key=f"{base}:add"):
             try:
-                new, block_id = api.add_cell_block(path, diagram, entity, preset, ports)
+                new, block_id = api.add_cell_block(
+                    path, diagram, entity, preset, ports, subtype_id=subtype
+                )
             except api.DiagramError as exc:
                 st.error(f"No se puede añadir: {exc}")
                 return

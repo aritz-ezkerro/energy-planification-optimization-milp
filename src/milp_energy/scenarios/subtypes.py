@@ -44,7 +44,7 @@ def heat_bus_id(entity: cs.Entity, subtype: cs.Subtype) -> str:
     return cs.own_bus_id(entity, _HEAT, subtype.name)
 
 
-def _find(
+def find_subtype(
     spec: cs.ConsumptionSpec, entity_id: str, subtype_id: str
 ) -> tuple[cs.Entity, cs.Subtype]:
     entity = spec.entity(entity_id)
@@ -71,7 +71,7 @@ def peak_heat_mw(
     peak is the largest hourly value of that sum. 0 when the entity has no heat consumption or
     its energy or profiles are 0. ``spec`` must be free of ``spec_problems``.
     """
-    entity, subtype = _find(spec, entity_id, subtype_id)
+    entity, subtype = find_subtype(spec, entity_id, subtype_id)
     hourly: cs.FloatArray | None = None
     for c in entity.consumptions:
         if str(c.carrier) != _HEAT or c.annual == 0 or c.profile not in profiles.columns:
@@ -83,7 +83,7 @@ def peak_heat_mw(
     return max(0.0, float(hourly.max()))
 
 
-def _resolve_bus(diagram: dg.Diagram, bus_id: str) -> str | None:
+def resolve_bus(diagram: dg.Diagram, bus_id: str) -> str | None:
     """Where a connection to ``bus_id`` goes: that bus, the vector group it was merged into,
     or ``None`` if it is not in the diagram."""
     if bus_id in diagram.buses():
@@ -94,10 +94,10 @@ def _resolve_bus(diagram: dg.Diagram, bus_id: str) -> str | None:
     return None
 
 
-def _connect(diagram: dg.Diagram, data: dict[str, Any], port: str, bus_id: str) -> None:
+def connect_port(diagram: dg.Diagram, data: dict[str, Any], port: str, bus_id: str) -> None:
     """Set ``port`` of the block ``data`` to ``bus_id`` (or its group, remembering the member
     so that splitting the group restores it); nothing if the bus is not in the diagram."""
-    target = _resolve_bus(diagram, bus_id)
+    target = resolve_bus(diagram, bus_id)
     if target is None:
         return
     data[port] = target
@@ -117,7 +117,7 @@ def _free_id(diagram: dg.Diagram, base: str, taken: Collection[str]) -> str:
     return candidate
 
 
-def _mw(value: float) -> str:
+def mw_text(value: float) -> str:
     return f"{value:.10g} MW"
 
 
@@ -164,11 +164,11 @@ def sync_existing_equipment(
             "technology": s.heating,
             "entity": e.id,
             "subtype": s.id,
-            "capacity": {"existing": _mw(power)},
+            "capacity": {"existing": mw_text(power)},
         }
         if s.fuel_bus is not None:
-            _connect(new, data, "input", s.fuel_bus)
-        _connect(new, data, "output", heat_bus_id(e, s))
+            connect_port(new, data, "input", s.fuel_bus)
+        connect_port(new, data, "output", heat_bus_id(e, s))
         if new.has(block_id):
             block = new.block(block_id)
             block.kind, block.data = BOILER_TYPE, dict(data)

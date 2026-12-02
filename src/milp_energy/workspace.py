@@ -647,6 +647,11 @@ def _project_root(scenario_path: Path) -> Path:
     return scenario_path.parent.parent
 
 
+def scenario_profiles(scenario_path: Path) -> pd.DataFrame:
+    """The profile library of the project of a scenario (:func:`load_profiles`)."""
+    return load_profiles(_project_root(scenario_path))
+
+
 def scenario_series(scenario_path: Path) -> TimeSeriesTable | None:
     raw = _read_yaml(scenario_path)
     value = raw.get("timeseries")
