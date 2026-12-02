@@ -1253,7 +1253,17 @@ def delete_derived_scenario(project_root: Path, path: Path) -> None:
     path.unlink()
 
 
-_NOT_OVERRIDABLE = {"id", "type", "technology", "description", "entity", "bus", "input", "output"}
+_NOT_OVERRIDABLE = {
+    "id",
+    "type",
+    "technology",
+    "description",
+    "entity",
+    "subtype",
+    "bus",
+    "input",
+    "output",
+}
 
 
 def override_paths(raw: dict[str, Any]) -> list[str]:

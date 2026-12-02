@@ -128,6 +128,9 @@ class _ComponentBase(_Strict):
     #: Cell (entity of Consumos) the component belongs to; ``None`` = common. The compiler
     #: ignores it: it only groups the diagram and the results.
     entity: Identifier | None = None
+    #: Building subtype of that cell the component serves (``Subtype.id``); ``None`` = the
+    #: whole cell. Ignored by the compiler like ``entity``: it only groups the results.
+    subtype: Identifier | None = None
 
 
 class _TechnologyComponent(_ComponentBase):

@@ -16,6 +16,10 @@ v0.3); the other demands of one entity, vector and circuit start on a shared bus
 sistema. Demands already placed keep their bus (older projects keep one electricity bus per
 entity).
 
+A building type may have subtypes (:class:`Subtype`: buildings sharing an existing heating
+system); :func:`flatten` splits each heat consumption into one per subtype, so the readers of
+the consumptions work on a spec without subtypes.
+
 Ids are never typed: they follow the names (:func:`assign_ids`), and the caller carries a
 rename to the diagram, the series and the variability cases with :class:`Renames`.
 
@@ -40,7 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from milp_energy.domain import Carrier
 from milp_energy.domain.components import Identifier
-from milp_energy.domain.quantities import Area, Energy
+from milp_energy.domain.quantities import Area, Energy, Power
 from milp_energy.scenarios import diagram as dg
 
 FloatArray = npt.NDArray[np.float64]
@@ -100,6 +104,25 @@ class Consumption(_Model):
     block: Identifier | None = None
 
 
+class Subtype(_Model):
+    """Part of the buildings of a building type that share an existing heating system.
+
+    Each heat (``heat_lt``) consumption of the entity is split among its subtypes in
+    proportion to ``units`` (:func:`flatten`); the other vectors are not split.
+    """
+
+    id: Identifier
+    name: str = Field(min_length=1)
+    #: How many of the entity's buildings belong to this subtype.
+    units: int = Field(ge=1)
+    #: Catalogue technology (category ``boiler``) of the existing heating system.
+    heating: str | None = Field(default=None, min_length=1)
+    #: Bus of the fuel the existing heating system burns (a bus fed by a ``commodity``).
+    fuel_bus: Identifier | None = None
+    #: Existing heating power of ALL the subtype's buildings; ``None`` = automatic.
+    existing_power: Power | None = None
+
+
 class Entity(_Model):
     id: Identifier
     name: str = Field(min_length=1)
@@ -111,6 +134,8 @@ class Entity(_Model):
     #: Roof area of ALL the buildings of the entity (not per building), in m².
     roof_area_m2: Area | None = None
     consumptions: list[Consumption] = Field(default_factory=list)
+    #: Building subtypes (optional); their ``units`` add up to ``units``.
+    subtypes: list[Subtype] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _unique(self) -> Entity:
@@ -118,6 +143,13 @@ class Entity(_Model):
         dup = sorted({i for i in ids if ids.count(i) > 1})
         if dup:
             raise ValueError(f"entity '{self.id}': repeated consumption ids {dup}")
+        return self
+
+    @model_validator(mode="after")
+    def _subtypes(self) -> Entity:
+        problems = _subtype_rule_problems(self)
+        if problems:
+            raise ValueError("; ".join(problems))
         return self
 
     @model_validator(mode="after")
@@ -195,8 +227,13 @@ def parse_spec(raw: dict[str, Any] | None) -> tuple[ConsumptionSpec | None, list
 
 
 def dump_spec(spec: ConsumptionSpec) -> dict[str, Any]:
-    """Raw mapping with explicit units (re-loadable in strict mode)."""
+    """Raw mapping with explicit units (re-loadable in strict mode).
+
+    An entity without subtypes is written without the ``subtypes`` key (as before them)."""
     data: dict[str, Any] = spec.model_dump(mode="json", exclude_none=True)
+    for entity in data.get("entities", []):
+        if not entity.get("subtypes"):
+            entity.pop("subtypes", None)
     return data
 
 
@@ -295,6 +332,116 @@ def label(entity: Entity, consumption: Consumption) -> str:
     return f"{entity.name} · {consumption.name}"
 
 
+# --- building subtypes -----------------------------------------------------------------------
+
+
+def _is_heat(consumption: Consumption) -> bool:
+    return str(consumption.carrier) == str(Carrier.HEAT_LT)
+
+
+def split_consumption(entity: Entity, consumption: Consumption, subtype: Subtype) -> Consumption:
+    """Share of a heat consumption that one subtype takes: same profile, circuit = the
+    subtype's name and annual energy per unit of the ENTITY scaled by its share of buildings,
+    so that sum over subtypes of annual·N equals the type's annual·N."""
+    return consumption.model_copy(
+        update={
+            "id": _short_id(f"{consumption.id}_{subtype.id}"),
+            "name": f"{consumption.name} · {subtype.name}",
+            "circuit": subtype.name,
+            "annual": consumption.annual * subtype.units / entity.units,
+            "block": None,
+        }
+    )
+
+
+def flatten(spec: ConsumptionSpec) -> ConsumptionSpec:
+    """The spec without subtypes, for every reader of the consumptions.
+
+    Each heat consumption of an entity with subtypes becomes one consumption per subtype
+    (:func:`split_consumption`); the other consumptions and the entities without subtypes are
+    kept as they are. A spec without subtypes is returned unchanged.
+    """
+    if not any(e.subtypes for e in spec.entities):
+        return spec
+    entities: list[Entity] = []
+    for e in spec.entities:
+        if not e.subtypes:
+            entities.append(e)
+            continue
+        consumptions: list[Consumption] = []
+        for c in e.consumptions:
+            if _is_heat(c):
+                consumptions += [split_consumption(e, c, s) for s in e.subtypes]
+            else:
+                consumptions.append(c)
+        entities.append(e.model_copy(update={"consumptions": consumptions, "subtypes": []}))
+    return spec.model_copy(update={"entities": entities})
+
+
+def _subtype_rule_problems(entity: Entity) -> list[str]:
+    """Rules an entity with subtypes must always meet (also enforced when loading)."""
+    if not entity.subtypes:
+        return []
+    problems: list[str] = []
+    if entity.sector == Sector.TRANSPORT:
+        problems.append(
+            f"«{entity.name}»: el sector «transporte» no tiene edificios; quita sus subtipos"
+        )
+    seen: set[str] = set()
+    reported: set[str] = set()
+    for s in entity.subtypes:
+        key = s.name.strip().casefold()
+        if key not in seen:
+            seen.add(key)
+        elif key not in reported:
+            reported.add(key)
+            problems.append(
+                f"«{entity.name}»: el subtipo «{s.name}» está repetido; "
+                "da a cada subtipo un nombre distinto"
+            )
+    total = sum(s.units for s in entity.subtypes)
+    if total != entity.units:
+        problems.append(
+            f"«{entity.name}»: los edificios de los subtipos suman {total} y deben sumar "
+            f"{entity.units} (los edificios del tipo); corrige los edificios de los subtipos "
+            "o el número de edificios del tipo"
+        )
+    return problems
+
+
+def subtype_problems(spec: ConsumptionSpec) -> list[str]:
+    """Everything wrong with the subtypes of the spec (accumulated, in Spanish for the UI).
+
+    Besides the rules checked on load (sum of buildings, repeated names, transport), a heat
+    consumption of a type with subtypes may not have its own circuit (each subtype fixes it)
+    and its split ids must not clash with another consumption of the entity.
+    """
+    problems: list[str] = []
+    for e in spec.entities:
+        if not e.subtypes:
+            continue
+        problems += _subtype_rule_problems(e)
+        ids = {c.id: c for c in e.consumptions if not _is_heat(c)}
+        for c in e.consumptions:
+            if not _is_heat(c):
+                continue
+            if c.circuit is not None:
+                problems.append(
+                    f"«{label(e, c)}»: quita el circuito «{c.circuit}» del consumo; con "
+                    "subtipos el circuito de cada consumo de calor lo fija el subtipo"
+                )
+            for s in e.subtypes:
+                split = split_consumption(e, c, s)
+                other = ids.get(split.id)
+                if other is not None:
+                    problems.append(
+                        f"«{label(e, split)}» repite el id «{split.id}» de «{label(e, other)}»; "
+                        "cambia el nombre del consumo o del subtipo"
+                    )
+                ids[split.id] = split
+    return problems
+
+
 # --- ids that follow the names -----------------------------------------------------------------
 
 
@@ -310,12 +457,16 @@ class Renames:
     entities: dict[str, str] = field(default_factory=dict)
     #: (old entity id, old consumption id) -> (new entity id, new consumption id).
     consumptions: dict[tuple[str, str], tuple[str, str]] = field(default_factory=dict)
+    #: (old entity id, old subtype id) -> (new entity id, new subtype id).
+    subtypes: dict[tuple[str, str], tuple[str, str]] = field(default_factory=dict)
     #: New demand ids whose vector or circuit changed: :func:`sync_diagram` places them again.
     #: Not a rename (``bool`` ignores it).
     moved: set[str] = field(default_factory=set)
 
     def __bool__(self) -> bool:
-        return bool(self.demands or self.buses or self.entities or self.consumptions)
+        return bool(
+            self.demands or self.buses or self.entities or self.consumptions or self.subtypes
+        )
 
 
 def assign_ids(
@@ -330,8 +481,14 @@ def assign_ids(
     consumption), so older projects move to the new buses on the next save (keeping one
     electricity bus per entity). A consumption whose vector or circuit changed renames no bus
     (two circuits must never end on one bus): it goes to ``Renames.moved`` instead.
+
+    Subtype ids follow their names too (unique in the entity, same carrying of the old id);
+    for the heat consumptions split among subtypes (:func:`flatten`) the renames also cover
+    the split demand and the bus of the subtype's circuit.
     """
-    old_items = {(e.id, c.id): (e, c) for e, c in (previous or spec).items()}
+    source = previous or spec
+    old_items = {(e.id, c.id): (e, c) for e, c in source.items()}
+    old_subtypes = {(e.id, s.id): s for e in source.entities for s in e.subtypes}
     renames = Renames()
     entities: list[Entity] = []
     taken_entities: set[str] = set()
@@ -344,10 +501,19 @@ def assign_ids(
             new_cid = unique_slug(c.name, taken, fallback="consumo")
             taken.add(new_cid)
             consumptions.append(c.model_copy(update={"id": new_cid, "block": None}))
-        new_entity = e.model_copy(update={"id": new_eid, "consumptions": consumptions})
+        taken_subtypes: set[str] = set()
+        subtypes: list[Subtype] = []
+        for s in e.subtypes:
+            new_sid = unique_slug(s.name, taken_subtypes, fallback="subtipo")
+            taken_subtypes.add(new_sid)
+            subtypes.append(s.model_copy(update={"id": new_sid}))
+        new_entity = e.model_copy(
+            update={"id": new_eid, "consumptions": consumptions, "subtypes": subtypes}
+        )
         entities.append(new_entity)
         if e.id != new_eid:
             renames.entities[e.id] = new_eid
+        _rename_subtypes(renames, e, new_entity, old_items, old_subtypes)
         for c, new_c in zip(e.consumptions, consumptions, strict=True):
             old_e, old_c = old_items.get((e.id, c.id), (e, c))
             if (old_e.id, old_c.id) != (new_eid, new_c.id):
@@ -372,6 +538,34 @@ def assign_ids(
         hidden_profiles=list(spec.hidden_profiles),
     )
     return out, renames
+
+
+def _rename_subtypes(
+    renames: Renames,
+    entity: Entity,
+    new_entity: Entity,
+    old_items: dict[tuple[str, str], tuple[Entity, Consumption]],
+    old_subtypes: dict[tuple[str, str], Subtype],
+) -> None:
+    """Renames of the subtypes of ``entity`` and of what they generate: the split heat
+    demands and the bus of each subtype's circuit (:func:`assign_ids`)."""
+    for s, new_s in zip(entity.subtypes, new_entity.subtypes, strict=True):
+        old_s = old_subtypes.get((entity.id, s.id), s)
+        if (entity.id, old_s.id) != (new_entity.id, new_s.id):
+            renames.subtypes[(entity.id, old_s.id)] = (new_entity.id, new_s.id)
+        heat = str(Carrier.HEAT_LT)
+        for c, new_c in zip(entity.consumptions, new_entity.consumptions, strict=True):
+            old_e, old_c = old_items.get((entity.id, c.id), (entity, c))
+            if not (_is_heat(old_c) and _is_heat(new_c)):
+                continue  # a consumption whose vector changed is placed again (moved)
+            old_block = demand_id(old_e, split_consumption(old_e, old_c, old_s))
+            new_block = demand_id(new_entity, split_consumption(new_entity, new_c, new_s))
+            if old_block != new_block:
+                renames.demands[old_block] = new_block
+            old_bus = own_bus_id(old_e, heat, old_s.name)
+            new_bus = own_bus_id(new_entity, heat, new_s.name)
+            if old_bus != new_bus:
+                renames.buses.setdefault(old_bus, new_bus)
 
 
 # --- profiles and series ---------------------------------------------------------------------
@@ -416,6 +610,7 @@ def spec_problems(spec: ConsumptionSpec, profiles: pd.DataFrame | None) -> list[
     problems: list[str] = []
     if not spec.entities:
         problems.append("añade al menos una entidad")
+    problems += subtype_problems(spec)
     columns = set(profiles.columns) if profiles is not None else set()
     seen: dict[str, str] = {}
     for e in spec.entities:
