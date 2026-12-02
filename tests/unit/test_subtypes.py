@@ -777,3 +777,62 @@ def test_managed_boiler_passes_scenario_validation(tmp_path: Path) -> None:
     report = api.validate_scenario_file(scenario)
     assert report.errors == []
     assert dg.validate(api.load_diagram(scenario)).ok
+    # an existing power of 0 (no energy, or set so) is still a valid component
+    raw["entities"][0]["subtypes"][1]["existing_power"] = "0 MW"
+    assert api.apply_consumptions(scenario, raw) == []
+    components = {c["id"]: c for c in api.load_scenario_raw(scenario)["components"]}
+    assert components["caldera_unifamiliar_gasoleo"]["capacity"] == {"existing": "0 MW"}
+    assert api.validate_scenario_file(scenario).errors == []
+
+
+def _heated_raw() -> dict[str, Any]:
+    """Heat-only single-family type with two heated subtypes on the gas bus."""
+    raw = _raw_spec(subtypes=True)
+    raw["entities"] = [raw["entities"][0]]
+    raw["entities"][0]["consumptions"] = [raw["entities"][0]["consumptions"][1]]
+    for subtype in raw["entities"][0]["subtypes"]:
+        subtype.update(heating="gas_boiler", fuel_bus="bus_gas")
+    return raw
+
+
+def test_delete_heated_subtype_drops_its_heat_bus_and_variability(tmp_path: Path) -> None:
+    """Without manual equipment on it, the heat bus of a deleted subtype goes with its boiler."""
+    scenario = _scenario(tmp_path)
+    assert api.save_diagram(scenario, _gas_supply(api.load_diagram(scenario)))[0]
+    raw = _heated_raw()
+    assert api.apply_consumptions(scenario, raw) == []
+    dead = "components[caldera_unifamiliar_gasoleo].capacity.existing"
+    alive = "components[caldera_unifamiliar_gas_natural].capacity.existing"
+    cases = [vb.VariabilityCase(parameter=p, percent=10) for p in (dead, alive)]
+    ws.save_variability(scenario, vb.VariabilitySpec(cases=cases))
+    raw["entities"][0]["subtypes"] = [raw["entities"][0]["subtypes"][0]]
+    raw["entities"][0]["subtypes"][0]["units"] = 10
+    assert api.apply_consumptions(scenario, raw) == []
+    diagram = api.load_diagram(scenario)
+    assert not diagram.has("caldera_unifamiliar_gasoleo")
+    assert "bus_unifamiliar_heat_lt_gasoleo" not in diagram.buses()
+    assert "bus_unifamiliar_heat_lt_gasoleo" not in diagram.labels
+    assert diagram.has("bus_gas") and diagram.has("caldera_unifamiliar_gas_natural")
+    assert api.validate_scenario_file(scenario).errors == []
+    assert [c.parameter for c in ws.load_variability(scenario).cases] == [alive]
+
+
+def test_sync_never_overwrites_a_manual_block_with_the_boiler_id() -> None:
+    """A block that is not managed and has the boiler's id keeps it; the boiler takes
+    ``<id>_2`` and keeps that id on the next saves."""
+    spec = _heated_spec()
+    diagram = _gas_supply(cs.sync_diagram(dg.Diagram(), cs.flatten(spec)))
+    diagram, block = dg.add_block(diagram, "boiler")
+    diagram = dg.update_block(
+        diagram, block, {**diagram.block(block).data, "id": "caldera_unifamiliar_gas"}
+    )
+    manual = dict(diagram.block("caldera_unifamiliar_gas").data)
+    synced = st.sync_existing_equipment(diagram, spec, _profiles())
+    assert synced.block("caldera_unifamiliar_gas").data == manual
+    assert synced.managed_equipment == ["caldera_unifamiliar_gas_2"]
+    boiler = synced.block("caldera_unifamiliar_gas_2").data
+    assert (boiler["entity"], boiler["subtype"]) == ("unifamiliar", "gas")
+    again = st.sync_existing_equipment(synced, spec, _profiles())
+    assert again.managed_equipment == ["caldera_unifamiliar_gas_2"]
+    assert [b.id for b in again.blocks].count("caldera_unifamiliar_gas_2") == 1
+    assert again.block("caldera_unifamiliar_gas").data == manual

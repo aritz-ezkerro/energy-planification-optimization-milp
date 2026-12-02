@@ -19,6 +19,7 @@ Pure functions: no Streamlit, no solph, no I/O.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 import numpy as np
@@ -105,6 +106,17 @@ def _connect(diagram: dg.Diagram, data: dict[str, Any], port: str, bus_id: str) 
         group.setdefault("links", {}).setdefault(str(data["id"]), {})[port] = bus_id
 
 
+def _free_id(diagram: dg.Diagram, base: str, taken: Collection[str]) -> str:
+    """``base``, or ``base_2``, ``base_3``... when a block that is not managed equipment
+    already has it (a managed one keeps its id across saves); never one of ``taken``."""
+    candidate, n = base, 2
+    while candidate in taken or (
+        diagram.has(candidate) and candidate not in diagram.managed_equipment
+    ):
+        candidate, n = cs.short_id(f"{base}_{n}"), n + 1
+    return candidate
+
+
 def _mw(value: float) -> str:
     return f"{value:.10g} MW"
 
@@ -120,13 +132,25 @@ def sync_existing_equipment(
     subtypes that were deleted or lost their ``heating`` are removed; any other block (manual
     equipment of a deleted subtype included) is left as it is. Call it after
     ``consumptions.sync_diagram``, so the heat buses of the subtypes exist.
+
+    A removed boiler takes with it the generated heat bus it fed when nothing else uses that
+    bus any more (``consumptions.drop_unused_bus``: ``sync_diagram`` kept it for the boiler).
+    A block that is not managed and already has the boiler's id is never overwritten: the
+    boiler takes the first free id ``<id>_2``, ``<id>_3``... (:func:`_free_id`).
     """
     new = diagram.copy()
-    wanted: dict[str, tuple[cs.Entity, cs.Subtype]] = {
-        boiler_id(e, s): (e, s) for e in raw_spec.entities for s in e.subtypes if s.heating
-    }
+    wanted: dict[str, tuple[cs.Entity, cs.Subtype]] = {}
+    for e in raw_spec.entities:
+        for s in e.subtypes:
+            if s.heating:
+                wanted[_free_id(diagram, boiler_id(e, s), wanted)] = (e, s)
     gone = [i for i in diagram.managed_equipment if i not in wanted and new.has(i)]
+    fed = {new.block(i).data.get("output") for i in gone}
     new = dg.remove_blocks(new, gone)
+    for bus in sorted(b for b in fed if isinstance(b, str)):
+        cs.drop_unused_bus(new, bus)
+        if not new.has(bus):
+            new.labels.pop(bus, None)
     for block_id, (e, s) in wanted.items():
         for group in new.groups.values():
             (group.get("links") or {}).pop(block_id, None)  # rebuilt below

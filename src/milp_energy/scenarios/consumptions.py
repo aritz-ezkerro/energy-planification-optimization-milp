@@ -756,7 +756,7 @@ def sync_diagram(
             else:
                 block.data["bus"] = _bus_for(new, block_id, default_bus_id(e, c), carrier)
     for bus in sorted(previous_buses):
-        _drop_unused_bus(new, bus)
+        drop_unused_bus(new, bus)
     new.managed = list(wanted)
     new.labels = {k: v for k, v in new.labels.items() if _bus_exists(new, k)}
     return new
@@ -768,7 +768,7 @@ def remove_demands(diagram: dg.Diagram, demand_ids: Collection[str]) -> dg.Diagr
     buses = {str(diagram.block(i).data.get("bus")) for i in demand_ids if diagram.has(i)}
     new = dg.remove_blocks(diagram, demand_ids)
     for bus in sorted(buses):
-        _drop_unused_bus(new, bus)
+        drop_unused_bus(new, bus)
     return new
 
 
@@ -847,7 +847,7 @@ def _bus_for(diagram: dg.Diagram, demand: str, bus_id: str, carrier: str) -> str
     return bus_id
 
 
-def _drop_unused_bus(diagram: dg.Diagram, bus: Any) -> None:
+def drop_unused_bus(diagram: dg.Diagram, bus: Any) -> None:
     """Remove a generated bus (``bus_…``) that nothing is connected to any more."""
     if not isinstance(bus, str) or not bus.startswith(f"{BUS_PREFIX}_"):
         return

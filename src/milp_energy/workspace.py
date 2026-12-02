@@ -814,7 +814,13 @@ def save_consumptions(
     write_demand_series(scenario_path, flat)
     synced = cs.sync_diagram(changed or diagram, flat, moved=renames.moved)
     # the existing heating of the building subtypes, once their heat buses exist
-    return [], st.sync_existing_equipment(synced, spec, profiles)
+    final = st.sync_existing_equipment(synced, spec, profiles)
+    removed_boilers = set(synced.managed_equipment) - set(final.managed_equipment)
+    if removed_boilers:
+        _drop_variability(
+            scenario_path, entities=(), consumptions=(), components=sorted(removed_boilers)
+        )
+    return [], final
 
 
 def origin_scenario(scenario_path: Path) -> Path:
