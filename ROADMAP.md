@@ -128,7 +128,7 @@ Pendiente de este bloque:
 - Comparar «Por celda» solo está probado con una ejecución.
 - «Fusionar todos los buses de un vector» solo existe en el diagrama plano de respaldo: no hay vía para fusionar vectores no calor entre celdas (ADR 0012).
 - Con una sola entidad, el bus eléctrico común pertenece a esa entidad y la red genera un enlace entidad → común.
-- Verificación en navegador por `ui-critic` del JS del nivel superior de Conexiones (informe pendiente).
+- Conexiones por niveles: el lienzo se verificó en Chrome sin interfaz sobre una página estática; falta comprobar en un navegador real el flujo de Streamlit (navegación entre niveles, foco para Esc tras el rerun, primera entrada en una celda y diálogos).
 - Enfoque B (autoconsumo y compra por tipo de edificio), si se necesita.
 
 ## Fase 6+ — Post-MVP (orden por decidir)
