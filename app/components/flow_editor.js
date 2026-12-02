@@ -16,6 +16,9 @@ const CELL_W = 224; // a cell of the top level: wide card with name, subtitle an
 const CELL_H = 92;
 const PORT_H = 44; // a port: pill on the border of a cell level, towards another cell
 const SLOT_GAP = 104; // horizontal room between the columns of the automatic layout
+const CELL_SLOT_GAP = 144; // same at the top level: room for two section boxes and the links
+const SECTION_PAD = 16; // room between a section box and its cards (sides and bottom)
+const SECTION_TITLE = 34; // height of the band that holds the section name, above the cards
 const SUB_GAP = 18;
 const ROW_GAP = 26;
 const MAX_ROWS = 12; // taller columns of the automatic layout are split
@@ -197,11 +200,12 @@ function slotting(blocks, edges, columns) {
     for (const b of blocks) if (!order.includes(b.column)) order.push(b.column);
     const forward = order.map((_, i) => i);
     const sweeps = [forward, forward.slice().reverse(), forward];
-    return { count: Math.max(1, order.length), slot: (b) => order.indexOf(b.column), sweeps };
+    const count = Math.max(1, order.length);
+    return { count, slot: (b) => order.indexOf(b.column), sweeps, gap: CELL_SLOT_GAP };
   }
   const sources = new Set(edges.map((e) => e.source));
   const slot = (b) => (b.kind === "port" ? (sources.has(b.id) ? 0 : 4) : slotOf(b));
-  return { count: 5, slot, sweeps: [[1, 2, 3, 4, 0], [3, 2, 1, 0, 4], [1, 0, 2, 3, 4]] };
+  return { count: 5, slot, sweeps: [[1, 2, 3, 4, 0], [3, 2, 1, 0, 4], [1, 0, 2, 3, 4]], gap: SLOT_GAP };
 }
 
 function autoLayout(blocks, edges, columns) {
@@ -237,6 +241,7 @@ function autoLayout(blocks, edges, columns) {
   const out = {};
   let x = 0;
   for (const chunks of chunked) {
+    if (chunks.flat().length === 0 && layout.gap === CELL_SLOT_GAP) continue; // no empty boxes
     const width = Math.max(NODE_W, ...chunks.flat().map(widthOf));
     chunks.forEach((chunk, i) => {
       let y = (tallest - columnHeight(chunk)) / 2;
@@ -245,7 +250,7 @@ function autoLayout(blocks, edges, columns) {
         y += heightOf(b) + ROW_GAP;
       }
     });
-    x += chunks.length * (width + SUB_GAP) - SUB_GAP + SLOT_GAP;
+    x += chunks.length * (width + SUB_GAP) - SUB_GAP + layout.gap;
   }
   return out;
 }
@@ -523,16 +528,19 @@ export default function (component) {
     world.appendChild(blk);
     blockEls.set(b.id, blk);
   }
-  // The top level names its sections: one label above the first cell of each column, in the
-  // world layer so it follows the cards and the camera.
-  const columnLabels = [];
+  // The top level draws its sections as dashed boxes around the cells of each column, titled
+  // with the section name. They sit in the world layer behind the links and the cards, follow
+  // the camera, and grow to the bounding box of their cards when one is dragged away (a card
+  // never changes section by moving). They ignore the pointer.
+  const sectionBoxes = [];
   if (view.level === "top") {
     for (const c of view.columns) {
       const members = view.blocks.filter((b) => b.column === c.id);
       if (members.length === 0) continue;
-      const el = h("div", "fe-column-label", c.label);
-      world.appendChild(el);
-      columnLabels.push({ el, members });
+      const el = h("div", "fe-section");
+      el.appendChild(h("div", "fe-section-title", c.label));
+      world.insertBefore(el, svg);
+      sectionBoxes.push({ el, members, box: null });
     }
   }
   viewport.appendChild(world);
@@ -593,13 +601,19 @@ export default function (component) {
   }
   for (const id of blockEls.keys()) placeElement(id);
 
-  const COLUMN_LABEL_RISE = 26; // the section label sits this far above its first cell
-  function placeColumnLabels() {
-    for (const { el, members } of columnLabels) {
-      const top = members.reduce((a, b) => (positions[b.id].y < positions[a.id].y ? b : a));
-      const left = Math.min(...members.map((b) => positions[b.id].x));
-      el.style.left = left + "px";
-      el.style.top = positions[top.id].y - COLUMN_LABEL_RISE + "px";
+  /** Fit each section box to the bounding box of its cards, plus its padding and title band. */
+  function placeSections() {
+    for (const section of sectionBoxes) {
+      const { el, members } = section;
+      const x0 = Math.min(...members.map((b) => positions[b.id].x)) - SECTION_PAD;
+      const y0 = Math.min(...members.map((b) => positions[b.id].y)) - SECTION_TITLE;
+      const x1 = Math.max(...members.map((b) => positions[b.id].x + widthOf(b))) + SECTION_PAD;
+      const y1 = Math.max(...members.map((b) => positions[b.id].y + heightOf(b))) + SECTION_PAD;
+      section.box = { x0, y0, x1, y1 };
+      el.style.left = x0 + "px";
+      el.style.top = y0 + "px";
+      el.style.width = x1 - x0 + "px";
+      el.style.height = y1 - y0 + "px";
     }
   }
 
@@ -729,7 +743,7 @@ export default function (component) {
       group.appendChild(x);
       edgeLayer.appendChild(group);
     });
-    placeColumnLabels(); // every redraw follows a move of the cards: the labels follow too
+    placeSections(); // every redraw follows a move of the cards: the section boxes follow too
   }
   drawEdges();
 
@@ -760,7 +774,13 @@ export default function (component) {
       x1 = Math.max(x1, p.x + widthOf(b));
       y1 = Math.max(y1, p.y + heightOf(b));
     }
-    if (columnLabels.length > 0) y0 -= COLUMN_LABEL_RISE; // keep the section labels in sight
+    for (const { box } of sectionBoxes) {
+      if (!box) continue; // keep the section boxes and their titles in sight
+      x0 = Math.min(x0, box.x0);
+      y0 = Math.min(y0, box.y0);
+      x1 = Math.max(x1, box.x1);
+      y1 = Math.max(y1, box.y1);
+    }
     const usable = height - top - bottom;
     camera.k = clamp(
       Math.min((width - 2 * FIT_MARGIN) / (x1 - x0), usable / (y1 - y0)),

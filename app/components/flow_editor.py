@@ -35,7 +35,9 @@ nor are the links that touch them:
 - ``kind: "cell"`` (top level, id ``cell:<key>``): wide card with name, subtitle and a
   status line of its own: a ✓ or ! icon (``ok``) followed by ``status_text`` («completa»
   or «N problemas», also at the end of the subtitle); ``problems`` go in its tooltip. It
-  can be moved; a click without dragging emits ``enter``.
+  can be moved; a click without dragging emits ``enter``. At the top level each sector
+  (``columns``) is drawn as a dashed box around the cards of its column, titled with its
+  ``label``; the box ignores the pointer and grows to fit its cards when one is dragged.
 - ``kind: "port"`` (cell level, id ``port:<cell>:<carrier>``): pill on the border, coloured
   by its vector, one per other cell and vector («→ <cell name> · <vector>»). A click emits
   ``enter``.

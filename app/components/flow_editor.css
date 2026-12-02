@@ -16,6 +16,8 @@
   --fe-ok-soft: rgba(42, 120, 214, 0.08);
   --fe-ok-ink: #17773f; /* state text on a card: >= 4.5:1 on --fe-block-bg */
   --fe-bad-ink: #b23c0b;
+  --fe-section-border: rgba(22, 50, 71, 0.38);
+  --fe-section-bg: rgba(22, 50, 71, 0.035);
 
   position: relative;
   box-sizing: border-box;
@@ -48,6 +50,8 @@
   --fe-ok-soft: rgba(90, 160, 240, 0.1);
   --fe-ok-ink: #5cc98a;
   --fe-bad-ink: #f5a06a;
+  --fe-section-border: rgba(240, 239, 236, 0.4);
+  --fe-section-bg: rgba(240, 239, 236, 0.045);
 }
 
 .fe-root *,
@@ -356,16 +360,29 @@
   border-radius: 3px;
 }
 
-/* Section name above the first cell of each column (top level). */
-.fe-column-label {
+/* Section of the top level: dashed box around the cells of one column, titled with its name.
+   Behind the links and the cards, and transparent to the pointer. */
+.fe-section {
   position: absolute;
+  border: 1.5px dashed var(--fe-section-border);
+  border-radius: 14px;
+  background: var(--fe-section-bg);
+  pointer-events: none;
+}
+
+.fe-section-title {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 9px;
+  overflow: hidden;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--fe-muted);
-  pointer-events: none;
 }
 
 /* A port: pill on the border of a cell level, coloured by its vector. */
