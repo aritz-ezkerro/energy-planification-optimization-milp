@@ -192,7 +192,22 @@ def test_cells_view_one_block_per_cell_and_common_last() -> None:
     edge = view["edges"][0]
     assert (edge["source"], edge["target"], edge["carrier"]) == ("cell:A", "cell:zz", "electricity")
     assert edge["color"] == view["carriers"]["electricity"]["color"]
-    assert view["blocks"][0]["subtitle"] == "3 edificios · 2 equipos"
+    assert view["blocks"][0]["subtitle"] == "3 edificios · 2 equipos · completa"
+    assert view["blocks"][0]["status_text"] == "completa"
+
+
+def test_cells_view_links_between_cells_are_undirected() -> None:
+    """A link between cells is a shared bus, not a flow: drawn without arrowheads."""
+    cells = [_cell("A", "domestico", 3), _cell("zz", cl.COMMON, None, 1)]
+    links = [CellLink("A", "zz", "electricity"), CellLink("A", "zz", "natural_gas")]
+    view = cells_view(cells, links, {})
+    assert [e["carrier"] for e in view["edges"]] == ["electricity", "natural_gas"]
+    assert all(e["undirected"] and e["bidirectional"] for e in view["edges"])
+
+
+def test_diagram_view_edges_are_directed() -> None:
+    diagram, _owners = _community()
+    assert not any(e.get("undirected") for e in diagram_view(diagram)["edges"])
 
 
 def test_cells_view_status_groups_problems_by_cell() -> None:
@@ -202,12 +217,15 @@ def test_cells_view_status_groups_problems_by_cell() -> None:
     blocks = {b["id"]: b for b in view["blocks"]}
     assert not blocks["cell:A"]["ok"] and len(blocks["cell:A"]["problems"]) == 2
     assert blocks["cell:B"]["ok"] and blocks["cell:B"]["problems"] == []
-    assert blocks["cell:A"]["subtitle"].startswith("1 edificio ·")
+    assert blocks["cell:A"]["subtitle"] == "1 edificio · 2 equipos · 2 problemas"
+    assert blocks["cell:B"]["status_text"] == "completa"
+    one = cells_view(cells, [], {"x": "A"}, dg.DiagramReport(blocks={"x": ["falta"]}))
+    assert one["blocks"][0]["status_text"] == "1 problema"
 
 
 def test_cells_view_transport_has_no_building_count() -> None:
     view = cells_view([_cell("T", "transporte", None, 3)], [], {})
-    assert view["blocks"][0]["subtitle"] == "3 equipos"
+    assert view["blocks"][0]["subtitle"] == "3 equipos · completa"
 
 
 def test_diagram_view_scope_filters_and_adds_ports() -> None:
@@ -222,6 +240,38 @@ def test_diagram_view_scope_filters_and_adds_ports() -> None:
     for edge in view["edges"]:
         assert edge["source"] in ids and edge["target"] in ids
         assert "heatpump" in (edge["source"], edge["target"])
+
+
+def test_diagram_view_scope_one_port_per_cell_and_vector() -> None:
+    """Many outside blocks of one cell and vector share one port, named after the cell."""
+    diagram, _ = _community()
+    owners = {b.id: "A" for b in diagram.blocks}
+    owners["bus_elec_res"] = owners["bus_elec_serv"] = "B"
+    view = diagram_view(diagram, scope="B", owners=owners, cell_names={"A": "Residencial A"})
+    ports = [b for b in view["blocks"] if b["kind"] == "port"]
+    assert [b["id"] for b in ports] == ["port:A:electricity"]
+    assert ports[0]["label"] == "→ Residencial A · electricidad"
+    assert ports[0]["subtitle"] == "Otra celda · Residencial A"
+    # one edge per bus of the cell: the two directions to the same port are one link
+    pairs = [(e["source"], e["target"]) for e in view["edges"]]
+    assert len(pairs) == 2 and len({frozenset(p) for p in pairs}) == 2
+    assert all(e["bidirectional"] for e in view["edges"])
+
+
+def test_diagram_view_scope_ports_hide_ids() -> None:
+    """Without names the key is the fallback, but the common cell keeps its Spanish name."""
+    diagram, _ = _community()
+    owners = {b.id: cl.COMMON for b in diagram.blocks}
+    owners["heatpump"] = "B"
+    view = diagram_view(diagram, scope="B", owners=owners)
+    labels = {b["id"]: b["label"] for b in view["blocks"] if b["kind"] == "port"}
+    assert labels == {
+        f"port:{cl.COMMON}:electricity": "→ Comunes y externos · electricidad",
+        f"port:{cl.COMMON}:heat_lt": "→ Comunes y externos · calor",
+    }
+    port_ids = set(labels)
+    texts = " ".join(b["label"] + b["subtitle"] for b in view["blocks"] if b["id"] in port_ids)
+    assert "bus_" not in texts and "heatpump" not in texts and cl.COMMON not in texts
 
 
 def test_diagram_view_scope_none_unchanged() -> None:

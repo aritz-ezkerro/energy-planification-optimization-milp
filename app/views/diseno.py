@@ -17,6 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import streamlit as st
 import yaml
 from cells_view import render_cell
@@ -871,9 +872,11 @@ def edit_level(
     scope: str | None,
     owners: dict[str, str] | None = None,
     cell: api.Cell | None = None,
+    cell_names: dict[str, str] | None = None,
 ) -> None:
     """Canvas, dialogs, controls and block form of one cell (``scope``) or, with ``scope``
-    ``None``, of the whole flat diagram (when the cells cannot be built)."""
+    ``None``, of the whole flat diagram (when the cells cannot be built). ``cell_names`` name
+    the other cells on the ports of the border."""
     if scope is None:
         ids = [b.id for b in diagram.blocks]
         presets = list(defaults.BLOCK_PRESETS)
@@ -913,6 +916,7 @@ def edit_level(
         scope=scope,
         owners=owners,
         allowed_presets=None if scope is None else frozenset(presets),
+        cell_names=cell_names,
     )
     mount(diagram, view)
     pending = st.session_state.get(PENDING_KEY)
@@ -947,15 +951,60 @@ def top_level(
         "comparten. **Haz clic en una celda** para ver y editar sus equipos. El número de "
         "edificios y la cubierta se cambian en «Consumos»."
     )
-    mount(
-        diagram, viz.cells_view(cells, api.cell_links(diagram, owners), owners, report, dark=dark)
-    )
+    view = viz.cells_view(cells, api.cell_links(diagram, owners), owners, report, dark=dark)
+    mount(diagram, view)
+    open_cell_list(cells, view)
     report_summary(report)
     heat_network_form(diagram)
 
 
+OPEN_KEY = "design-open:cell"
+
+
+def _open_chosen() -> None:
+    chosen = st.session_state.pop(OPEN_KEY, None)  # back at the cells, nothing is chosen
+    if chosen is not None:
+        go_to(str(chosen))
+
+
+def open_cell_list(cells: list[api.Cell], view: dict[str, Any]) -> None:
+    """The cells as a table and «Abrir»: the same as clicking a cell, without the mouse."""
+    by_key = {c.key: c for c in cells}
+    order = [str(b["id"]).removeprefix("cell:") for b in view["blocks"]]
+    status = {str(b["id"]).removeprefix("cell:"): b.get("status_text", "") for b in view["blocks"]}
+    table = pd.DataFrame(
+        {
+            "Celda": [by_key[k].name for k in order],
+            "Edificios": [by_key[k].units for k in order],
+            "Equipos": [len(by_key[k].equipment) for k in order],
+            "Estado": [status[k] for k in order],
+        }
+    )
+    st.dataframe(table, hide_index=True, width="stretch", alt="Celdas del diagrama y su estado")
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        st.selectbox(
+            "Celda",
+            order,
+            index=None,
+            placeholder="Elige una celda",
+            format_func=lambda k: by_key[k].name,
+            key=OPEN_KEY,
+        )
+        st.button(
+            "Abrir",
+            icon=":material/login:",
+            on_click=_open_chosen,
+            key=f"design-open:{path.name}",
+            help="Ver y editar los equipos de la celda elegida (como hacer clic en ella).",
+        )
+
+
 def cell_level(
-    diagram: api.Diagram, report: api.DiagramReport, cell: api.Cell, owners: dict[str, str]
+    diagram: api.Diagram,
+    report: api.DiagramReport,
+    cell: api.Cell,
+    owners: dict[str, str],
+    names_of: dict[str, str],
 ) -> None:
     """One cell: its blocks, ports to the other cells, its add form and the block form."""
     crumbs = breadcrumb(cell)
@@ -969,7 +1018,7 @@ def cell_level(
             help="Volver a las celdas (o pulsa Esc en el lienzo).",
         )
         st.markdown(" › ".join([*crumbs[:-1], f"**{crumbs[-1]}**"]))
-    edit_level(diagram, report, scope=cell.key, owners=owners, cell=cell)
+    edit_level(diagram, report, scope=cell.key, owners=owners, cell=cell, cell_names=names_of)
 
 
 def diagram_tab() -> None:
@@ -990,7 +1039,7 @@ def diagram_tab() -> None:
     if scope is None:
         top_level(diagram, report, cells, owners)
     else:
-        cell_level(diagram, report, by_key[scope], owners)
+        cell_level(diagram, report, by_key[scope], owners, {c.key: c.name for c in cells})
 
 
 def add_form(diagram: api.Diagram, cell: api.Cell) -> None:

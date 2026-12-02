@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from milp_energy import defaults
-from milp_energy.scenarios.cells import COMMON, Cell, CellLink, sections
+from milp_energy.scenarios.cells import COMMON, SECTOR_LABELS, Cell, CellLink, sections
 from milp_energy.scenarios.diagram import (
     COLUMN_LABELS,
     COLUMNS,
@@ -224,12 +224,16 @@ def diagram_view(
     scope: str | None = None,
     owners: Mapping[str, str] | None = None,
     allowed_presets: frozenset[str] | None = None,
+    cell_names: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """JSON-serialisable ``view`` for ``app/components/flow_editor.py``.
 
     With ``scope`` (a cell key) only the blocks that ``owners`` assigns to it are drawn, and
-    every edge crossing the boundary ends in a ``kind="port"`` block
-    (``port:<outside cell>:<outside block>``); the view then carries ``level`` = ``scope``.
+    every edge crossing the boundary ends in a ``kind="port"`` block, one per outside cell and
+    vector (``port:<outside cell>:<carrier>``, labelled «→ <cell name> · <vector>» with the
+    names of ``cell_names``, falling back to the key); edges that become equal are drawn once
+    and two opposite ones become one ``bidirectional`` edge. The view then carries ``level`` =
+    ``scope``.
     ``allowed_presets`` limits the library to those presets. Without ``scope`` nothing changes.
 
     Vector groups are flagged (``group``, ``members``); demands generated from the consumptions
@@ -291,7 +295,9 @@ def diagram_view(
             "color": bus_color.get(e.source if e.source in buses else e.target, _MUTED),
             "carrier": buses.get(e.source) or buses.get(e.target, ""),
         }
-        if scope is not None and not _cut_to_scope(diagram, edge, inside, owner, blocks):
+        if scope is not None and not _cut_to_scope(edge, inside, owner, blocks, cell_names):
+            continue
+        if scope is not None and _merged(edge, edges):
             continue
         edges.append(edge)
     library = [
@@ -337,11 +343,11 @@ def _carrier_colors(dark: bool) -> dict[str, str]:
 
 
 def _cut_to_scope(
-    diagram: Diagram,
     edge: dict[str, Any],
     inside: set[str],
     owner: Mapping[str, str],
     blocks: list[dict[str, Any]],
+    cell_names: Mapping[str, str] | None,
 ) -> bool:
     """Keep ``edge`` in a cell view: False if it is outside; one that leaves ends in a port."""
     source, target = str(edge["source"]), str(edge["target"])
@@ -349,27 +355,41 @@ def _cut_to_scope(
     if near not in inside:
         return False
     if far not in inside:
-        port_id = f"port:{owner.get(far, COMMON)}:{far}"
+        cell = owner.get(far, COMMON)
+        port_id = f"port:{cell}:{edge['carrier']}"
         if not any(blk["id"] == port_id for blk in blocks):
-            blocks.append(_port_block(diagram, far, port_id, owner, edge))
+            blocks.append(_port_block(port_id, _cell_name(cell, cell_names), edge))
         edge["source" if far == source else "target"] = port_id
     return True
 
 
-def _port_block(
-    diagram: Diagram,
-    far: str,
-    port_id: str,
-    owner: Mapping[str, str],
-    edge: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Edge block standing for the outside end ``far`` of an edge that leaves the cell."""
+def _merged(edge: dict[str, Any], edges: list[dict[str, Any]]) -> bool:
+    """True if ``edge`` repeats one of ``edges`` (the opposite one becomes bidirectional)."""
+    for other in edges:
+        if (other["source"], other["target"]) == (edge["source"], edge["target"]):
+            other["bidirectional"] = other["bidirectional"] or edge["bidirectional"]
+            return True
+        if (other["source"], other["target"]) == (edge["target"], edge["source"]):
+            other["bidirectional"] = True
+            return True
+    return False
+
+
+def _cell_name(key: str, cell_names: Mapping[str, str] | None) -> str:
+    """Name a cell is shown with: ``cell_names``, the common cell's label, or the key."""
+    if cell_names and key in cell_names:
+        return cell_names[key]
+    return SECTOR_LABELS[COMMON] if key == COMMON else key
+
+
+def _port_block(port_id: str, cell_name: str, edge: Mapping[str, Any]) -> dict[str, Any]:
+    """Edge block standing for the outside cell ``cell_name`` on the vector of ``edge``."""
     carrier = str(edge["carrier"])
     return {
         "id": port_id,
         "column": "bus",
-        "label": block_label(diagram, far),
-        "subtitle": "Otra celda · " + owner.get(far, COMMON),
+        "label": f"→ {cell_name} · {CARRIER_LABELS.get(carrier, carrier)}",
+        "subtitle": "Otra celda · " + cell_name,
         "color": edge["color"],
         "ok": True,
         "problems": [],
@@ -391,7 +411,11 @@ def cells_view(
     *,
     dark: bool = False,
 ) -> dict[str, Any]:
-    """Top-level ``view``: one block per cell, one column per section, links between cells."""
+    """Top-level ``view``: one block per cell, one column per section, links between cells.
+
+    Each cell block carries ``status_text`` («completa» or «N problemas», also at the end of
+    its subtitle); each link is ``undirected`` (a shared bus, drawn without arrowheads).
+    """
     carrier_color = _carrier_colors(dark)
     by_cell: dict[str, list[str]] = {}
     if report is not None:
@@ -408,12 +432,14 @@ def cells_view(
                 noun = "edificio" if cell.units == 1 else "edificios"
                 subtitle = f"{cell.units} {noun} · {subtitle}"
             found = by_cell.get(cell.key, [])
+            status = _status_text(len(found))
             blocks.append(
                 {
                     "id": f"cell:{cell.key}",
                     "column": key,
                     "label": cell.name,
-                    "subtitle": subtitle,
+                    "subtitle": f"{subtitle} · {status}",
+                    "status_text": status,
                     "color": None,
                     "ok": not found,
                     "problems": found,
@@ -430,7 +456,9 @@ def cells_view(
         {
             "source": f"cell:{link.source}",
             "target": f"cell:{link.target}",
-            "bidirectional": False,
+            # a shared bus, not an energy flow: the editor draws it without arrowheads
+            "bidirectional": True,
+            "undirected": True,
             "color": carrier_color.get(link.carrier, _MUTED),
             "carrier": link.carrier,
         }
@@ -448,3 +476,10 @@ def cells_view(
         "dark": dark,
         "level": "top",
     }
+
+
+def _status_text(problems: int) -> str:
+    """«completa» or «N problema(s)»: the state of a cell in its card."""
+    if not problems:
+        return "completa"
+    return f"{problems} problema" + ("" if problems == 1 else "s")

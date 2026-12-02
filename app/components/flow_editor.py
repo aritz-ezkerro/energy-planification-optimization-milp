@@ -17,7 +17,8 @@ not rerun the app and the layout survives a reload.
                 "ok": bool, "problems": [str], "kind": str, "carrier": str,
                 "icon": str, "ports": [{"side": "in" | "out" | "both", "carrier": str}],
                 "group": bool, "members": [str], "locked": bool}]
-    edges:    [{"source", "target", "bidirectional": bool, "color": str, "carrier": str}]
+    edges:    [{"source", "target", "bidirectional": bool, "color": str, "carrier": str,
+                "undirected": bool (optional: a shared bus between cells, no arrowheads)}]
     library:  [{"preset", "label", "group", "column", "carrier", "icon"}]  # palette
     carriers: {carrier: {"color": str, "label": str}}
     selected: str | None
@@ -32,10 +33,12 @@ Two block kinds only navigate between levels (``viz.cells_view`` and
 nor are the links that touch them:
 
 - ``kind: "cell"`` (top level, id ``cell:<key>``): wide card with name, subtitle and a
-  green or red dot (``ok``; ``problems`` in its tooltip). It can be moved; a click without
+  green or red dot (``ok``; ``problems`` in its tooltip, ``status_text`` «completa» or
+  «N problemas» also at the end of the subtitle). It can be moved; a click without
   dragging emits ``enter``.
-- ``kind: "port"`` (cell level, id ``port:<cell>:<bus>``): pill on the border, coloured by
-  its vector, standing for a link to another cell. A click emits ``enter``.
+- ``kind: "port"`` (cell level, id ``port:<cell>:<carrier>``): pill on the border, coloured
+  by its vector, one per other cell and vector («→ <cell name> · <vector>»). A click emits
+  ``enter``.
 
 The palette is hidden when ``library`` is empty. Positions are kept per level, under
 ``<storage_key>/<level>`` (``<storage_key>`` alone without ``level``, as before); a cell

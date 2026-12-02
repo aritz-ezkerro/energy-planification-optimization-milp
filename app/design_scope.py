@@ -30,7 +30,7 @@ BUS_PRESETS = [p for p, spec in api.defaults.BLOCK_PRESETS.items() if "bus" in s
 
 
 def scope_of(block_id: str) -> str | None:
-    """Cell a navigation block leads to: ``cell:<key>`` and ``port:<key>:<bus>`` -> ``<key>``."""
+    """Cell a navigation block leads to: ``cell:<key>``, ``port:<key>:<carrier>`` -> ``<key>``."""
     for prefix in ("cell:", "port:"):
         if block_id.startswith(prefix):
             key = block_id[len(prefix) :]

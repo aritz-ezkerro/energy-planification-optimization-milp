@@ -291,6 +291,23 @@ def test_design_top_level_shows_the_cells_and_the_heat_network(tmp_path: Path) -
     assert not [b for b in at.button if b.label == "Volver"]
 
 
+def test_design_top_level_opens_a_cell_without_the_canvas(tmp_path: Path) -> None:
+    """Keyboard alternative to clicking a cell: a list of the cells and «Abrir»."""
+    root, _scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
+    at = _app(root, "diseno")
+    assert not at.exception, at.exception
+    table = next(d for d in at.dataframe if "Celda" in d.value.columns)
+    assert list(table.value.columns) == ["Celda", "Edificios", "Equipos", "Estado"]
+    assert "Residencial A" in list(table.value["Celda"])
+    chooser = at.selectbox(key="design-open:cell")
+    assert chooser.options[-1] == "Comunes y externos"
+    chooser.set_value("residencial_a").run()
+    _button(at, "Abrir").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["design_scope"] == "residencial_a"
+    assert [b for b in at.button if b.label == "Volver"]
+
+
 def test_design_cell_level_adds_equipment_to_the_cell(tmp_path: Path) -> None:
     root, scenario = designed_project(tmp_path, spec=SECTOR_SPEC)
     at = _app(root, "diseno", design_scope="residencial_a")
