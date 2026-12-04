@@ -8,14 +8,92 @@ headless = true
 # No «Deploy» button or developer menu: this is a local desktop tool.
 toolbarMode = "minimal"
 
-# Brand colours (app/branding.py): turquoise #16A085 on navy #163247.
+# Visual theme (docs/design/rediseno-ui/02-direccion-arte.md). Brand colours: turquoise
+# #16A085 on navy #163247; actions use the darker #0E7C66, which reads with white text
+# (contrast 5.1:1 against 3.3:1).
 [theme]
-primaryColor = "#16A085"
+font = "sans-serif"
+baseFontSize = 16
+headingFontSizes = ["2rem", "1.375rem", "1.125rem", "1rem", "0.875rem", "0.8125rem"]
+headingFontWeights = [700, 600, 600, 600, 600, 600]
+metricValueFontSize = "1.75rem"
+metricValueFontWeight = 700
+baseRadius = "8px"
+buttonRadius = "8px"
+paddingTop = "3rem"
+showWidgetBorder = true
+showSidebarBorder = true
 
 [theme.light]
-primaryColor = "#16A085"
+primaryColor = "#0E7C66"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F7F9"
+textColor = "#163247"
 linkColor = "#0E7C66"
+borderColor = "#D5DEE5"
+dataframeBorderColor = "#D5DEE5"
+dataframeHeaderBackgroundColor = "#F4F7F9"
+dataframeHeaderTextColor = "#40586A"
+greenColor = "#17773F"
+greenTextColor = "#12663A"
+greenBackgroundColor = "#E6F4EC"
+yellowColor = "#946200"
+yellowTextColor = "#7A4F00"
+yellowBackgroundColor = "#FFF3D6"
+redColor = "#B23C0B"
+redTextColor = "#9B2C0A"
+redBackgroundColor = "#FDECE5"
+blueColor = "#2A78D6"
+blueTextColor = "#1D5391"
+blueBackgroundColor = "#E8F1FB"
+grayColor = "#76899A"
+grayTextColor = "#40586A"
+grayBackgroundColor = "#EAF0F4"
+orangeColor = "#D95926"
+orangeTextColor = "#8F3D10"
+orangeBackgroundColor = "#FDEDE4"
+violetColor = "#6250D6"
+violetTextColor = "#4B3AA7"
+violetBackgroundColor = "#EFECFB"
+chartCategoricalColors = ["#2A78D6", "#EB6834", "#1BAF7A", "#EDA100", "#6250D6", "#E87BA4", "#008300", "#E34948"]
+
+[theme.light.sidebar]
+backgroundColor = "#F4F7F9"
+secondaryBackgroundColor = "#FFFFFF"
 
 [theme.dark]
-primaryColor = "#16A085"
+primaryColor = "#0E7C66"
+backgroundColor = "#0F1A23"
+secondaryBackgroundColor = "#16242F"
+textColor = "#E8EEF2"
 linkColor = "#48C9B0"
+borderColor = "#2C3F4F"
+dataframeBorderColor = "#2C3F4F"
+dataframeHeaderBackgroundColor = "#16242F"
+dataframeHeaderTextColor = "#C0CFDA"
+greenColor = "#5CC98A"
+greenTextColor = "#7EDCA6"
+greenBackgroundColor = "#12331F"
+yellowColor = "#E0A526"
+yellowTextColor = "#F2C66D"
+yellowBackgroundColor = "#372A0C"
+redColor = "#F08350"
+redTextColor = "#F7AE8A"
+redBackgroundColor = "#3D1F14"
+blueColor = "#5AA0F0"
+blueTextColor = "#9CC6F5"
+blueBackgroundColor = "#132C47"
+grayColor = "#8FA7BA"
+grayTextColor = "#C0CFDA"
+grayBackgroundColor = "#223442"
+orangeColor = "#F08350"
+orangeTextColor = "#F7B08A"
+orangeBackgroundColor = "#3D2214"
+violetColor = "#9085E9"
+violetTextColor = "#BDB4F5"
+violetBackgroundColor = "#262049"
+chartCategoricalColors = ["#3987E5", "#D95926", "#199E70", "#C98500", "#9085E9", "#D55181", "#0CA30C", "#E66767"]
+
+[theme.dark.sidebar]
+backgroundColor = "#16242F"
+secondaryBackgroundColor = "#0F1A23"

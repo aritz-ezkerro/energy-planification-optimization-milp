@@ -139,6 +139,8 @@ Los recursos gráficos están en `app/assets/branding/` y se usan sin modificar.
 
 El nombre y la versión nunca forman parte de una imagen: se escriben como texto. Las versiones negra y de fondo se recibieron en WebP y se guardaron como PNG sin pérdida (píxeles idénticos). Para regenerar el favicon tras cambiar el símbolo: `uv run python -c "from PIL import Image; Image.open('app/assets/branding/milp-energy-symbol.png').resize((128, 128), Image.Resampling.LANCZOS).save('app/assets/branding/favicon.png', optimize=True)"`.
 
+**Tema** (`.streamlit/config.toml`, razones en `docs/design/rediseno-ui/02-direccion-arte.md`): neutros derivados del azul marino en claro y oscuro, tipografía y radios propios. Las acciones (botones primarios, enlaces) usan `#0E7C66`, que con texto blanco da un contraste de 5,1:1; el turquesa de marca `#16A085` (3,3:1) queda como color gráfico.
+
 ## 6. Puntos de extensión
 
 - **Nuevo tipo de componente:** modelo en `domain/components.py` + *builder* `_<tipo>` en `compiler/build.py` registrado en `_BUILDERS` + entrada en `MATH_FORMULATION.md` + caso de referencia. Ver la skill `add-component-type`.
