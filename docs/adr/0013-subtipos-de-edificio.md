@@ -47,4 +47,6 @@ Decisiones concretas:
 - Apagar «Dividir en subtipos» y guardar borra los subtipos y sus calderas gestionadas; Consumos lo avisa bajo el interruptor, pero no pide confirmación.
 - La garantía de «un tipo sin subtipos da los mismos ids» descansa en un test de regresión (`test_spec_without_subtypes_produces_same_ids_as_before`); cualquier cambio en `flatten` o en los ids de circuito debe mantenerlo.
 - Las demandas gestionadas siguen mostrando «Guardar bloque» en el panel lateral de Diseño; un puerto de calor dejado en «Conectar después» al añadir a un subtipo se conecta igualmente al bus del subtipo.
-- Los cambios del lienzo (bloqueo de conexiones de las calderas gestionadas en `flow_editor.js`, bandera `fixed`) no tienen tests automáticos y faltan por verificar en un navegador real.
+- Los cambios del lienzo (bloqueo de conexiones de las calderas gestionadas en `flow_editor.js`, bandera `fixed`) no tienen tests automáticos. Verificado en Chrome sin interfaz sobre la app (2026-12-04, copia de Gorbeialdea): tabla de subtipos y bloqueo por suma de edificios, calderas gestionadas sin puertos ni borrado, demandas con puerto, alta de equipo en un subtipo con máximo igual a la punta, cambio de subtipo desde el panel lateral y ejecución del escenario. Sin probar: gestos de arrastre sobre el lienzo.
+- Para activar subtipos en un tipo cuyos consumos de calor tienen `circuit` (Gorbeialdea) hay que quitar antes esos circuitos.
+- Al cambiar un equipo de subtipo conserva el máximo con el que nació: no se recalcula con la punta del nuevo.
