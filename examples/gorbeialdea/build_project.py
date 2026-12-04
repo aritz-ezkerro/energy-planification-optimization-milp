@@ -137,11 +137,32 @@ def _heat_uses(a: dict[str, Any], sector: str, fuel: str) -> dict[str, float]:
     return {"calefaccion": 1.0} if fuel == "lena" else shares
 
 
+def allot_buildings(n: int, energy: Mapping[str, float]) -> dict[str, int]:
+    """Share ``n`` buildings among fuels in proportion to their heat (largest remainder).
+
+    SUPUESTO while there is no data of buildings per fuel; a fuel left without buildings is
+    dropped from the type.
+    """
+    total = sum(energy.values())
+    quota = {k: n * v / total for k, v in energy.items()}
+    units = {k: int(q) for k, q in quota.items()}
+    spare = n - sum(units.values())
+    for key in sorted(quota, key=lambda k: quota[k] - units[k], reverse=True)[:spare]:
+        units[key] += 1
+    return {k: u for k, u in units.items() if u > 0}
+
+
 def current_consumptions(a: dict[str, Any]) -> dict[str, Any]:
-    """Today: one entity per building type, with one heat circuit per fuel, and transport."""
+    """Today: one entity per building type, split into one subtype per heating fuel (all the
+    buildings of a type use the same heat), and transport."""
     d = a["demanda_actual"]
     entities = []
     for sector in SECTOR_NAMES:
+        fuels: dict[str, float] = d["calor"][sector]
+        uses: dict[str, float] = {}
+        for fuel, mwh in fuels.items():
+            for use, part in _heat_uses(a, sector, fuel).items():
+                uses[use] = uses.get(use, 0.0) + mwh * part
         for key, share in type_shares(a, sector).items():
             t = a["tipos_edificio"][key]
             n = int(t["edificios"])
@@ -151,14 +172,21 @@ def current_consumptions(a: dict[str, Any]) -> dict[str, Any]:
                     "Electricidad", "electricity", el, profile(t["curvas"], "electricidad")
                 )
             ]
-            for fuel, mwh in d["calor"][sector].items():
-                fuel_name = a["suministros"][fuel]["nombre"]
-                for use, part in _heat_uses(a, sector, fuel).items():
-                    name = f"{USES[use]} {fuel_name}"
-                    per_building = mwh * part * share / n
-                    curve = profile(t["curvas"], use)
-                    items.append(_consumption(name, "heat_lt", per_building, curve, fuel_name))
-            entities.append(_type_entity(key, t, items))
+            for use, mwh in uses.items():
+                curve = profile(t["curvas"], use)
+                items.append(_consumption(USES[use], "heat_lt", mwh * share / n, curve))
+            entity = _type_entity(key, t, items)
+            entity["subtypes"] = [
+                {
+                    "id": api.slug(a["suministros"][fuel]["nombre"]),
+                    "name": a["suministros"][fuel]["nombre"],
+                    "units": units,
+                    "heating": a["calderas_existentes"][fuel]["tecnologia"],
+                    "fuel_bus": f"bus_{fuel}",
+                }
+                for fuel, units in allot_buildings(n, fuels).items()
+            ]
+            entities.append(entity)
     for cell in TRANSPORT_NAMES:
         items = []
         for t in d["transporte"].values():
@@ -445,39 +473,60 @@ def _fuel_keys(a: dict[str, Any]) -> dict[str, str]:
     return {s["nombre"]: k for k, s in a["suministros"].items()}
 
 
-def design_current(design: Design) -> dict[tuple[str, str], float]:
-    """Today's system; returns the existing boiler capacities {(entity, fuel): MW}.
+def _circuit_capacities(design: Design) -> dict[tuple[str, str], float]:
+    """Boiler capacities {(entity, fuel): MW} of today's heat split exactly by fuel (not by
+    whole buildings), for the existing boilers that R4 keeps."""
+    a = design.a
+    capacities: dict[tuple[str, str], float] = {}
+    for sector in SECTOR_NAMES:
+        fuels: dict[str, float] = a["demanda_actual"]["calor"][sector]
+        for entity_id in design.cells(sector):
+            entity = design.spec.entity(entity_id)
+            assert entity is not None
+            heat = [c for c in entity.consumptions if str(c.carrier) == "heat_lt"]
+            uses = {u: k for k, u in USES.items()}
+            totals: dict[str, float] = {}
+            for fuel, mwh in fuels.items():
+                for use, part in _heat_uses(a, sector, fuel).items():
+                    totals[use] = totals.get(use, 0.0) + mwh * part
+            flat = cs.flatten(design.spec).entity(entity_id)
+            assert flat is not None
+            series = {
+                uses[c.name]: design.series[
+                    [
+                        cs.demand_id(flat, f)
+                        for f in flat.consumptions
+                        if f.profile == c.profile and str(f.carrier) == "heat_lt"
+                    ]
+                ].sum(axis=1)
+                for c in heat
+            }
+            for fuel, mwh in fuels.items():
+                load = sum(
+                    series[use] * (mwh * part / totals[use])
+                    for use, part in _heat_uses(a, sector, fuel).items()
+                )
+                capacities[entity_id, fuel] = _boiler_mw(a, float(load.max()))
+    return capacities
 
-    Each cell has one existing boiler per fuel, sized to the peak of its circuit times
+
+def _boiler_mw(a: dict[str, Any], peak: float) -> float:
+    """Peak times ``margen_calderas_existentes``, rounded up to kW."""
+    return math.ceil(peak * a["margen_calderas_existentes"] * 1000) / 1000
+
+
+def design_current(design: Design) -> dict[tuple[str, str], float]:
+    """Today's system; returns the boiler capacities {(entity, fuel): MW} for R4.
+
+    Each subtype has its managed existing boiler, sized to the peak of its demand times
     ``margen_calderas_existentes`` (rounded up to kW). Fuel supplies are common.
     """
     a = design.a
     design.grid(cs.COMMON_ELECTRICITY_BUS, export=False)
     keys = _fuel_keys(a)
-    fuel_buses: dict[str, str] = {}
-
-    def fuel_bus(fuel: str) -> str:
-        if fuel not in fuel_buses:
-            fuel_buses[fuel] = design.bus(f"bus_{fuel}", a["suministros"][fuel]["nombre"])
-            design.fuel(f"suministro_{fuel}", fuel, fuel_buses[fuel])
-        return fuel_buses[fuel]
-
-    capacities: dict[tuple[str, str], float] = {}
-    for sector in SECTOR_NAMES:
-        for entity_id in design.cells(sector):
-            entity = design.spec.entity(entity_id)
-            assert entity is not None
-            circuits = [c for c in entity.consumptions if str(c.carrier) == "heat_lt"]
-            for circuit in dict.fromkeys(c.circuit for c in circuits if c.circuit):
-                fuel = keys[circuit]
-                peak = design.heat_peak(entity_id, circuit)
-                mw = math.ceil(peak * a["margen_calderas_existentes"] * 1000) / 1000
-                capacities[entity_id, fuel] = mw
-                heat = design.demand_bus(
-                    entity_id, next(c.id for c in circuits if c.circuit == circuit)
-                )
-                block = f"caldera_{entity_id}_{fuel}"
-                design.existing_boiler(block, fuel, fuel_bus(fuel), heat, mw, entity=entity_id)
+    for fuel in dict.fromkeys(f for s in SECTOR_NAMES for f in a["demanda_actual"]["calor"][s]):
+        bus = design.bus(f"bus_{fuel}", a["suministros"][fuel]["nombre"])
+        design.fuel(f"suministro_{fuel}", fuel, bus)
 
     transport = design.cells("transporte")
     by_fuel: dict[str, list[str]] = {}
@@ -490,6 +539,28 @@ def design_current(design: Design) -> dict[tuple[str, str], float]:
     for fuel, buses in by_fuel.items():
         bus = design.merge(buses, a["suministros"][fuel]["nombre"])
         design.fuel(f"suministro_{fuel}", fuel, bus)
+    capacities = _circuit_capacities(design)
+
+    # With the fuel buses in the diagram, saving the consumptions again connects the managed
+    # boilers and fixes their power with the margin of the assumptions.
+    api.save_diagram(design.scenario, design.d)
+    raw = current_consumptions(a)
+    flat = cs.flatten(design.spec)
+    for item in raw["entities"]:
+        for subtype in item.get("subtypes", []):
+            entity = flat.entity(item["id"])
+            assert entity is not None
+            columns = [
+                cs.demand_id(entity, c)
+                for c in entity.consumptions
+                if c.circuit == subtype["name"] and str(c.carrier) == "heat_lt"
+            ]
+            peak = float(design.series[columns].sum(axis=1).max())
+            subtype["existing_power"] = f"{_boiler_mw(a, peak)} MW"
+    problems = api.apply_consumptions(design.scenario, raw)
+    if problems:
+        raise RuntimeError(f"{design.scenario.stem}: {problems}")
+    design.d = api.load_diagram(design.scenario)
     return capacities
 
 
@@ -684,9 +755,15 @@ def analytic_current_co2(a: dict[str, Any]) -> float:
     d = a["demanda_actual"]
     ef = {k: v["emisiones"] for k, v in a["suministros"].items()}
     total = sum(d["electricidad"].values()) * a["series"]["factor_emision_red"]
-    for fuels in d["calor"].values():
-        for fuel, mwh in fuels.items():
-            total += mwh / a["calderas_existentes"][fuel]["rendimiento"] * ef[fuel]
+    # every building of a type uses the same heat; its fuel is the one of its subtype
+    for sector in SECTOR_NAMES:
+        fuels = d["calor"][sector]
+        for key, share in type_shares(a, sector).items():
+            n = int(a["tipos_edificio"][key]["edificios"])
+            per_building = sum(fuels.values()) * share / n
+            for fuel, units in allot_buildings(n, fuels).items():
+                efficiency = a["calderas_existentes"][fuel]["rendimiento"]
+                total += per_building * units / efficiency * ef[fuel]
     total += sum(t["MWh"] * ef[t["combustible"]] for t in d["transporte"].values())
     return float(total)
 

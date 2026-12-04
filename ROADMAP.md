@@ -131,7 +131,7 @@ Pendiente de este bloque:
 - Con una sola entidad, el bus eléctrico común pertenece a esa entidad y la red genera un enlace entidad → común.
 - Conexiones por niveles: el lienzo se verificó en Chrome sin interfaz sobre una página estática; falta comprobar en un navegador real el flujo de Streamlit (navegación entre niveles, foco para Esc tras el rerun, primera entrada en una celda y diálogos).
 - Enfoque B (autoconsumo y compra por tipo de edificio), si se necesita.
-- Subtipos (ADR 0013): demanda propia por edificio en cada subtipo; convertir los circuitos de Gorbeialdea en subtipos; filas por subtipo en la tabla de consumos; conservar los casos de variabilidad de la caldera gestionada al renombrar un subtipo; aviso al apagar «Dividir en subtipos» y mensaje claro cuando `parse_spec` rechaza el guardado; verificar en un navegador real el bloqueo de conexiones de bloques gestionados.
+- Subtipos (ADR 0013): demanda propia por edificio en cada subtipo; datos reales de edificios por combustible en Gorbeialdea (hoy, reparto proporcional al consumo); filas por subtipo en la tabla de consumos; conservar los casos de variabilidad de la caldera gestionada al renombrar un subtipo; aviso al apagar «Dividir en subtipos» y mensaje claro cuando `parse_spec` rechaza el guardado; verificar en un navegador real el bloqueo de conexiones de bloques gestionados.
 
 ## Fase 6+ — Post-MVP (orden por decidir)
 

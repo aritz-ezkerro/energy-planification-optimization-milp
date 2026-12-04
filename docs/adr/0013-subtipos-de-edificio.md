@@ -32,7 +32,7 @@ Decisiones concretas:
 ## Consecuencias
 
 - El optimizador decide por subtipo qué sustituir: una bomba de calor añadida a un subtipo solo abastece su bus (los buses de dos subtipos no están unidos). Lo comprueba `tests/integration/test_subtypes_end_to_end.py` (48 h, 10 edificios 6/4, todas las V-*).
-- No hay cambios en la formulación, el compilador ni el formato de ejecución. Los proyectos sin subtipos, y los que tienen circuitos escritos a mano (como Gorbeialdea), se abren y se ejecutan igual.
+- No hay cambios en la formulación, el compilador ni el formato de ejecución. Los proyectos sin subtipos, y los que tienen circuitos escritos a mano, se abren y se ejecutan igual.
 - Para quien lee los consumos, la regla es una: la vista aplanada. Leen la especificación con subtipos el editor de Consumos, la sincronía de calderas, la copia `entities.json` y las funciones de celdas de `api` que necesitan los subtipos (`design_cells`, `cell_port_options`, `add_cell_block`, `update_cell_block`), que la aplanan dentro para buses y demandas.
 - Renombrar un subtipo lleva consigo la etiqueta `subtype` de sus equipos (`Renames.subtypes` en `cells.retag_blocks`); cambiar el subtipo de un equipo en el panel lateral de Diseño mueve su puerto de calor al bus del nuevo subtipo (`api.update_cell_block`).
 - Solo las calderas gestionadas tienen fijas sus conexiones en Diseño (`fixed` en la vista del lienzo); las demandas generadas siguen sin poder borrarse allí pero se pueden reconectar, como antes de los subtipos.
@@ -40,7 +40,7 @@ Decisiones concretas:
 ## Pendientes
 
 - **Subtipos con demanda propia por edificio:** hoy todos comparten la demanda por edificio del tipo; queda para una ampliación.
-- **Gorbeialdea sin convertir:** el ejemplo sigue con circuitos escritos a mano; no se migra a subtipos automáticamente.
+- **Gorbeialdea:** solo el escenario «actual» usa subtipos (desde 2026-12-04, generado por `examples/gorbeialdea/build_project.py`); un proyecto con circuitos escritos a mano no se migra automáticamente.
 - `consumption_table` (tabla de consumos del escenario) no tiene filas por subtipo.
 - **Renombrar un subtipo** (o su tipo) cambia el id de su caldera gestionada: sus casos de variabilidad se pierden en lugar de renombrarse.
 - **Activar «Dividir en subtipos» en una celda ya diseñada** deja sus equipos de todo el tipo en el bus anterior (Consumos avisa de que hay que reconectarlos al bus de cada subtipo en Diseño); desactivarlo deja buses y etiquetas `subtype` huérfanos. Además, añadir subtipos descarta sin aviso los casos de variabilidad de componentes de las demandas de calor que se reparten.
@@ -48,5 +48,5 @@ Decisiones concretas:
 - La garantía de «un tipo sin subtipos da los mismos ids» descansa en un test de regresión (`test_spec_without_subtypes_produces_same_ids_as_before`); cualquier cambio en `flatten` o en los ids de circuito debe mantenerlo.
 - Las demandas gestionadas siguen mostrando «Guardar bloque» en el panel lateral de Diseño; un puerto de calor dejado en «Conectar después» al añadir a un subtipo se conecta igualmente al bus del subtipo.
 - Los cambios del lienzo (bloqueo de conexiones de las calderas gestionadas en `flow_editor.js`, bandera `fixed`) no tienen tests automáticos. Verificado en Chrome sin interfaz sobre la app (2026-12-04, copia de Gorbeialdea): tabla de subtipos y bloqueo por suma de edificios, calderas gestionadas sin puertos ni borrado, demandas con puerto, alta de equipo en un subtipo con máximo igual a la punta, cambio de subtipo desde el panel lateral y ejecución del escenario. Sin probar: gestos de arrastre sobre el lienzo.
-- Para activar subtipos en un tipo cuyos consumos de calor tienen `circuit` (Gorbeialdea) hay que quitar antes esos circuitos.
+- Para activar subtipos en un tipo cuyos consumos de calor tienen `circuit` hay que quitar antes esos circuitos. Gorbeialdea «actual» ya usa subtipos, con los edificios repartidos en proporción al consumo de cada combustible (SUPUESTO provisional).
 - Al cambiar un equipo de subtipo conserva el máximo con el que nació: no se recalcula con la punta del nuevo.

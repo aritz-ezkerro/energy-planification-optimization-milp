@@ -22,16 +22,21 @@ Todos los valores están en `supuestos.yaml`, con su fuente; las series horarias
   hotel y salud; industria: industrial), con su número de edificios y sus m² de cubierta
   (`tipos_edificio`). El transporte son dos celdas, «Ligero» y «Pesado». Los edificios NC (3159)
   y Desconocido (2) quedan fuera.
-- **Calderas existentes:** suman 53,41 MW en lugar de 54,98 MW porque cada tipo de edificio tiene ahora sus propias curvas (el ACS de servicios usa `oficina_acs` en vez de `hotel_acs`). El reparto de la demanda de cada sector por los m² de cubierta es un SUPUESTO declarado.
+- **Calderas existentes en R4:** suman 53,41 MW en lugar de 54,98 MW porque cada tipo de edificio tiene ahora sus propias curvas (el ACS de servicios usa `oficina_acs` en vez de `hotel_acs`). El reparto de la demanda de cada sector por los m² de cubierta es un SUPUESTO declarado.
 - **Reparto del consumo:** la demanda de cada sector (por vector y combustible) se reparte entre
   sus tipos en proporción a los m² de cubierta; el consumo de cada celda se escribe por edificio
   y se multiplica por el número de edificios. Las cifras por sector no cambian.
 - **Curvas:** cada tipo usa sus perfiles de electricidad, calefacción y ACS; comercio usa los de
   oficina, y residencia y salud los de hotel; la industria, su perfil único. El calor se reparte
   entre calefacción y ACS (doméstico 75/25, servicios 80/20) y la leña es solo calefacción.
-- **Actual:** en cada celda, un circuito de calor por combustible con su caldera existente
-  (1,2 veces la punta del circuito), sin inversión. Los suministros de combustible son comunes.
-  El transporte es energía final sobre su combustible.
+- **Actual:** cada tipo de edificio se divide en subtipos por combustible de calefacción, cada
+  uno con su bus de calor y su caldera existente (1,2 veces la punta del subtipo), sin
+  inversión. **SUPUESTO provisional:** los edificios de cada tipo se reparten en proporción al
+  consumo de calor de cada combustible en su sector (restos mayores), y todos los edificios del
+  tipo consumen lo mismo. En «Hotel» y «Salud», con muy pocos edificios, el GLP se queda sin
+  ninguno; por eso las emisiones actuales son 87 227 t/a (87 255 con el reparto exacto por
+  combustible). Los suministros de combustible son comunes. El transporte es energía final
+  sobre su combustible.
 - **2050** (CO₂ a 200 EUR/t, sin objetivo ni tope de emisiones). Equipos de celda: calderas,
   bombas de calor, resistencia industrial y FV de cubierta. Comunes: FV en suelo, eólica y
   minieólica, baterías, red, suministros y biogás.

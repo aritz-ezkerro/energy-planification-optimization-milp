@@ -10,6 +10,14 @@ from milp_energy import api
 
 SCRIPT = Path(__file__).resolve().parents[2] / "examples" / "gorbeialdea" / "build_project.py"
 SCENARIOS = ["actual", "r1", "r2", "r3", "r4"]
+CURRENT_CO2 = 87227.2
+
+
+def test_allot_buildings_keeps_the_total_and_drops_empty_fuels() -> None:
+    allot = _script().allot_buildings
+    assert allot(10, {"a": 60.0, "b": 40.0}) == {"a": 6, "b": 4}
+    assert allot(3, {"a": 776.0, "b": 187.0, "c": 50.0}) == {"a": 2, "b": 1}
+    assert sum(allot(13, {"a": 745.0, "b": 180.0, "c": 48.0}).values()) == 13
 
 
 def _script() -> ModuleType:
@@ -24,6 +32,24 @@ def _totals(root: Path, scenario: str) -> dict[str, float]:
     """Annual MWh by carrier from the consumptions of a scenario."""
     table = api.consumption_table(api.load_consumptions(api.scenario_file(root, scenario)))
     return {str(k): float(v) for k, v in table.groupby("carrier")["annual_total_MWh"].sum().items()}
+
+
+def _check_current_subtypes(root: Path) -> None:
+    # today: every type is split into subtypes by fuel, in proportion to the heat of each
+    spec = api.load_consumptions(api.scenario_file(root, "actual"))
+    types = {e.id: e for e in spec.entities if e.subtypes}
+    assert types["unifamiliar"].units == 3880 and types["industrial"].units == 1050
+    for entity in types.values():
+        assert sum(s.units for s in entity.subtypes) == entity.units
+        assert all(s.heating and s.fuel_bus and s.existing_power for s in entity.subtypes)
+        assert not any(c.circuit for c in entity.consumptions if str(c.carrier) == "heat_lt")
+    domestic = {s.name: s.units for s in types["unifamiliar"].subtypes}
+    assert domestic["Gas natural"] == round(3880 * 4573 / (4573 + 13575 + 11110 + 2642))
+    assert [s.name for s in types["industrial"].subtypes] == ["Gas natural"]
+    actual_components = api.load_scenario_raw(api.scenario_file(root, "actual"))["components"]
+    boilers = {c["id"]: c for c in actual_components if c["type"] == "boiler"}
+    assert len(boilers) == sum(len(e.subtypes) for e in types.values())
+    assert boilers["caldera_unifamiliar_gasoleo_c"]["input"] == "bus_gasoleo_c"
 
 
 @pytest.mark.slow
@@ -63,17 +89,7 @@ def test_build_gorbeialdea(tmp_path: Path) -> None:
     assert "existing" in components["caldera_industrial_gas_natural"]["capacity"]
     assert r4["constraints"]["min_self_sufficiency"] == 0.4
 
-    table = api.consumption_table(api.load_consumptions(api.scenario_file(root, "actual")))
-    heat = (
-        table[table["carrier"] == "heat_lt"]
-        .groupby(["sector", "circuit"])["annual_total_MWh"]
-        .sum()
-    )
-    assert heat["domestico", "Gas natural"] == pytest.approx(4573, rel=1e-5)
-    assert heat["servicios", "Gasóleo C"] == pytest.approx(5817, rel=1e-5)
-    assert heat["industria", "Gas natural"] == pytest.approx(54283, rel=1e-5)
-    units = table.drop_duplicates("entity_id").set_index("entity_id")["units"]
-    assert units["unifamiliar"] == 3880 and units["industrial"] == 1050
+    _check_current_subtypes(root)
     for sid in ("r1", "r4"):
         comps = api.load_scenario_raw(api.scenario_file(root, sid))["components"]
         roof = [c for c in comps if c.get("technology") == "pv_rooftop"]
@@ -87,7 +103,7 @@ def test_build_gorbeialdea(tmp_path: Path) -> None:
         if comp["type"] in ("storage", "grid_import", "grid_export", "commodity", "chp"):
             assert "entity" not in comp, cid
     assert _script().analytic_current_co2(_script().load_assumptions()) == pytest.approx(
-        87255, abs=1
+        CURRENT_CO2, abs=1
     )
     with pytest.raises(FileExistsError):
         _script().build(tmp_path)
@@ -96,8 +112,8 @@ def test_build_gorbeialdea(tmp_path: Path) -> None:
 @pytest.mark.solver
 @pytest.mark.slow
 def test_gorbeialdea_current_emissions(tmp_path: Path) -> None:
-    """Today's scenario emits the same as before the split by building type."""
+    """Today's scenario emits what its subtypes imply: every demand has a single supply."""
     root = _script().build(tmp_path)
     summary = api.run_scenario(api.scenario_file(root, "actual"))
     assert str(summary.status) == "succeeded", summary.message
-    assert summary.kpis["K-CO2"]["annualised_t_per_a"] == pytest.approx(87255, rel=1e-3)
+    assert summary.kpis["K-CO2"]["annualised_t_per_a"] == pytest.approx(CURRENT_CO2, rel=1e-3)

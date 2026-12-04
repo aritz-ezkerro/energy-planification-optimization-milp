@@ -6,37 +6,37 @@ columns:
     unit_internal: EUR/MWh
     unit_source: EUR/kWh
     source: REE y factores de capacidad (examples/gorbeialdea/datos)
-    imported_at: '2026-12-01'
+    imported_at: '2026-12-04'
     filled: null
   price_export:
     unit_internal: EUR/MWh
     unit_source: EUR/kWh
     source: REE y factores de capacidad (examples/gorbeialdea/datos)
-    imported_at: '2026-12-01'
+    imported_at: '2026-12-04'
     filled: null
   ef_grid:
     unit_internal: t/MWh
     unit_source: t/MWh
     source: REE y factores de capacidad (examples/gorbeialdea/datos)
-    imported_at: '2026-12-01'
+    imported_at: '2026-12-04'
     filled: null
   pv_cf:
     unit_internal: '-'
     unit_source: '-'
     source: REE y factores de capacidad (examples/gorbeialdea/datos)
-    imported_at: '2026-12-01'
+    imported_at: '2026-12-04'
     filled: null
   wind_cf:
     unit_internal: '-'
     unit_source: '-'
     source: REE y factores de capacidad (examples/gorbeialdea/datos)
-    imported_at: '2026-12-01'
+    imported_at: '2026-12-04'
     filled: null
   wind_small_cf:
     unit_internal: '-'
     unit_source: '-'
     source: REE y factores de capacidad (examples/gorbeialdea/datos)
-    imported_at: '2026-12-01'
+    imported_at: '2026-12-04'
     filled: null
   dem_unifamiliar_electricidad:
     unit_internal: MW
@@ -50,19 +50,7 @@ columns:
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_unifamiliar_acs_gas_natural:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
   dem_unifamiliar_calefaccion_gasoleo_c:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
-  dem_unifamiliar_acs_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
@@ -74,13 +62,31 @@ columns:
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
+  dem_unifamiliar_calefaccion_lena:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_unifamiliar_acs_gas_natural:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_unifamiliar_acs_gasoleo_c:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
   dem_unifamiliar_acs_glp:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_unifamiliar_calefaccion_lena:
+  dem_unifamiliar_acs_lena:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
@@ -98,19 +104,7 @@ columns:
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_multifamiliar_acs_gas_natural:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
   dem_multifamiliar_calefaccion_gasoleo_c:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
-  dem_multifamiliar_acs_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
@@ -122,13 +116,31 @@ columns:
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
+  dem_multifamiliar_calefaccion_lena:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_multifamiliar_acs_gas_natural:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_multifamiliar_acs_gasoleo_c:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
   dem_multifamiliar_acs_glp:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_multifamiliar_calefaccion_lena:
+  dem_multifamiliar_acs_lena:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
@@ -146,25 +158,25 @@ columns:
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_oficina_acs_gas_natural:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
   dem_oficina_calefaccion_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_oficina_acs_gasoleo_c:
+  dem_oficina_calefaccion_glp:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_oficina_calefaccion_glp:
+  dem_oficina_acs_gas_natural:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_oficina_acs_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
@@ -188,25 +200,25 @@ columns:
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_docencia_acs_gas_natural:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
   dem_docencia_calefaccion_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_docencia_acs_gasoleo_c:
+  dem_docencia_calefaccion_glp:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_docencia_calefaccion_glp:
+  dem_docencia_acs_gas_natural:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_docencia_acs_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
@@ -230,25 +242,25 @@ columns:
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_restaurante_acs_gas_natural:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
   dem_restaurante_calefaccion_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_restaurante_acs_gasoleo_c:
+  dem_restaurante_calefaccion_glp:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_restaurante_calefaccion_glp:
+  dem_restaurante_acs_gas_natural:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_restaurante_acs_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
@@ -272,25 +284,25 @@ columns:
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_residencia_acs_gas_natural:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
   dem_residencia_calefaccion_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_residencia_acs_gasoleo_c:
+  dem_residencia_calefaccion_glp:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_residencia_calefaccion_glp:
+  dem_residencia_acs_gas_natural:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_residencia_acs_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
@@ -314,25 +326,25 @@ columns:
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_comercio_acs_gas_natural:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
   dem_comercio_calefaccion_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_comercio_acs_gasoleo_c:
+  dem_comercio_calefaccion_glp:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_comercio_calefaccion_glp:
+  dem_comercio_acs_gas_natural:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
+  dem_comercio_acs_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
@@ -356,31 +368,19 @@ columns:
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_hotel_acs_gas_natural:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
   dem_hotel_calefaccion_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
+  dem_hotel_acs_gas_natural:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
   dem_hotel_acs_gasoleo_c:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
-  dem_hotel_calefaccion_glp:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
-  dem_hotel_acs_glp:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
@@ -398,31 +398,19 @@ columns:
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
-  dem_salud_acs_gas_natural:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
   dem_salud_calefaccion_gasoleo_c:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
     imported_at: ''
     filled: null
+  dem_salud_acs_gas_natural:
+    unit_internal: MW
+    unit_source: MW
+    source: 'Consumos: consumo anual x unidades x perfil normalizado'
+    imported_at: ''
+    filled: null
   dem_salud_acs_gasoleo_c:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
-  dem_salud_calefaccion_glp:
-    unit_internal: MW
-    unit_source: MW
-    source: 'Consumos: consumo anual x unidades x perfil normalizado'
-    imported_at: ''
-    filled: null
-  dem_salud_acs_glp:
     unit_internal: MW
     unit_source: MW
     source: 'Consumos: consumo anual x unidades x perfil normalizado'
