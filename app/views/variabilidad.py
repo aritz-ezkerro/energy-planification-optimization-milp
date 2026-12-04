@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import derived_ui
 import streamlit as st
+from style import empty_state, how_it_works
 from ui_state import (
     PAGE_FILES,
+    is_dark,
     nav_footer,
     page_header,
     require_project,
@@ -24,7 +26,7 @@ page_header("variabilidad", "Análisis de sensibilidad: un parámetro cada vez (
 require_step("variabilidad")
 path, entry = require_scenario(project)
 step_banner(steps()["variabilidad"])
-st.markdown(
+how_it_works(
     "¿Cómo cambiaría la solución si un supuesto fuera distinto? Elige **un parámetro** y un "
     "**porcentaje** de cambio: se crea un caso con ese único cambio sobre el escenario, se "
     "optimiza por separado y sus resultados aparecen en «Resultados › Variabilidad». Cada caso "
@@ -62,10 +64,10 @@ with st.form("new-case"):
 
 st.subheader("Casos de variabilidad")
 if not cases:
-    st.caption("Sin casos todavía: este paso es opcional.")
+    empty_state("empty_cases", "Sin casos todavía", "Este paso es opcional.", dark=is_dark())
 runs = {r.variant: r for r in reversed(api.variability_runs(project, entry.id))}
 for view in cases:
-    with st.container(border=True):
+    with st.container(border=True, key=f"card-{view.name}"):
         left, right = st.columns([4, 1], vertical_alignment="center")
         last = runs.get(view.name)
         left.markdown(f"**{view.title}**")

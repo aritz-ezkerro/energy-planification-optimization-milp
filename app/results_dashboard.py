@@ -43,8 +43,11 @@ _CSS = f"""
   padding: 0; }}
 .mr-context {{ font-size: .85rem; }}
 .mr-cards {{ display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .75rem; }}
-.mr-box {{ border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+.mr-box {{ border: 1px solid light-dark(#D5DEE5, #2C3F4F); background: light-dark(#fff, #16242F);
+  box-shadow: 0 1px 2px rgb(22 50 71 / 7%), 0 4px 14px rgb(22 50 71 / 7%);
   border-radius: .75rem; padding: 1rem 1.1rem; min-width: 0; }}
+.mr-cards > :first-child {{ border-top: 4px solid {TURQUOISE};
+  background: light-dark(#F0F8F6, #14302F); }}
 .mr-value {{ font-size: clamp(1.7rem, 3.4cqi, 2.4rem); font-weight: 700; line-height: 1.15;
   margin: .5rem 0 .35rem; white-space: nowrap; }}
 .mr-value small {{ font-size: .9rem; font-weight: 500; margin-left: .3rem; }}
@@ -61,8 +64,9 @@ _CSS = f"""
 .mr-new {{ font-size: .8rem; margin-left: .5rem; }}
 .mr-track {{ display: flex; gap: 2px; height: .55rem; margin-top: .3rem; }}
 .mr-track i {{ display: block; min-width: 2px; border-radius: 2px; }}
-.mr-existing {{ background: color-mix(in srgb, {TURQUOISE} 35%, transparent); }}
-.mr-added {{ background: {TURQUOISE}; }}
+.mr-existing {{ background: light-dark(#D8E3EA, #25394A);
+  box-shadow: inset 0 0 0 1.5px light-dark(#54708A, #8FA7BA); }}
+.mr-added {{ background: light-dark(#0E7C66, #48C9B0); }}
 .mr-legend {{ display: flex; gap: 1rem; font-size: .8rem; flex-wrap: wrap; }}
 .mr-swatch {{ display: inline-block; width: .7rem; height: .7rem; border-radius: 2px;
   margin-right: .4rem; flex: none; }}

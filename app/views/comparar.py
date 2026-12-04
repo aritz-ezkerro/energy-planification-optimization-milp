@@ -11,6 +11,7 @@ import pandas as pd
 import streamlit as st
 from cells_view import power_text
 from results_dashboard import comparison_html
+from style import empty_state, how_it_works
 from ui_state import (
     fmt,
     is_dark,
@@ -171,14 +172,19 @@ project = require_project()
 page_header("comparar", "Escenarios simulados del proyecto, lado a lado.")
 require_step("comparar")
 dark = is_dark()
-st.markdown(
+how_it_works(
     "Compara los escenarios simulados del proyecto sin abrir sus resultados uno a uno. Solo "
     "aparecen ejecuciones completadas y válidas; por defecto, la última de cada escenario."
 )
 
 records = [r for r in api.list_runs(project, limit=500) if str(r.status) in WITH_RESULTS]
 if not records:
-    st.info("Todavía no hay ejecuciones válidas. Lanza alguna en la página «Ejecutar».")
+    empty_state(
+        "empty_compare",
+        "Todavía no hay nada que comparar",
+        "No hay ejecuciones válidas. Lanza alguna en la página «Ejecutar».",
+        dark=is_dark(),
+    )
     st.stop()
 entries = api.list_scenario_entries(project)
 titles = {e.id: e.title for e in entries}

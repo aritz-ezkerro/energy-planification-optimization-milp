@@ -38,6 +38,7 @@ from forms import digest, put, show, show_save_message
 from quantity import number_input, quantity_input, split
 from sections import catalog as catalog_section
 from sections import series as series_section
+from style import how_it_works, illustration
 from ui_state import (
     is_dark,
     nav_footer,
@@ -146,7 +147,7 @@ require_step("diseno")
 path, entry = require_scenario(project)
 dark = is_dark()
 step_banner(steps()["diseno"])
-st.markdown(
+how_it_works(
     "En **Conexiones**, cada cuadrado es una celda: un tipo de edificio o lo común y externo. "
     "**Haz clic en una celda para entrar**, añadir sus equipos y conectarlos a los buses de cada "
     "vector; **arrastra un bus sobre otro del mismo vector** para que compartan un sistema de "
@@ -1018,17 +1019,19 @@ def edit_level(
     if st.session_state.get(SELECTED_KEY) not in ids:
         st.session_state[SELECTED_KEY] = None  # selected in another level, or deleted
     selected = st.session_state.get(SELECTED_KEY)
-    st.caption(
-        "Arrastra tecnologías de la paleta al lienzo y colócalas donde quieras; conéctalas "
-        "arrastrando desde un puerto (su forma y color indican el vector) y pulsa Supr para "
-        "borrar (se pide confirmación). Los consumos vienen del paso «Consumos». La posición "
-        "de los bloques se recuerda en este navegador."
-        + (
-            " Las píldoras del borde son las conexiones con otras celdas: haz clic en una para "
-            "ir a esa celda, o pulsa Esc para volver."
-            if scope is not None
-            else ""
-        )
+    gestures(
+        (
+            "help_connect",
+            "Arrastra tecnologías de la paleta al lienzo y conéctalas **arrastrando desde un "
+            "puerto** (su forma y color indican el vector). Supr borra, con confirmación. Los "
+            "consumos vienen del paso «Consumos»."
+            + (
+                " Las píldoras del borde son conexiones con otras celdas: clic para ir, Esc "
+                "para volver."
+                if scope is not None
+                else ""
+            ),
+        ),
     )
     groups = [b.id for b in diagram.column("bus") if b.id in ids and api.dg.is_group(diagram, b.id)]
     if groups:
@@ -1081,15 +1084,30 @@ def edit_level(
         block_form(diagram, str(st.session_state[SELECTED_KEY]))
 
 
+def gestures(*items: tuple[str, str]) -> None:
+    """«Cómo se usa» the canvas: one picture and one sentence per gesture."""
+    with st.popover("Cómo se usa el lienzo", icon=":material/touch_app:"):
+        for picture, text in items:
+            illustration(picture, dark=dark)
+            st.markdown(text)
+
+
 def top_level(
     diagram: api.Diagram, report: api.DiagramReport, cells: list[api.Cell], owners: dict[str, str]
 ) -> None:
     """The cells: navigate into one, and join or split heat networks between them."""
-    st.caption(
-        "Cada cuadrado es una celda: un tipo de edificio, en la columna de su sector, o «Comunes "
-        "y externos» (red, combustibles y equipos compartidos). Las líneas son los vectores que "
-        "comparten. **Haz clic en una celda** para ver y editar sus equipos. El número de "
-        "edificios y la cubierta se cambian en «Consumos»."
+    gestures(
+        (
+            "help_open_cell",
+            "Cada cuadrado es una celda: un tipo de edificio, en la columna de su sector, o "
+            "«Comunes y externos». **Haz clic en una celda** para ver y editar sus equipos. El "
+            "número de edificios y la cubierta se cambian en «Consumos».",
+        ),
+        (
+            "help_merge",
+            "Las líneas son los vectores que comparten. **Arrastra un bus sobre otro del mismo "
+            "vector** para agruparlos; clic derecho sobre la agrupación para disolverla.",
+        ),
     )
     labels = {block_id: viz.block_label(diagram, block_id) for block_id in report.blocks}
     view = viz.cells_view(

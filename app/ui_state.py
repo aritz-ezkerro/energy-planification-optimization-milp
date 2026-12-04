@@ -13,6 +13,7 @@ from typing import Any
 
 import streamlit as st
 from branding import symbol
+from style import brand
 
 from milp_energy import api
 
@@ -393,6 +394,7 @@ def sidebar(pages: dict[str, Any]) -> None:
         logo = symbol("dark" if is_dark() else "light")
         if logo.is_file():
             st.logo(str(logo), size="large")
+        brand()
         st.page_link(pages["proyectos"], label="Mis proyectos", icon=":material/folder:")
         if project is None:
             st.caption("Abre o crea un proyecto para ver sus pasos.")

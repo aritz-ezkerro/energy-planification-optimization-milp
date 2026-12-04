@@ -11,6 +11,7 @@ import streamlit as st
 import yaml
 from forms import digest, put, show_save_message
 from quantity import quantity_input
+from style import how_it_works
 from ui_state import (
     nav_footer,
     page_header,
@@ -54,7 +55,7 @@ def percent_value(value: Any) -> float | None:
         return None
 
 
-st.markdown(
+how_it_works(
     "Detalles propios de este escenario que lo definen antes de recoger los consumos y diseñar "
     "el sistema. No limitan la solución: las restricciones se fijan después del diseño."
 )

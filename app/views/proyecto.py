@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import streamlit as st
+from style import how_it_works
 from ui_state import nav_footer, page_header, require_project, step_banner, steps
 
 from milp_energy import api
@@ -14,8 +15,8 @@ page_header("proyecto", "Configuración general, común a todos los escenarios."
 step_banner(steps()["proyecto"])
 settings = api.read_settings(project)
 
-st.markdown(
-    ":material/share: Estos parámetros son **comunes a todos los escenarios** del proyecto. "
+how_it_works(
+    "Estos parámetros son **comunes a todos los escenarios** del proyecto. "
     "Cada escenario define después sus consumos, su sistema energético y sus restricciones."
 )
 with st.form("project-settings"):

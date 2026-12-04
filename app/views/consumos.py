@@ -18,6 +18,7 @@ from forms import digest
 from quantity import UNITS as QUANTITY_UNITS
 from quantity import split as split_quantity
 from quantity import unit_label
+from style import how_it_works
 from ui_state import (
     fmt,
     nav_footer,
@@ -46,12 +47,12 @@ SUBTYPE_SHOWN = SUBTYPE_COLUMNS[1:]
 POWER_UNITS = QUANTITY_UNITS["power"]
 
 project = require_project()
-page_header("consumos")
+page_header("consumos", "Qué demandan los edificios, antes de decidir cómo abastecerlos.")
 require_step("consumos")
 scenario, entry = require_scenario(project)
 api.ensure_consumptions(scenario)
 step_banner(steps()["consumos"])
-st.markdown(
+how_it_works(
     "Primero se recogen las demandas y después se diseña cómo abastecerlas. Agrupa en una "
     "**entidad** los edificios con los mismos consumos e indica su **sector** y cuántos "
     "edificios son. Cada consumo tiene un **vector**, un **consumo anual por edificio** y un "
@@ -605,7 +606,11 @@ def summary() -> None:
     by_carrier = table.groupby("carrier")["annual_total_MWh"].sum()
     cols = st.columns(max(1, len(by_carrier)))
     for col, (carrier, value) in zip(cols, by_carrier.items(), strict=True):
-        col.metric(f"Total {CARRIER_LABELS.get(str(carrier), carrier)}", fmt(value, "MWh/a"))
+        col.metric(
+            f"Total {CARRIER_LABELS.get(str(carrier), carrier)}",
+            fmt(value, "MWh/a"),
+            border=True,
+        )
 
 
 summary()

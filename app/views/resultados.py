@@ -9,11 +9,13 @@ import pandas as pd
 import streamlit as st
 from results_dashboard import header_html
 from run_view import block_names, render_run
+from style import empty_state
 from ui_state import (
     RUN_KEY,
     current_entry,
     current_project,
     fmt,
+    is_dark,
     load_run,
     nav_footer,
     require_project,
@@ -92,7 +94,12 @@ def run_label(record: api.RunRecord) -> str:
 
 if section == "Resultados del escenario":
     if not base_runs:
-        st.info("Todavía no hay ejecuciones terminadas de este escenario. Lánzala en «Ejecutar».")
+        empty_state(
+            "empty_results",
+            "Todavía no hay resultados",
+            "Este escenario no tiene ejecuciones terminadas. Lánzala en «Ejecutar».",
+            dark=is_dark(),
+        )
     else:
         ids = [r.run_id for r in base_runs]
         current = st.session_state.get(RUN_KEY)

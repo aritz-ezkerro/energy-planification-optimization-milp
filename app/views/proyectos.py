@@ -6,7 +6,8 @@ from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
-from ui_state import PAGE_FILES, PROJECTS_DIR, current_project, open_project
+from style import empty_state
+from ui_state import PAGE_FILES, PROJECTS_DIR, current_project, is_dark, open_project
 
 from milp_energy import api
 
@@ -42,9 +43,14 @@ def go(root: Path) -> None:
 with tab_open:
     summaries = api.project_summaries(PROJECTS_DIR)
     if not summaries:
-        st.caption("Todavía no hay proyectos. Crea uno nuevo o parte de uno de referencia.")
+        empty_state(
+            "empty_projects",
+            "Todavía no hay proyectos",
+            "Crea uno nuevo o parte de uno de referencia.",
+            dark=is_dark(),
+        )
     for summary in summaries:
-        with st.container(border=True):
+        with st.container(border=True, key=f"card-{summary.root.name}"):
             left, right = st.columns([4, 1], vertical_alignment="center")
             lifetime = f"{summary.lifetime:g} años" if summary.lifetime else "duración sin definir"
             description = summary.description or ""

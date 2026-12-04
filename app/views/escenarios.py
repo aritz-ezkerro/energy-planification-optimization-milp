@@ -4,7 +4,7 @@ obligatorio y sirve de referencia para comparar los escenarios futuros."""
 from __future__ import annotations
 
 import streamlit as st
-from branding import TURQUOISE
+from style import how_it_works
 from ui_state import (
     NEW_SCENARIO_KEY,
     RUN_KEY,
@@ -23,10 +23,10 @@ from ui_state import (
 from milp_energy import api
 
 project = require_project()
-page_header("escenarios")
+page_header("escenarios", "Alternativas del sistema que se comparan entre sí.")
 require_step("escenarios")
 step_banner(steps()["escenarios"])
-st.markdown(
+how_it_works(
     "Cada escenario es una configuración del sistema energético (consumos, tecnologías y "
     "restricciones) que comparte los parámetros generales del proyecto. El **escenario actual** "
     "representa el punto de partida y es la referencia de las comparaciones."
@@ -45,16 +45,13 @@ def show_new_form(visible: bool) -> None:
     st.session_state[NEW_SCENARIO_KEY] = visible
 
 
-# The card of the scenario being edited gets a thick frame besides its «En edición» badge:
-# the width, the icon and the text make it readable without relying on colour.
-st.html(f"<style>.st-key-scenario-active {{ border: 3px solid {TURQUOISE}; }}</style>")
-
 for entry in entries:
     runs = api.scenario_runs(project, entry.id, limit=200)
     last = runs[0] if runs else None
     editing = entry.id == active
-    with st.container(border=True, key="scenario-active" if editing else None):
+    with st.container(border=True, key="scenario-active" if editing else f"card-{entry.id}"):
         head, actions = st.columns([3, 2], vertical_alignment="center")
+        buttons = actions.container(horizontal=True, horizontal_alignment="right")
         badges = " :green-badge[:material/edit: En edición]" if editing else ""
         badges += " :blue-badge[Escenario actual · referencia]" if entry.is_reference else ""
         head.markdown(f"#### {entry.title}{badges}")
@@ -63,12 +60,12 @@ for entry in entries:
             + " · "
             + (f"última ejecución: {status_label(str(last.status))}" if last else "sin ejecutar")
         )
-        if not editing and actions.button(
+        if not editing and buttons.button(
             "Trabajar en este escenario", key=f"use-{entry.id}", icon=":material/edit:"
         ):
             select(entry.id)
             st.rerun()
-        with st.expander("Editar, duplicar o eliminar", icon=":material/tune:"):
+        with buttons.popover("Opciones", icon=":material/more_horiz:"):
             with st.form(f"meta-{entry.id}", border=False):
                 title = st.text_input("Nombre", entry.title)
                 description = st.text_area("Descripción", entry.description, height=68)

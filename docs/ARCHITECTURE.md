@@ -141,6 +141,8 @@ El nombre y la versión nunca forman parte de una imagen: se escriben como texto
 
 **Tema** (`.streamlit/config.toml`, razones en `docs/design/rediseno-ui/02-direccion-arte.md`): neutros derivados del azul marino en claro y oscuro, tipografía y radios propios. Las acciones (botones primarios, enlaces) usan `#0E7C66`, que con texto blanco da un contraste de 5,1:1; el turquesa de marca `#16A085` (3,3:1) queda como color gráfico.
 
+**Estilo común** (`app/style.py`): una única hoja de estilos (tarjetas, cabeceras, marca en la barra lateral), la explicación de cada paso en «Cómo funciona», las ayudas gráficas del lienzo y los estados vacíos con ilustración (`app/assets/illustrations/`, variante clara y oscura). Usa claves `st-key-*` y algunos `data-testid` internos de Streamlit, que conviene revisar al actualizarlo.
+
 ## 6. Puntos de extensión
 
 - **Nuevo tipo de componente:** modelo en `domain/components.py` + *builder* `_<tipo>` en `compiler/build.py` registrado en `_BUILDERS` + entrada en `MATH_FORMULATION.md` + caso de referencia. Ver la skill `add-component-type`.
