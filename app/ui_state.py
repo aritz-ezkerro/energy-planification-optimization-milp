@@ -309,8 +309,10 @@ def page_header(key: str, subtitle: str | None = None) -> None:
         st.caption(subtitle)
 
 
-def nav_footer(key: str, *, next_label: str | None = None) -> None:
-    """«Anterior» and «Siguiente» buttons; «Siguiente» needs this step to be done."""
+def nav_footer(key: str, *, next_label: str | None = None, unsaved: str | None = None) -> None:
+    """«Anterior» and «Siguiente» buttons; «Siguiente» needs this step to be done.
+
+    With ``unsaved`` (the reason shown) both are disabled: leaving would drop the edits."""
     index = FLOW.index(key)
     previous = FLOW[index - 1] if index > 0 else None
     following = FLOW[index + 1] if index + 1 < len(FLOW) else None
@@ -322,7 +324,12 @@ def nav_footer(key: str, *, next_label: str | None = None) -> None:
     if (
         previous is not None
         and previous != "inicio"
-        and left.button("Anterior", icon=":material/arrow_back:", key=f"nav-prev-{key}")
+        and left.button(
+            "Anterior",
+            icon=":material/arrow_back:",
+            key=f"nav-prev-{key}",
+            disabled=unsaved is not None,
+        )
     ):
         st.switch_page(PAGE_FILES[previous])
     if following is None:
@@ -340,6 +347,8 @@ def nav_footer(key: str, *, next_label: str | None = None) -> None:
     elif locked and target is not None:
         blocker = first_incomplete(following, states)
         reason = f"Completa antes «{blocker.label}»" if blocker else None
+    if unsaved is not None:
+        blocked, reason = True, unsaved
     with right.container(horizontal_alignment="right"):
         if st.button(
             label,

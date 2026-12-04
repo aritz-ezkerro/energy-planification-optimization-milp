@@ -527,7 +527,7 @@ CARRIER_LABELS = {
     "electricity": "electricidad",
     "heat_lt": "calor",
     "cold": "frío",
-    "natural_gas": "gas natural",
+    "natural_gas": "combustibles",
 }
 
 _SUFFIX = re.compile(r"_(\d+)$")

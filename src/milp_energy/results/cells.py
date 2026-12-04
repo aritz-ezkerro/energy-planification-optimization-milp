@@ -13,8 +13,70 @@ import pandas as pd
 
 from milp_energy.results import overview
 from milp_energy.scenarios import cells as cl
+from milp_energy.scenarios.diagram import CARRIER_LABELS
 
 _SUPPLY_TYPES = frozenset({"grid_import", "grid_export", "commodity"})
+
+#: Name of a component that has neither a description nor a technology.
+_UNNAMED = {
+    "grid_import": "Compra de la red",
+    "grid_export": "Venta a la red",
+    "commodity": "Suministro de combustible",
+    "renewable": "Renovable",
+    "heat_pump": "Bomba de calor",
+    "boiler": "Caldera",
+    "electric_heater": "Resistencia eléctrica",
+    "chiller": "Enfriadora",
+    "chp": "Cogeneración",
+    "storage": "Almacenamiento",
+    "demand": "Demanda",
+}
+
+
+def run_names(
+    scenario: Mapping[str, Any],
+    technologies: Mapping[str, Any],
+    labels: Mapping[str, str],
+) -> dict[str, str]:
+    """A unique readable name for every component and bus of a run, never an id.
+
+    ``scenario`` is the resolved one of the run, so a run keeps its names when the design
+    changes. A component shows its description, else ``labels`` (names of the current design),
+    else its technology, else its type. A bus shows ``labels``, else its vector and the first
+    demand it feeds. Repeated names are told apart with «(bus)» or a number.
+    """
+    names: dict[str, str] = {}
+    first_demand: dict[str, str] = {}
+    for component in scenario.get("components", []):
+        cid = str(component["id"])
+        names[cid] = str(
+            component.get("description")
+            or labels.get(cid)
+            or (technologies.get(cid) or {}).get("name")
+            or _UNNAMED.get(str(component["type"]), "Componente")
+        )
+        if component["type"] == "demand" and component.get("description"):
+            first_demand.setdefault(str(component.get("bus")), str(component["description"]))
+    buses: set[str] = set()
+    for bus in scenario.get("buses", []):
+        bid, carrier = str(bus["id"]), str(bus["carrier"])
+        buses.add(bid)
+        name = labels.get(bid)
+        if name is None:
+            name = f"Bus de {CARRIER_LABELS.get(carrier, carrier)}"
+            if bid in first_demand:
+                name += f" ({first_demand[bid]})"
+        names[bid] = name
+    component_names = {n for i, n in names.items() if i not in buses}
+    for bid in buses:
+        if names[bid] in component_names:
+            names[bid] += " (bus)"
+    seen: dict[str, int] = {}
+    for key, name in names.items():
+        seen[name] = seen.get(name, 0) + 1
+        if seen[name] > 1:
+            names[key] = f"{name} {seen[name]}"
+    return names
 
 
 def installed_sizes(

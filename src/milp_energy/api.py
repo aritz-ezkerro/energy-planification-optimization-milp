@@ -562,6 +562,16 @@ def run_cells(run: RunData) -> list[Cell]:
     )
 
 
+def run_names(run: RunData, labels: Mapping[str, str]) -> dict[str, str]:
+    """Readable name of every component and bus of ``run`` (``labels``: names of the current
+    design, used where the run has none of its own)."""
+    resolved = run.file(RESOLVED_SCENARIO)
+    data = (yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}) if resolved else {}
+    return results_cells.run_names(
+        data.get("scenario", {}), data.get("resolved_technologies") or {}, labels
+    )
+
+
 def compare_cells(project_root: Path, run_ids: list[str]) -> pd.DataFrame:
     """Installed equipment per cell of ``run_ids`` (runs without results are skipped)."""
     by_run: dict[str, list[Cell]] = {}

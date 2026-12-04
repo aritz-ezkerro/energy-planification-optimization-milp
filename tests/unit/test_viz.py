@@ -8,6 +8,7 @@ from milp_energy.compiler import SLACK_EXCESS_PREFIX, SLACK_SHORTAGE_PREFIX
 from milp_energy.scenarios import cells as cl
 from milp_energy.scenarios import diagram as dg
 from milp_energy.scenarios.cells import Cell, CellLine, CellLink
+from milp_energy.scenarios.consumptions import CARRIER_NAMES
 from milp_energy.scenarios.templates import template_scenario
 from milp_energy.viz import (
     CATEGORICAL,
@@ -144,19 +145,19 @@ def test_sankey_energy_storage_split_and_colours() -> None:
     labels = list(sankey.node.label)
     assert "battery (carga)" in labels and "battery (descarga)" in labels
     assert "battery" not in labels  # split: no loop el -> battery -> el
-    assert "el (electricity)" in labels and "déficit no físico (heat)" in labels
+    assert "el (electricidad)" in labels and "déficit no físico (heat)" in labels
     assert "idle" not in labels  # zero flows are dropped
     links = {
         (labels[s], labels[t]): v
         for s, t, v in zip(sankey.link.source, sankey.link.target, sankey.link.value, strict=True)
     }
     # 10 h x 3 MW x 1 h / weight 0.5 = 60 MWh/a
-    assert np.isclose(links[("grid", "el (electricity)")], 60.0)
-    assert np.isclose(links[("el (electricity)", "battery (carga)")], 20.0)
-    assert np.isclose(links[("battery (descarga)", "el (electricity)")], 18.0)
+    assert np.isclose(links[("grid", "el (electricidad)")], 60.0)
+    assert np.isclose(links[("el (electricidad)", "battery (carga)")], 20.0)
+    assert np.isclose(links[("battery (descarga)", "el (electricidad)")], 18.0)
     node_color = dict(zip(labels, sankey.node.color, strict=True))
-    assert node_color["el (electricity)"] == CATEGORICAL[0]
-    assert node_color["heat (heat_lt)"] == CATEGORICAL[1]
+    assert node_color["el (electricidad)"] == CATEGORICAL[0]
+    assert node_color["heat (calor)"] == CATEGORICAL[1]
     assert node_color["hp"] == OTHER_COLOR
     link_colors = set(sankey.link.color)
     assert len(link_colors) == 2 and all(c.startswith("rgba(") for c in link_colors)
@@ -348,3 +349,34 @@ def test_diagram_view_cell_level_labels_subtype_blocks() -> None:
     assert all("subtype" not in b for b in flat["blocks"])
     plain = diagram_view(diagram, scope="B", owners=owners)
     assert "subtype" not in next(b for b in plain["blocks"] if b["id"] == "heatpump")
+
+
+def test_figures_show_names_instead_of_ids() -> None:
+    names = {"grid": "Red eléctrica", "load": "Consumo", "el": "Bus de electricidad"}
+    fig = dispatch_figure(_flows(["load"]), "el", names=names)
+    assert {trace.name for trace in fig.data} == {"Red eléctrica", "Consumo"}
+    assert "Bus de electricidad" in fig.layout.title.text
+
+    storage = pd.DataFrame({"t": [0], "storage_id": ["bat"], "energy_MWh": [1.0]})
+    assert storage_figure(storage, names={"bat": "Batería"}).data[0].name == "Batería"
+
+    slack = pd.DataFrame({"t": [0], "bus": ["el"], "kind": ["shortage"], "value_MW": [1.0]})
+    assert slack_figure(slack, names=names).data[0].name == "Bus de electricidad · déficit"
+
+
+def test_sankey_names_and_height_grows_with_the_nodes() -> None:
+    names = {"el": "Electricidad común", "battery": "Batería", "heat": "Calor"}
+    buses = {"el": "electricity", "heat": "heat_lt"}
+    fig = sankey_figure(_sankey_flows(), buses=buses, storages=["battery"], names=names)
+    labels = list(fig.data[0].node.label)
+    assert "Electricidad común (electricidad)" in labels
+    assert "Batería (carga)" in labels
+    assert "déficit no físico (Calor)" in labels
+    many = sankey_figure(_flows([f"c{i}" for i in range(60)]), buses={"el": "electricity"})
+    assert many.layout.height > fig.layout.height
+
+
+def test_natural_gas_carrier_is_labelled_as_fuels() -> None:
+    # liquid and solid fuels use this vector too: «gas natural» would be false
+    assert dg.CARRIER_LABELS["natural_gas"] == "combustibles"
+    assert CARRIER_NAMES["natural_gas"] == "combustibles"

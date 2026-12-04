@@ -27,15 +27,15 @@ def week_start(container: Any, days: int, *, key: str) -> int:
 
 
 def block_names(scenario: Path) -> dict[str, str]:
-    """Display name of each component and bus of a scenario (ids stay out of sight)."""
+    """Names the current design gives to its components and buses; the ones it has no name
+    for are left out (``api.run_names`` completes them from each run)."""
     try:
         diagram = api.load_diagram(scenario)
     except (api.MilpEnergyError, OSError, ValueError):
         return {}
     names = {b.id: viz.block_label(diagram, b.id) for b in diagram.blocks}
-    taken = list(names.values())
-    # two blocks with the same name keep apart with their id
-    return {i: (f"{n} ({i})" if taken.count(n) > 1 else n) for i, n in names.items()}
+    # an id or a generic «Bus de <vector>» says less than what the run itself knows
+    return {i: n for i, n in names.items() if n != i and not n.startswith("Bus de ")}
 
 
 def flow_name(flow: object, names: dict[str, str]) -> object:
@@ -58,9 +58,9 @@ def render_run(  # noqa: PLR0912, PLR0915
     project: Path, run_id: str, *, key: str = "run", names: dict[str, str] | None = None
 ) -> None:
     """Everything about ``run_id``; widget keys are prefixed with ``key``. ``names`` maps
-    component and bus ids to the names shown (see :func:`block_names`)."""
-    names = names or {}
+    component and bus ids to the names of the current design (see :func:`block_names`)."""
     run = load_run(str(project), run_id)
+    names = api.run_names(run, names or {})
     status = str(run.manifest.get("status", ""))
     message = run.manifest.get("message") or ""
 
@@ -154,6 +154,7 @@ def render_run(  # noqa: PLR0912, PLR0915
                 storages=[c for c, t in run.component_types.items() if t == "storage"],
                 dt_h=float(kpis.get("horizon_hours") or hours) / hours,
                 annual_weight=float(kpis.get("annual_weight") or 1.0),
+                names=names,
                 dark=dark,
             ),
             width="stretch",
@@ -237,6 +238,7 @@ def render_run(  # noqa: PLR0912, PLR0915
                 start=start,
                 hours=min(168, hours),
                 order=list(run.component_types),
+                names=names,
                 dark=dark,
             ),
             width="stretch",
@@ -250,7 +252,11 @@ def render_run(  # noqa: PLR0912, PLR0915
             day_s = week_start(st, days, key=f"{key}-storage_day")
             st.plotly_chart(
                 viz.storage_figure(
-                    storage, start=(day_s - 1) * 24, hours=min(168, hours), dark=dark
+                    storage,
+                    start=(day_s - 1) * 24,
+                    hours=min(168, hours),
+                    names=names,
+                    dark=dark,
                 ),
                 width="stretch",
             )
@@ -265,8 +271,13 @@ def render_run(  # noqa: PLR0912, PLR0915
                 "Hay horas con déficit o exceso no físico. Indican qué bus y qué horas hacen "
                 "infactible el escenario."
             )
-            st.plotly_chart(viz.slack_figure(slack, dark=dark), width="stretch")
-            st.dataframe(energy.rename(columns={"value_MW": "energía (MWh)"}), hide_index=True)
+            st.plotly_chart(viz.slack_figure(slack, names=names, dark=dark), width="stretch")
+            energy["bus"] = energy["bus"].map(lambda b: names.get(b, b))
+            energy["kind"] = energy["kind"].map({"shortage": "déficit", "excess": "exceso"})
+            st.dataframe(
+                energy.rename(columns={"bus": "Bus", "kind": "Tipo", "value_MW": "energía (MWh)"}),
+                hide_index=True,
+            )
 
     with tab_export:
         for name, label, mime in (

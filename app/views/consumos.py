@@ -319,7 +319,7 @@ def subtype_editor(key: str, entity: dict[str, Any], n_units: int) -> pd.DataFra
             ),
             POWER: st.column_config.NumberColumn(
                 min_value=0.0,
-                format="%g",
+                format="localized",
                 help="Opcional: potencia de todos los edificios del subtipo. Vacío: automática "
                 "(pico de su demanda de calor).",
             ),
@@ -375,6 +375,11 @@ def pending_edits(key: str, entity: dict[str, Any]) -> bool:
     )
 
 
+def entity_key(index: int, entity: dict[str, Any]) -> str:
+    """Prefix of the widget keys of an entity; changes when what is saved changes."""
+    return f"entity-{index}-{digest(entity)}"
+
+
 def entity_title(entity: dict[str, Any], key: str) -> tuple[str, str]:
     """Expander label and icon with the save state of the entity."""
     consumptions = entity.get("consumptions") or []
@@ -423,7 +428,7 @@ def type_selector(container: Any, current: str | None, key: str) -> str | None:
 
 def entity_editor(index: int, entity: dict[str, Any]) -> None:
     consumptions = entity.get("consumptions") or []
-    key = f"entity-{index}-{digest(entity)}"
+    key = entity_key(index, entity)
     label, icon = entity_title(entity, key)
     state = states.get(entity["id"])
     with st.expander(label, icon=icon, expanded=not consumptions or pending_edits(key, entity)):
@@ -475,7 +480,7 @@ def entity_editor(index: int, entity: dict[str, Any]) -> None:
                 ANNUAL: st.column_config.NumberColumn(
                     "Consumo anual" if transport and n_units == 1 else ANNUAL,
                     min_value=0.0,
-                    format="%.3f",
+                    format="localized",
                     required=True,
                 ),
                 "Unidad": st.column_config.SelectboxColumn(
@@ -605,6 +610,13 @@ def summary() -> None:
 
 summary()
 entities = list(enumerate(raw_spec.get("entities") or []))
+unsaved = [e["name"] for i, e in entities if pending_edits(entity_key(i, e), e)]
+if unsaved:
+    st.warning(
+        f"Cambios sin guardar en {', '.join(f'«{n}»' for n in unsaved)}. Pulsa «Guardar "
+        "entidad» antes de cambiar de página: si no, se pierden.",
+        icon=":material/edit:",
+    )
 for section in (*api.SECTORS, api.UNCLASSIFIED):
     members = [(i, e) for i, e in entities if (e.get("sector") or api.UNCLASSIFIED) == section]
     if members:
@@ -703,4 +715,4 @@ with tab_hidden:
             api.set_profile_hidden(scenario, p, hidden=False)
             st.rerun()
 
-nav_footer("consumos")
+nav_footer("consumos", unsaved="Guarda antes los cambios de las entidades." if unsaved else None)

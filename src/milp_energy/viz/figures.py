@@ -8,7 +8,7 @@ chart; units in the axis titles; legend below the plot; hover tooltips on every 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -85,6 +85,7 @@ def dispatch_figure(
     start: int = 0,
     hours: int = 168,
     order: Sequence[str] = (),
+    names: Mapping[str, str] | None = None,
     dark: bool = False,
 ) -> go.Figure:
     """Stacked hourly dispatch of one bus: supply above zero, consumption below (MW).
@@ -92,8 +93,9 @@ def dispatch_figure(
     ``flows`` is ``flows.parquet`` (long format). Each series is the component at the other
     end of a flow; a component on both sides (storage) gets "(entrega)" / "(toma)". Colours
     follow the component in ``order`` (scenario order); beyond eight components with energy
-    on this bus, the smallest are folded into "Otros".
+    on this bus, the smallest are folded into "Otros". ``names`` maps ids to the names shown.
     """
+    names = names or {}
     window = flows[(flows["t"] >= start) & (flows["t"] < start + hours)]
     supply = window[window["target"] == bus].pivot_table(
         index="t", columns="source", values="value_MW", aggfunc="sum"
@@ -128,7 +130,7 @@ def dispatch_figure(
     fig = go.Figure()
     for group, suffix in (("supply", " (entrega)"), ("use", " (toma)")):
         for entity, values in sides[group].items():
-            name = entity + (suffix if entity in both else "")
+            name = names.get(entity, entity) + (suffix if entity in both else "")
             fig.add_trace(
                 go.Scatter(
                     x=values.index,
@@ -142,11 +144,18 @@ def dispatch_figure(
                 )
             )
     fig.update_layout(hovermode="x unified")
-    return _layout(fig, f"Despacho del bus «{bus}»", "MW (+ aporta, - consume)", "hora del año")
+    return _layout(
+        fig, f"Despacho de «{names.get(bus, bus)}»", "MW (+ aporta, - consume)", "hora del año"
+    )
 
 
 def storage_figure(
-    storage: pd.DataFrame, *, start: int = 0, hours: int = 168, dark: bool = False
+    storage: pd.DataFrame,
+    *,
+    start: int = 0,
+    hours: int = 168,
+    names: Mapping[str, str] | None = None,
+    dark: bool = False,
 ) -> go.Figure:
     """Energy content of each storage at the end of every step (MWh)."""
     window = storage[(storage["t"] >= start) & (storage["t"] < start + hours)]
@@ -159,7 +168,7 @@ def storage_figure(
             go.Scatter(
                 x=rows["t"],
                 y=rows["energy_MWh"],
-                name=sid,
+                name=(names or {}).get(sid, sid),
                 mode="lines",
                 line={"width": 2, "color": colors.get(sid, OTHER_COLOR)},
                 hovertemplate="%{y:.3f} MWh",
@@ -219,13 +228,16 @@ def costs_figure(costs: pd.DataFrame, *, dark: bool = False) -> go.Figure:
     return _layout(fig, "Costes por componente", "", "EUR")
 
 
-def slack_figure(slack: pd.DataFrame, *, dark: bool = False) -> go.Figure:
+def slack_figure(
+    slack: pd.DataFrame, *, names: Mapping[str, str] | None = None, dark: bool = False
+) -> go.Figure:
     """UC-8: slack power per hour, by bus and kind (MW)."""
-    slack = slack.assign(series=slack["bus"] + " · " + slack["kind"].map(SLACK_KINDS_ES))
-    names = sorted(slack["series"].unique())
-    colors = color_map(names, dark=dark)
+    buses = slack["bus"].map(lambda b: (names or {}).get(b, b))
+    slack = slack.assign(series=buses + " · " + slack["kind"].map(SLACK_KINDS_ES))
+    series = sorted(slack["series"].unique())
+    colors = color_map(series, dark=dark)
     fig = go.Figure()
-    for name in names:
+    for name in series:
         rows = slack[slack["series"] == name]
         fig.add_trace(
             go.Bar(

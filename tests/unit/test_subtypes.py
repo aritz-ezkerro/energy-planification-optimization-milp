@@ -856,7 +856,7 @@ def test_subtype_options_lists_project_boilers_and_commodity_buses(tmp_path: Pat
     diagram, lonely = dg.add_block(diagram, "bus_gas")  # a fuel bus no commodity feeds
     assert api.save_diagram(scenario, diagram)[0]
     options = api.subtype_options(scenario)
-    assert options.fuel_buses == {"bus_gas": "Bus de gas natural"}
+    assert options.fuel_buses == {"bus_gas": "Bus de combustibles"}
     assert lonely not in options.fuel_buses
     assert options.boilers == boilers
 

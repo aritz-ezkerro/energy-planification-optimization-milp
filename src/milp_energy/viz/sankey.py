@@ -9,11 +9,12 @@ no loops.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 import pandas as pd
 import plotly.graph_objects as go
 
+from milp_energy.scenarios.diagram import CARRIER_LABELS
 from milp_energy.viz.figures import CATEGORICAL, CATEGORICAL_DARK, OTHER_COLOR, _layout
 from milp_energy.viz.topology import CARRIER_ORDER
 
@@ -22,6 +23,9 @@ from milp_energy.viz.topology import CARRIER_ORDER
 SHORTAGE_PREFIX = "_slack_shortage__"
 EXCESS_PREFIX = "_slack_excess__"
 _LINK_ALPHA = 0.45
+#: Height per node (px), so that the labels of a large system do not overlap.
+_NODE_HEIGHT = 18
+_MIN_HEIGHT = 450
 
 
 def _rgba(hex_color: str, alpha: float) -> str:
@@ -29,12 +33,16 @@ def _rgba(hex_color: str, alpha: float) -> str:
     return f"rgba({r},{g},{b},{alpha})"
 
 
-def _node_label(node: str) -> str:
-    if node.startswith(SHORTAGE_PREFIX):
-        return f"déficit no físico ({node.removeprefix(SHORTAGE_PREFIX)})"
-    if node.startswith(EXCESS_PREFIX):
-        return f"exceso no físico ({node.removeprefix(EXCESS_PREFIX)})"
-    return node
+def _node_label(node: str, names: Mapping[str, str]) -> str:
+    for prefix, text in ((SHORTAGE_PREFIX, "déficit"), (EXCESS_PREFIX, "exceso")):
+        if node.startswith(prefix):
+            bus = node.removeprefix(prefix)
+            return f"{text} no físico ({names.get(bus, bus)})"
+    for suffix in (" (carga)", " (descarga)"):
+        if node.endswith(suffix):
+            storage = node.removesuffix(suffix)
+            return names.get(storage, storage) + suffix
+    return names.get(node, node)
 
 
 def sankey_figure(
@@ -45,13 +53,16 @@ def sankey_figure(
     dt_h: float = 1.0,
     annual_weight: float = 1.0,
     min_mwh: float = 1e-6,
+    names: Mapping[str, str] | None = None,
     dark: bool = False,
 ) -> go.Figure:
     """Energy Sankey (MWh/a). ``buses`` maps bus id -> carrier; ``storages`` lists storage ids.
 
     Flows below ``min_mwh`` per year are left out. Slack flows, if any, show as "no físico"
-    nodes so that a non-physical solution is visible in the diagram.
+    nodes so that a non-physical solution is visible in the diagram. ``names`` maps ids to the
+    names shown.
     """
+    names = names or {}
     palette = CATEGORICAL_DARK if dark else CATEGORICAL
     carrier_color = {c: palette[i] for i, c in enumerate(CARRIER_ORDER)}
     storage_ids = set(storages)
@@ -76,7 +87,12 @@ def sankey_figure(
     node_colors = [
         carrier_color.get(buses[n], OTHER_COLOR) if n in buses else OTHER_COLOR for n in nodes
     ]
-    labels = [f"{n} ({buses[n]})" if n in buses else _node_label(n) for n in nodes]
+    labels = [
+        f"{names.get(n, n)} ({CARRIER_LABELS.get(buses[n], buses[n])})"
+        if n in buses
+        else _node_label(n, names)
+        for n in nodes
+    ]
     link_colors = [
         _rgba(carrier_color.get(str(c), OTHER_COLOR), _LINK_ALPHA) for c in links["carrier"]
     ]
@@ -102,4 +118,5 @@ def sankey_figure(
             },
         )
     )
+    fig.update_layout(height=max(_MIN_HEIGHT, _NODE_HEIGHT * len(nodes)))
     return _layout(fig, "Flujos de energía anuales", "")
